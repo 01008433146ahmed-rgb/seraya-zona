@@ -7,6 +7,7 @@
 // 0 root-absolute paths, DEV buttons hidden by default).
 // ═══════════════════════════════════════════════════════════════════════════
 
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   cpSync,
@@ -138,7 +139,39 @@ function stripCodeComments(raw, ext) {
     .replace(/(^|[^:\\'"`])\/\/[^\n]*/g, '$1');
 }
 
-function auditDist(files) {
+// Match literal relative module specifiers only. Consume comments and strings
+// separately so code samples, shader sources and asset URLs stay untouched.
+const moduleRe = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|(\b(?:import\s*(?:\(\s*)?|(?:export|import)\s*(?:(?:[\w$]+\s*,?\s*)?(?:\*\s*(?:as\s+[\w$]+)?|\{[^}]*\})?)\s*from\s*))(['"])(\.\.?\/[^'"\r\n]+)\2/g;
+const versioned = (spec, hash) => {
+  const [url, fragment] = spec.split(/(?=#)/, 2);
+  const [file, query] = url.split('?');
+  const params = new URLSearchParams(query);
+  params.delete('v');
+  return file + '?v=' + hash + (params.size ? '&' + params : '') + (fragment || '');
+};
+
+function versionGraph(files) {
+  const hash = createHash('sha256');
+  for (const f of [...files].sort((a,b) => a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0)) {
+    hash.update(f.rel + '\0' + f.bytes + '\0').update(readFileSync(f.abs));
+  }
+  const buildHash = hash.digest('hex').slice(0, 12);
+  for (const f of files) {
+    const html = f.rel === 'index.html';
+    if (!html && !/^src\/.*\.m?js$/i.test(f.rel)) continue;
+    const raw = readFileSync(f.abs, 'utf8');
+    const out = html
+      ? raw.replace(/(\b(?:src|href)\s*=\s*['"])(\.\/(?:src\/main\.js|styles\/main\.css)(?:[?#][^'"]*)?)/g,
+          (_, prefix, spec) => prefix + versioned(spec, buildHash))
+      : raw.replace(moduleRe, (all, prefix, quote, spec) =>
+          spec && /\.m?js(?:[?#]|$)/.test(spec) ? prefix + quote + versioned(spec, buildHash) + quote : all);
+    if (out !== raw) writeFileSync(f.abs, out);
+    f.bytes = Buffer.byteLength(out);
+  }
+  return buildHash;
+}
+
+function auditDist(files, buildHash) {
   const errors = [];
 
   // 1. Forbidden files check
@@ -182,6 +215,9 @@ function auditDist(files) {
     errors.push('dist/index.html is missing');
   } else {
     const html = readFileSync(indexHtmlPath, 'utf8');
+    for (const entry of ['./src/main.js', './styles/main.css']) {
+      if (!html.includes(entry + '?v=' + buildHash)) errors.push('Missing version on ' + entry);
+    }
     const attrRe = /\b(?:src|href)\s*=\s*["']([^"']+)["']/gi;
     let m;
     while ((m = attrRe.exec(html)) !== null) {
@@ -222,7 +258,10 @@ function auditDist(files) {
     while ((im = importRe.exec(clean)) !== null) {
       const spec = im[1] || im[2];
       if (!spec) continue;
-      const targetAbs = resolve(dirname(f.abs), spec);
+      if (/\.m?js(?:[?#]|$)/.test(spec) && !spec.includes('?v=' + buildHash)) {
+        errors.push('Unversioned import in ' + f.rel + ' -> ' + spec);
+      }
+      const targetAbs = resolve(dirname(f.abs), spec.split('?')[0].split('#')[0]);
       if (!existsSync(targetAbs)) {
         brokenImports.push(`${f.rel} -> ${spec}`);
       }
@@ -272,6 +311,8 @@ function main() {
   const t0 = Date.now();
   stageDist();
   const files = walkFiles(DIST);
+  const buildHash = versionGraph(files);
+  console.log('[build_vkplay] buildHash=' + buildHash);
   const totalBytes = files.reduce((s, f) => s + f.bytes, 0);
   const largestFiles = [...files]
     .sort((a, b) => b.bytes - a.bytes)
@@ -282,11 +323,12 @@ function main() {
       kb: Number((f.bytes / 1024).toFixed(1))
     }));
 
-  const audit = auditDist(files);
+  const audit = auditDist(files, buildHash);
   const zipInfo = audit.ok ? buildZipArchive() : { ok: false, skipped: true };
 
   const report = {
     ok: audit.ok,
+    buildHash,
     builtAt: new Date().toISOString(),
     durationMs: Date.now() - t0,
     totalFiles: files.length,

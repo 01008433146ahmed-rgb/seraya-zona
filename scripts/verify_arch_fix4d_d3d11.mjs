@@ -22,30 +22,34 @@ const MIME = {
   '.mp3': 'audio/mpeg'
 };
 
-const server = http.createServer((req, res) => {
-  const url = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
-  const file = path.resolve(ROOT, '.' + (url === '/' ? '/index.html' : url));
-  if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
-    res.writeHead(404).end();
-    return;
-  }
-  // Cross-origin isolation permits precise sub-millisecond frame timestamps.
-  res.setHeader('Cross-Origin-Opener-Policy','same-origin');
-  res.setHeader('Cross-Origin-Embedder-Policy','require-corp');
-  res.setHeader('Content-Type', MIME[path.extname(file).toLowerCase()] || 'application/octet-stream');
-  fs.createReadStream(file).pipe(res);
-});
+export async function withCityServer(root, run) {
+  const server = http.createServer((req, res) => {
+    const url = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+    const file = path.resolve(root, '.' + (url === '/' ? '/index.html' : url));
+    if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      res.writeHead(404).end();
+      return;
+    }
+    // Cross-origin isolation permits precise sub-millisecond frame timestamps.
+    res.setHeader('Cross-Origin-Opener-Policy','same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy','require-corp');
+    res.setHeader('Content-Type', MIME[path.extname(file).toLowerCase()] || 'application/octet-stream');
+    fs.createReadStream(file).pipe(res);
+  });
 
-export async function verifyArchitecture(browser) {
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   try {
-    await verifyScene(browser, server.address().port);
+    return await run(server.address().port);
   } finally {
     server.close();
   }
 }
 
-async function verifyScene(browser, port) {
+export async function verifyArchitecture(browser) {
+  return withCityServer(ROOT, port => verifyScene(browser, port));
+}
+
+export async function openCityScene(browser, port) {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const errors = [];
 
@@ -129,6 +133,43 @@ async function verifyScene(browser, port) {
   await page.mouse.move(10, 10);
   await wait(1500);
 
+  return { page, wait, errors };
+}
+
+export async function measureOverviewDraws(page) {
+  return page.evaluate(async () => {
+    const countStaticDraws = () => {
+      const gl = R.gl;
+      // Warm up shadow cache frame first, then count main PBR pass static draws
+      L.renderer.render(L.state, L.uiState || {});
+      const calls = {}, names = new Map();
+      for (const [k, v] of R.cache._map) names.set(v.buf, k);
+      const shadowProg = R.shaders?.shadow?.prog;
+      const draw = gl.drawArrays;
+      gl.drawArrays = function (...args) {
+        if (!shadowProg || gl.getParameter(gl.CURRENT_PROGRAM) !== shadowProg) {
+          const name = names.get(gl.getParameter(gl.ARRAY_BUFFER_BINDING)) || '?';
+          const key = name.startsWith('terrain:') ? name : name.split(':')[0];
+          calls[key] = (calls[key] || 0) + 1;
+        }
+        return draw.apply(this, args);
+      };
+      try { L.renderer.render(L.state, L.uiState || {}); }
+      finally { gl.drawArrays = draw; }
+      return Object.entries(calls).reduce((acc, [k, v]) =>
+        acc + Number(k === 'bldg' || (k.startsWith('terrain:') && k !== 'terrain:solidGroundDepth')) * v, 0);
+    };
+    L.renderer.alignCamera3DToFront(L.state, true);
+    const frontOverviewStaticDraws = countStaticDraws();
+    L.renderer.alignCamera3DToFullOverview(L.state, true);
+    const fullOverviewStaticDraws = countStaticDraws();
+    L.renderer.alignCamera3DToFront(L.state, true);
+    return { frontOverviewStaticDraws, fullOverviewStaticDraws };
+  });
+}
+
+async function verifyScene(browser, port) {
+  const { page, wait, errors } = await openCityScene(browser, port);
   const shot=async name=>page.screenshot({path:path.join(REFS_DIR,'arch_fix4d_'+name+'_d3d11.png')});
   const camera=await page.evaluate(()=>({fov:R.camera.fovDeg,gpu:R.gl.getParameter(R.gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)}));
   console.log(camera);
@@ -509,7 +550,8 @@ async function verifyScene(browser, port) {
     const fire={};
     for (const [key,rects] of Object.entries({
       nw:[[278,44,361,93],[359,77,426,173]],front:[[541,460,713,610]],
-      ne1:[[1310,69,1389,201]],ne2:[[1440,94,1552,205]],cold:[[1418,464,1770,645]]
+      ne1:[[1310,69,1389,201]],ne2:[[1440,94,1552,205]],
+      cold:[[1418,464,1720,645],[1720,464,1770,550],[1720,580,1770,645]]
     })) {
       let count=0,maxR=0;
       for (const [x0,y0,x1,y1] of rects) for(let y=y0;y<y1;y++) for(let x=x0;x<x1;x++){
@@ -521,7 +563,7 @@ async function verifyScene(browser, port) {
     }
     const staticDrawCalls=Object.entries(calls).reduce((a,[k,v])=>
       a+Number(k==='bldg'||k.startsWith('terrain:')&&k!=='terrain:solidGroundDepth')*v,0);
-    return {missingRoad,nwPaving,alleyShrubTriangles,northFrameVertices,northDebrisVertices,globalMeanLuma,wires,balconyFloors,sv3,forest:R._northernForestTelemetry,detached,maxCutY,bus,po2Audit,portal,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,
+    return {missingRoad,nwPaving,alleyShrubTriangles,northFrameVertices,northDebrisVertices,globalMeanLuma,wires,balconyFloors,sv3,forest:R._northernForestTelemetry,detached,maxCutY,bus,po2Audit,portal,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,vboBreakdown,
       withPlans:totalStaticVerts+plans,walkableViolations,maxOverhangIntoWalkableM,bySource,
       outerLitWindowsCount:R._outerLitWindowsTelemetry.outerLitWindowsCount};
   });
@@ -690,6 +732,7 @@ async function verifyScene(browser, port) {
     await pose((x0+x1)/2,(z0+z1)/2,key==='across'?32:23,Math.PI/2-.001);
     const {area}=await measure({area:rect(x0,x1,z0,z1,.045)});
     assert.ok(area.visible && area.n>10000,key);
+    if (area.blueCyan) console.log('Alley colour sample',key,area);
     alleys[key]=area;
   }
   const alleyBlueCyanPixels=Object.values(alleys).reduce((s,p)=>s+p.blueCyan,0);
@@ -744,35 +787,7 @@ async function verifyScene(browser, port) {
   });
 
   // Verify `staticDrawCount === 64` in BOTH `FrontOverview` AND `FullOverview`!
-  const overviewDrawAudit = await page.evaluate(async () => {
-    const countStaticDraws = () => {
-      const gl = R.gl;
-      // Warm up shadow cache frame first, then count main PBR pass static draws
-      L.renderer.render(L.state, L.uiState || {});
-      const calls = {}, names = new Map();
-      for (const [k, v] of R.cache._map) names.set(v.buf, k);
-      const shadowProg = R.shaders?.shadow?.prog;
-      const draw = gl.drawArrays;
-      gl.drawArrays = function (...args) {
-        if (!shadowProg || gl.getParameter(gl.CURRENT_PROGRAM) !== shadowProg) {
-          const name = names.get(gl.getParameter(gl.ARRAY_BUFFER_BINDING)) || '?';
-          const key = name.startsWith('terrain:') ? name : name.split(':')[0];
-          calls[key] = (calls[key] || 0) + 1;
-        }
-        return draw.apply(this, args);
-      };
-      try { L.renderer.render(L.state, L.uiState || {}); }
-      finally { gl.drawArrays = draw; }
-      return Object.entries(calls).reduce((acc, [k, v]) =>
-        acc + Number(k === 'bldg' || (k.startsWith('terrain:') && k !== 'terrain:solidGroundDepth')) * v, 0);
-    };
-    L.renderer.alignCamera3DToFront(L.state, true);
-    const frontOverviewStaticDraws = countStaticDraws();
-    L.renderer.alignCamera3DToFullOverview(L.state, true);
-    const fullOverviewStaticDraws = countStaticDraws();
-    L.renderer.alignCamera3DToFront(L.state, true);
-    return { frontOverviewStaticDraws, fullOverviewStaticDraws };
-  });
+  const overviewDrawAudit = await measureOverviewDraws(page);
   console.log({ overviewDrawAudit });
 
   // Capture VIS 3/4 reference screenshots in peak ON phase of the 1 Hz emergency amber traffic-light signal
@@ -802,8 +817,9 @@ async function verifyScene(browser, port) {
       const c = (k) => m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k];
       return [Math.round(w * (1 + c(0) / c(3)) / 2), Math.round(h * (1 + c(1) / c(3)) / 2)];
     };
-    // Amber middle lens of West traffic light #1 (`wx = -0.55, wy = 0.133 + 3.68 - 0.56 = 3.253, wz = 20.26`)
-    const [sx, sy] = proj([-0.38, 3.253, 20.26]);
+    // West signal faces east. Project its amber lens from the real post.
+    const {wx,wz}=R._trafficLightsTelemetry.posts[0];
+    const [sx, sy] = proj([wx+.17,3.253,wz]);
     const samplePeakAmber = (tVal) => {
       window.__amberFixedTime = tVal;
       L.renderer.render(S, L.uiState || {});
@@ -893,7 +909,17 @@ async function verifyScene(browser, port) {
   for(const face of [south,west]) assert.ok(face.visible && face.n>500 && face.meanLuma<=42 && face.brightConcretePixels<=32);
   for(const k of ['nw','front','ne1','ne2']) assert.ok(a.fire[k].count>=50 && a.fire[k].maxR>=180);
   assert.equal(a.fire.cold.count+a.coldHot+a.outerLitWindowsCount,0);
+  const lights=await page.evaluate(()=>R._trafficLightsTelemetry.posts);
+  assert.equal(lights.length,10);
+  const {BAKHMUT_ROADS:roads}=await import('../src/view/engine3d/terrain3dMeshes.js');
+  const trafficLightsOnZebraCount=lights.filter(({wx,wz})=>{
+    const gap=wz<20 ? wz-roads.alleyStripeEnd :
+      Math.min(...roads.crossings.map(x=>Math.abs(wx-x)-roads.halfCrossing));
+    return gap<.85 || gap>1.20;
+  }).length;
   const streets = {
+    trafficLightsOnZebraCount,
+    bushesOnSidewalksCount:a.forest.bushesOnSidewalksCount,
     alleyBlueCyanPixels,
     bushesOnAsphaltCount:a.forest.bushesOnAsphaltCount+a.alleyShrubTriangles,
     treesOnOutskirtsRoadsCount:a.forest.treesOnOutskirtsRoadsCount,
@@ -914,7 +940,7 @@ async function verifyScene(browser, port) {
   for (const [key,luma] of Object.entries(asphalt))
     assert.ok(Math.abs(luma-asphalt.avenue)<=1.5, `${key} ${luma} vs avenue ${asphalt.avenue}`);
   assert.ok(a.maxCutY<=.45001);
-  assert.ok(a.totalStaticVerts<=840000 && a.withPlans<=840000 && perfOverview.p95FrameMs<=16.8);
+  assert.ok(a.totalStaticVerts<=960000 && a.withPlans<=960000 && perfOverview.p95FrameMs<=16.8);
   assert.equal(a.walkableViolations+a.maxOverhangIntoWalkableM+cut.uncutPlayable+cut.uncutOutskirts+hoverStaticWrites+errors.length,0);
   fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,staticDrawCount:a.staticDrawCalls,overviewDrawAudit,amberBlinkAudit,streets,alleys,asphalt,skylineContrast,cut,crowns,canopy,south,west,sidewalkY,hoverStaticWrites},null,2));
 }

@@ -20269,7 +20269,7 @@ button, select {
   background-repeat:no-repeat; pointer-events:none; opacity:1;
 }
 @media (hover:hover) {
-  #hud-6a #hud6a-base-row button.hud6a-sq-action[data-tip]:is(:hover, .is-manual-aim)::before {
+  #hud-6a #hud6a-base-row button.hud6a-sq-action[data-tip]:hover::before {
     content:attr(data-tip); display:block; position:absolute; inset:auto auto calc(100% + 9px) 50%;
     transform:translateX(-50%); padding:6px 12px; width:max-content; height:auto;
     background-color:rgba(12,16,20,.78);
@@ -21451,85 +21451,6 @@ button, select {
 }
 #game-screen.hud-6a #click-feedback-toast.tone-danger .cft-title {
   color: #fae8e8 !important;
-}
-
-/* Over-unit SquadCam floating weapon & caliber plaque (#hud6a-sqcam-badge) */
-#hud-6a #hud6a-sqcam-badge.hidden {
-  display: none !important;
-}
-#hud-6a #hud6a-sqcam-badge {
-  --sqb-accent: #52a86b;
-  --sqb-mark: linear-gradient(rgba(227, 235, 242, 0.88) 0 0);
-  --sqb-corners:
-    var(--sqb-mark) left top,
-    var(--sqb-mark) right top,
-    var(--sqb-mark) left bottom,
-    var(--sqb-mark) right bottom;
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 41;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 11px 5px 13px;
-  background: linear-gradient(90deg, rgba(176, 201, 221, 0.10) 0%, rgba(12, 16, 20, 0.48) 72%);
-  border: none;
-  border-radius: 0;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  pointer-events: none !important;
-  white-space: nowrap;
-  font: 700 10.5px/13px Consolas, 'JetBrains Mono', Arial, sans-serif;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.06em;
-  color: #e6eef5;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.90);
-  will-change: transform;
-}
-#hud-6a #hud6a-sqcam-badge.is-defending {
-  --sqb-accent: #d6a13a;
-}
-#hud-6a #hud6a-sqcam-badge.is-enemy {
-  --sqb-accent: #cf4444;
-  background: linear-gradient(90deg, rgba(207, 68, 68, 0.16) 0%, rgba(12, 16, 20, 0.48) 72%);
-}
-#hud-6a #hud6a-sqcam-badge::before {
-  content: "";
-  display: block;
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2.5px;
-  background: var(--sqb-accent);
-  pointer-events: none;
-}
-#hud-6a #hud6a-sqcam-badge::after {
-  content: "";
-  display: block;
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: var(--sqb-corners), var(--sqb-corners);
-  background-size: 7px 1px, 7px 1px, 7px 1px, 7px 1px, 1px 7px, 1px 7px, 1px 7px, 1px 7px;
-  background-repeat: no-repeat;
-  opacity: 0.85;
-}
-#hud-6a #hud6a-sqcam-badge .hud6a-sqb-cs {
-  color: #ffffff;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-}
-#hud-6a #hud6a-sqcam-badge .hud6a-sqb-wpn {
-  color: #d6e2ec;
-}
-#hud-6a #hud6a-sqcam-badge .hud6a-sqb-stat {
-  color: #b8c6d4;
-}
-#hud-6a #hud6a-sqcam-badge .hud6a-sqb-sep {
-  color: rgba(186, 200, 214, 0.55);
 }
 
 /* Queue 13: Battlefield hover tactical unit inspection dossier card (#hud6a-unit-hover-card) */

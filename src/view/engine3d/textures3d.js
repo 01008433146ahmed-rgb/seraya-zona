@@ -109,63 +109,77 @@ export function paintWornBoulevard3D(ctx,xMin,xMax,noise,roads) {
   drawPairedTireArc(-14.35, 18.20, 4.10, 0.04, Math.PI * 0.47, 0.72, 1.05); // NW street T-junction west turn
   drawPairedTireArc( -5.95, 18.20, 4.10, Math.PI * 0.53, Math.PI * 0.96, 0.72, 1.05); // NW street T-junction east turn
 
-  // 3) Ribbed Caterpillar Tank Track Imprints (`ТНК-1` at (13.0, 25.0) & `ТНК-2` at (21.0, 25.0)) and Wheeled BTR Tread (`БТР` at (5.0, 25.0)):
-  //    Strictly rectangular transverse track-shoe bars & dual-block tire lugs (`5..12` luma contrast, ZERO arrows or V-chevrons!).
-  const drawPolylineTracks = (pts, halfGauge, beltW, isTank) => {
-    const samples = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
-      const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz) || 1;
-      const step = isTank ? 0.155 : 0.135;
-      const n = Math.max(1, Math.round(len / step));
-      for (let k = 0; k < n; k++) {
-        const t = (k + 0.5) / n;
-        samples.push({ x: x0 + dx * t, z: z0 + dz * t, tx: dx / len, tz: dz / len, idx: samples.length });
-      }
-    }
-    for (const side of [-1, 1]) {
-      ctx.strokeStyle = isTank ? 'rgba(20, 21, 24, 0.28)' : 'rgba(19, 21, 25, 0.24)';
-      ctx.lineWidth = beltW;
-      ctx.beginPath();
-      samples.forEach((sp, idx) => {
-        const px = sp.x - sp.tz * halfGauge * side;
-        const pz = sp.z + sp.tx * halfGauge * side;
-        if (idx === 0) ctx.moveTo(px, pz); else ctx.lineTo(px, pz);
-      });
-      ctx.stroke();
-
-      for (let i = 0; i < samples.length; i++) {
-        const sp = samples[i];
-        const nx = -sp.tz, nz = sp.tx;
-        const cx = sp.x + nx * halfGauge * side;
-        const cz = sp.z + nz * halfGauge * side;
-        const jitter = noise(i * 7 + (side > 0 ? 11 : 3), isTank ? 41 : 73, 769);
-        ctx.save();
-        ctx.translate(cx, cz);
-        ctx.rotate(Math.atan2(sp.tz, sp.tx));
-        if (isTank) {
-          // Straight transverse rectangular steel-rubber track-shoe cleat + dark crushed groove
-          ctx.fillStyle = `rgba(134, 131, 123, ${(0.22 + jitter * 0.08).toFixed(3)})`;
-          ctx.fillRect(-0.038, -beltW * 0.48, 0.076, beltW * 0.96);
-          ctx.fillStyle = 'rgba(16, 17, 20, 0.24)';
-          ctx.fillRect(0.038, -beltW * 0.46, 0.042, beltW * 0.92);
-        } else {
-          // Staggered rectangular 8x8 BTR tire lug blocks (left & right shoulder lugs, zero chevrons)
-          ctx.fillStyle = `rgba(128, 125, 118, ${(0.18 + jitter * 0.07).toFixed(3)})`;
-          ctx.fillRect(-0.042, -beltW * 0.46, 0.072, beltW * 0.38);
-          ctx.fillRect(-0.012,  beltW * 0.08, 0.072, beltW * 0.38);
+  // Feathered prints in the metre-space asphalt atlas. Draw the two offsets
+  // of a rounded bend separately, keeping an even pitch on the inside track.
+  ctx.lineCap='round';
+  const print = (x,z,sign,length,gauge,w,tank) => {
+    const R=1.92, end=length-R;
+    for(const side of [-1,1]) {
+      const r=R+side*gauge, turn=r*Math.PI/2, total=end+turn+.72;
+      const point=s=>{
+        const a=Math.min(Math.PI/2,Math.max(0,(s-end)/r));
+        return [x+sign*(Math.min(s,end)+r*Math.sin(a)),
+          z-R+r*Math.cos(a)-Math.max(0,s-end-turn),Math.cos(a)*sign,-Math.sin(a)];
+      };
+      for (let i=0;i<total/.04;i++) {
+        const s=i*.04, [u,v,tx,tz]=point(s);
+        const opacity=Math.min(1,s/1.7,(total-s)/.95)*(.75+.25*noise(i,side,43));
+        const stroke=(l,h,offset,width,color,alpha)=>{
+          ctx.strokeStyle='rgba('+color+','+alpha*opacity+')';
+          ctx.lineWidth=width;
+          ctx.beginPath();
+          ctx.moveTo(u+tz*l+tx*offset,v-tx*l+tz*offset);
+          ctx.lineTo(u+tz*h+tx*offset,v-tx*h+tz*offset);
+          ctx.stroke();
+        };
+        stroke(-w*.4,w*.4,0,.095,'49,50,51',.10);
+        stroke(-w*.35,w*.35,0,.052,'28,30,32',.21);
+        if (i%4===0) {
+          if (tank) stroke(-w*.38,w*.38,0,.051,'134,132,125',.27);
+          else {
+            stroke(-w*.36,-w*.08,0,.053,'123,121,116',.22);
+            stroke(w*.08,w*.36,.047,.053,'123,121,116',.22);
+          }
         }
-        ctx.restore();
       }
     }
   };
-  // `ТНК-1` `(13.0, 25.0)`: rolls east along southern lane & pivots north toward Passage #1
-  drawPolylineTracks([[6.8, 25.15], [10.4, 25.12], [12.15, 24.98], [12.88, 25.35], [13.00, 24.85], [13.00, 22.75]], 0.84, 0.36, true);
-  // `ТНК-2` `(21.0, 25.0)`: rolls west from right flank & pivots north toward Passage #2
-  drawPolylineTracks([[27.4, 25.14], [23.8, 25.10], [21.85, 24.98], [21.12, 25.35], [21.00, 24.85], [21.00, 22.75]], 0.84, 0.36, true);
-  // `БТР` `(5.0, 25.0)`: rolls east along southern lane & angles NE toward Passage #1
-  drawPolylineTracks([[-0.4, 24.92], [2.6, 25.02], [4.85, 25.04], [8.95, 24.82], [11.65, 23.45]], 0.76, 0.25, false);
+  print(6.8,25,1,6.2,.79,.35,true);
+  print(27.4,25,-1,6.4,.79,.35,true);
+  print(-.42,24.91,1,6.9,.72,.24,false);
+  ctx.restore();
+}
 
+export function paintImpactScars3D(ctx, craters, radiusAt, noise) {
+  ctx.save();
+  for (const [i,cr] of craters.entries()) {
+    const {cx,cz,rad}=cr;
+    const g=ctx.createRadialGradient(cx,cz,0,cx,cz,rad*1.6);
+    for (const [stop,tone] of [[0,'35,31,25,1'],[.30,'58,53,44,1'],[.49,'80,74,63,.98'],
+                             [.61,'54,49,41,.83'],[.76,'46,42,36,.51'],[1,'41,38,33,0']]) {
+      g.addColorStop(stop,'rgba('+tone+')');
+    }
+    ctx.fillStyle=g;
+    ctx.fillRect(cx-2*rad,cz-2*rad,4*rad,4*rad);
+    for(let j=0;j<12;j++){
+      const a=(j+noise(i,j,515))*.523599, r=radiusAt(cr,a);
+      const len=.24+.65*noise(i,j,501);
+      ctx.beginPath();
+      for(let k=0;k<7;k++) {
+        const d=.82*r+len*k/6, offset=(noise(j,k,511)-.5)*.11;
+        ctx.lineTo(cx+Math.cos(a)*d-Math.sin(a)*offset,cz+Math.sin(a)*d+Math.cos(a)*offset);
+      }
+      ctx.lineWidth=.017+.021*noise(i,j,513);
+      ctx.strokeStyle='rgba(23,22,20,.78)';
+      ctx.stroke();
+    }
+    for(let k=0;k<330;k++){
+      const a=6.283*noise(i,k,527), r=radiusAt(cr,a)*(.28+1.14*noise(i,k,531));
+      const size=.012+.038*noise(i,k,543);
+      ctx.fillStyle=k%3 ? 'rgba(28,27,25,.53)' : 'rgba(156,152,143,.51)';
+      ctx.fillRect(cx+r*Math.cos(a),cz+r*Math.sin(a),size,size*.73);
+    }
+  }
   ctx.restore();
 }
 
@@ -174,35 +188,37 @@ export function paintWornBoulevard3D(ctx,xMin,xMax,noise,roads) {
 export function paintJunctions3D(ctx, noise, roads) {
   ctx.save();
   const stripe = (x,z,w,h,i) => {
-    ctx.fillStyle='rgba(156,149,136,.86)';
+    ctx.fillStyle='rgba(158,146,125,.86)';
     ctx.fillRect(x,z,w,h);
     for (let j=0;j<8;j++) {
       ctx.fillStyle='rgba(58,56,53,.44)';
       ctx.fillRect(x+(w-.055)*noise(i,j,377),z+(h-.052)*noise(i,j,33),.055,.052);
     }
   };
-  for (let i=0;i<4;i++) stripe(28.43+i*.415,18.58,.255,1.36,i);
-  for (let i=0;i<4;i++) stripe(.05+i*.45,18.58,.26,1.36,4+i);
-  for (const x of roads.crossings) {
-    const n=x===29 ? 12 : 8;
-    for (let i=0;i<n;i++) stripe(x-.86,20.80+i*.624,1.72,.30,10+i);
+  const {halfCrossing:w, northAxis, alleyStripeEnd} = roads;
+  for (const x of roads.alleyCrossings) {
+    for (let i=0;i<4;i++) stripe(x-.63+i*.35,alleyStripeEnd-1.36,.21,1.36,i);
   }
-  const mouth = (x,z,angle,approach) => {
+  const cross = (x,z,n) => {
+    for (let i=0;i<n;i++) stripe(x-w,z+(i-(n-1)*.5)*.624-.15,2*w,.30,10+i);
+  };
+  for (const x of roads.crossings) cross(x,23.26,8);
+  for (const x of roads.northCrossings) cross(x,northAxis,11);
+  const mouth = (x,z,angle) => {
     ctx.save();
     ctx.translate(x,z);
     ctx.rotate(angle);
     for (let i=0;i<10;i++) stripe((i-4.5)*.624-.15,-.86,.30,1.72,30+i);
-    if (approach<0) stripe(-2.91,-1.268,2.91,.136,45);
     ctx.restore();
   };
-  const {seX,seGrade,seWidth,nwFrameAtZ,nwEndZ} = roads;
+  const {seX,seGrade,nwFrameAtZ,nwEndZ} = roads;
   const seZ = 29.85, seAngle = Math.atan(seGrade);
   const seMid = seX+(seZ-28.02)*seGrade;
-  mouth(seMid,seZ,-seAngle,1);
-  mouth(-10.15,19.05,0,-1);
+  mouth(seMid,seZ,-seAngle);
+  mouth(-10.15,19.05,0);
   ctx.lineCap='butt';
   const stroke = (points,w,dashes=[]) => {
-    ctx.strokeStyle='rgba(122,126,131,.87)';
+    ctx.strokeStyle='rgba(130,127,120,.87)';
     ctx.lineWidth=w;
     ctx.setLineDash(dashes);
     ctx.beginPath();
@@ -210,39 +226,19 @@ export function paintJunctions3D(ctx, noise, roads) {
     ctx.stroke();
   };
   let northDashes=0;
-  // Same worn paint, with clear gaps at the four side lanes and gate.
-  for (const [l,r] of [[1.98,4.18],[5.82,12.14],[13.86,15.63],[21.86,28.14],[29.86,38.8]]) {
-    const n=Math.max(1,Math.round((r-l)/3.1));
-    for (let i=0;i<n;i++) {
-      const w=Math.min(1.45,(r-l)/n*.73);
-      northDashes++;
-      stripe(l+(i+.5)*(r-l)/n-w/2,4.04,w,.105,60+i);
-    }
+  // The centreline stops at the gate and resumes in phase on the other side.
+  for (const s of [5.7,8.8,11.9,15,21,24.1,27.2,30.3,36.5]) {
+    stripe(s-.725,northAxis-.0525,1.45,.105,60+northDashes++);
   }
-  for (const [l,r] of [[.68,15.42],[20.58,39.65]]) stroke([[l,.78],[r,.78]],.075);
-  for (const [l,r] of [[2.05,3.95],[6,12],[14,20],[22,28],[30,39.65]]) stroke([[l,7.41],[r,7.41]],.075);
-  // Continuous east shoulder. The shader repeats this straight run beyond the atlas.
-  stroke([[37.35,20.93],[46.69,20.93]],.09);
-  stroke([[48.91,20.93],[74,20.93]],.09);
   ctx.save();
   ctx.translate(seMid,seZ);
   ctx.rotate(-seAngle);
-  const edge=seWidth*Math.cos(seAngle)/2-.21;
-  for (const side of [-edge,edge]) stroke([[side,1.20],[side,34]],.085);
-  stroke([[0,1.20],[0,34]],.098,[1.45,1.65]);
+  stroke([[0,1.2],[0,34]],.098,[1.45,1.65]);
   ctx.restore();
-
-  // Extend the same dash sequence from the NW stop-line along the arc and onto its straight tangent.
-  const curve = [];
+  const curve=[];
   for (let i=0;i<=48;i++) curve.push(nwFrameAtZ(17.85+(nwEndZ-17.85)*i/48));
   curve.push(nwFrameAtZ(-20));
-  const path = u => curve.map(([x,z,nx,nz])=>[x+u*nx,z+u*nz]);
-  stroke(path(0),.098,[1.45,1.65]);
-  stroke(path(-2.87),.085);
-  // Leave the connector mouth open on the east side.
-  const right = path(2.87);
-  stroke(right.filter(([,z])=>z>=11.1),.085);
-  stroke(right.filter(([,z])=>z<=4.2),.085);
+  stroke(curve,.098,[1.45,1.65]);
   stroke([[-8.2,7.78],[-.25,7.78]],.096,[1.15,1.35]);
   ctx.restore();
   return northDashes;

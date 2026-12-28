@@ -3081,6 +3081,185 @@ export class MeshBuilder3D {
 
 // ── Hierarchical Node Rig (Hull -> Turret -> Barrel -> Rotors -> Sectors) ─
 
+// Vehicle axes are +X forward, +Y up. Keep the wheels, gun and antenna in
+// local space so the normal rig animation and idle VBO fusion can share them.
+export function buildBtr82aRig3D(_palette, faction) {
+  const red = faction === 'red';
+  const armor = red ? [0.238, 0.25, 0.156] : [0.207, 0.242, 0.137];
+  const light = shadeCol(armor, 1.23), edge = shadeCol(armor, 0.76);
+  const steel = [0.149, 0.157, 0.145], dark = [0.062, 0.068, 0.065];
+  const glass = [0.105, 0.205, 0.226], rubber = [0.094, 0.101, 0.108];
+  const mark = red ? [0.61, 0.29, 0.22] : [0.65, 0.68, 0.60];
+  const hull = new MeshBuilder3D(), flank = new MeshBuilder3D();
+  const turret = new MeshBuilder3D(), gun = new MeshBuilder3D(), aerial = new MeshBuilder3D();
+
+  // Cut corners on successive welded plates form the chine and sloping glacis.
+  const ring = (rear, bow, y, w, bevel) => [
+    [bow,y,-w+bevel], [bow,y,w-bevel], [bow-bevel,y,w], [rear+bevel,y,w],
+    [rear,y,w-bevel], [rear,y,-w+bevel], [rear+bevel,y,-w], [bow-bevel,y,-w]
+  ];
+  const sections = [
+    ring(-0.79,0.72,0.135,0.245,0.082), ring(-0.924,0.995,0.335,0.347,0.096),
+    ring(-0.916,0.90,0.397,0.382,0.082), ring(-0.816,0.615,0.536,0.284,0.074)
+  ];
+  for (let i = 0; i < 8; i++) {
+    const j = (i+1)%8;
+    for (let k = 0; k < 3; k++) {
+      const a = sections[k], b = sections[k+1];
+      hull.addQuad(a[i], b[i], b[j], a[j], k === 0 ? edge : k === 1 ? armor : light, 0.19);
+    }
+    hull.addTri([0,0.536,0], sections[3][j], sections[3][i], light, 0.16);
+    hull.addTri([0,0.135,0], sections[0][i], sections[0][j], dark, 0.06);
+  }
+  hull.addBeveledBox(0.937,0.353,0,0.024,0.148,0.53,armor,0.008,{rotZ:0.92});
+  hull.addBox(1.002,0.312,0,0.022,0.022,0.56,edge);
+  for (let i = -2; i <= 2; i++) hull.addBox(0.951,0.36,i*0.106,0.012,0.131,0.012,light,{rotZ:0.92});
+
+  const axles = [];
+  for (const x of [-0.652,-0.278,0.236,0.61]) {
+    const wheel = new MeshBuilder3D();
+    for (const side of [-1,1]) {
+      const z = side * 0.33;
+      wheel.addWheel(0,0,z,0.164,0.122,edge,{segs:20,tireCol:rubber});
+      wheel.addCylinder(0,0,z+side*0.068,0.077,0.077,0.012,'z',16,armor);
+      wheel.addCylinder(0,0,z+side*0.077,0.041,0.041,0.019,'z',10,light);
+      for (let i=0; i<8; i++) {
+        const a=i*Math.PI/4;
+        wheel.addCylinder(0.058*Math.cos(a),0.058*Math.sin(a),z+side*0.076,
+          0.006,0.006,0.009,'z',5,steel,{noCaps:true});
+      }
+      for (let i=0; i<20; i++) {
+        const a=i*Math.PI/10;
+        wheel.addBox(0.163*Math.cos(a),0.163*Math.sin(a),z,0.009,0.024,0.096,
+          [0.126,0.13,0.128],{rotZ:a,rotX:i%2 ? 0.23 : -0.23});
+      }
+      for (let i=-2; i<=2; i++) {
+        const a=i*0.49;
+        flank.addBox(x-0.184*Math.sin(a),0.168+0.184*Math.cos(a),side*0.369,
+          0.10,0.021,0.103,armor,{rotZ:a,topCol:light});
+      }
+    }
+    axles.push(new RigNode3D('wheel_axle_'+axles.length,wheel,{
+      parent:'hull',pivot:[x,0.168,0],animRole:'wheel_axle'
+    }));
+  }
+
+  for (const side of [-1,1]) {
+    // Driver and commander vision blocks, armored shutters and guard rails.
+    const z=side*0.143;
+    hull.addCylinder(0.451,0.546,z,0.089,0.098,0.021,'y',12,edge);
+    hull.addCylinder(0.451,0.561,z,0.079,0.084,0.012,'y',12,light);
+    hull.addBox(0.653,0.529,z,0.042,0.072,0.203,edge,{rotZ:0.44});
+    hull.addBox(0.674,0.539,z,0.016,0.046,0.169,glass,{rotZ:0.44,spec:0.82});
+    hull.addBox(0.676,0.573,z,0.085,0.013,0.214,light,{rotZ:0.12});
+    hull.addCylinder(0.84,0.439,side*0.255,0.033,0.034,0.06,'x',10,edge);
+    hull.addCylinder(0.874,0.439,side*0.255,0.023,0.023,0.01,'x',10,[0.56,0.54,0.398]);
+    flank.addBox(-0.031,0.383,side*0.384,1.596,0.02,0.045,edge,{topCol:light});
+    flank.addBeveledBox(-0.024,0.298,side*0.37,0.184,0.181,0.034,armor,0.012);
+    flank.addBeveledBox(-0.024,0.464,side*0.34,0.211,0.156,0.022,armor,0.008,{rotX:-side*0.59});
+    for (const dx of [-0.095,0.052]) {
+      flank.addCylinder(dx,0.39,side*0.397,0.011,0.011,0.049,'x',6,steel);
+    }
+    flank.addBox(0.028,0.476,side*0.351,0.057,0.013,0.013,dark);
+    for (const dx of [-0.6,-0.22,0.215,0.412]) {
+      flank.addCylinder(dx,0.468,side*0.336,0.033,0.04,0.02,'z',10,edge,{rotX:-side*0.59});
+      flank.addCylinder(dx,0.477,side*0.349,0.022,0.022,0.009,'z',8,steel,{rotX:-side*0.59});
+    }
+    for (const dx of [-1,1]) {
+      flank.addBox(-0.431+dx*0.033,0.464,side*0.345,0.016,0.096,0.009,mark,
+        {rotX:-side*0.61,rotZ:dx*0.58});
+    }
+    // Recessed engine grilles, mufflers, exhaust lips and rear lights.
+    hull.addBox(-0.557,0.546,z,0.388,0.018,0.208,dark);
+    for (let i=0;i<12;i++) hull.addBox(-0.731+i*0.032,0.56,z,0.017,0.014,0.197,armor,{rotZ:0.31});
+    hull.addCylinder(-0.721,0.48,side*0.323,0.047,0.047,0.296,'x',10,steel);
+    hull.addCylinder(-0.895,0.48,side*0.323,0.027,0.027,0.096,'x',10,edge);
+    hull.addCylinder(-0.945,0.48,side*0.323,0.019,0.019,0.006,'x',10,dark);
+    hull.addBox(-0.924,0.378,side*0.249,0.014,0.038,0.035,[0.44,0.116,0.073]);
+    for (const x of [-0.80,-0.65]) hull.addCylinder(x,0.48,side*0.323,0.05,0.05,0.017,'x',10,edge);
+  }
+  hull.addCylinder(-0.906,0.298,0,0.101,0.105,0.055,'x',16,edge);
+  hull.addCylinder(-0.937,0.298,0,0.083,0.083,0.013,'x',16,armor);
+
+  // BPPU. The trunnion carries both weapons and the muzzle attachment.
+  turret.addCylinder(0,0.022,0,0.214,0.235,0.044,'y',18,edge);
+  turret.addCylinder(0,0.117,0,0.153,0.216,0.155,'y',12,armor);
+  turret.addCylinder(0,0.201,0,0.139,0.159,0.018,'y',12,light);
+  turret.addBeveledBox(-0.037,0.236,-0.062,0.157,0.091,0.111,edge,0.012);
+  turret.addBox(0.044,0.238,-0.062,0.009,0.057,0.076,glass,{spec:0.86});
+  turret.addBox(0.024,0.282,-0.062,0.107,0.013,0.12,light);
+  for (const side of [-1,1]) {
+    turret.addBox(-0.056,0.097,side*0.179,0.154,0.06,0.061,edge);
+    for (let i=0; i<3; i++) {
+      const x=-0.106+i*0.05, z=side*(0.20-0.012*Math.abs(i-1));
+      turret.addCylinder(x,0.151,z,0.021,0.022,0.111,'y',8,steel,{rotX:side*0.47,rotZ:-0.26});
+      turret.addCylinder(x+0.013,0.20,z+side*0.026,0.018,0.018,0.009,'y',8,dark,{rotX:side*0.47,rotZ:-0.26});
+    }
+  }
+  gun.addBeveledBox(0.033,0,0,0.184,0.115,0.15,armor,0.024);
+  gun.addCylinder(0.23,0,0,0.033,0.045,0.26,'x',10,edge);
+  gun.addCylinder(0.564,0,0,0.016,0.023,0.482,'x',12,steel,{spec:0.48,heat:0.86});
+  for (const x of [0.161,0.232,0.312,0.349]) gun.addCylinder(x,0,0,0.043,0.043,0.016,'x',10,steel);
+  gun.addCylinder(0.809,0,0,0.029,0.028,0.087,'x',10,dark);
+  for (const x of [0.782,0.81,0.838]) gun.addCylinder(x,0,0,0.031,0.031,0.013,'x',10,steel);
+  gun.addCylinder(0.261,-0.019,0.06,0.009,0.014,0.311,'x',8,dark);
+  gun.addCylinder(0.417,-0.019,0.06,0.014,0.014,0.04,'x',8,steel);
+  aerial.addCylinder(0,0.265,0,0.003,0.007,0.53,'y',6,steel);
+  aerial.addCylinder(0,0.033,0,0.016,0.021,0.066,'y',8,edge);
+  return new UnitRig3D('apc', [
+    new RigNode3D('hull',hull), ...axles,
+    new RigNode3D('flank_armor',flank,{parent:'hull',sectorIdx:1,hideWhenDestroyed:true}),
+    new RigNode3D('turret',turret,{parent:'hull',pivot:[0.096,0.536,0],animRole:'turret',sectorIdx:2}),
+    new RigNode3D('whip_antenna',aerial,{parent:'turret',pivot:[-0.119,0.17,0.073],animRole:'whip_antenna'}),
+    new RigNode3D('barrel',gun,{parent:'turret',pivot:[0.154,0.145,0],animRole:'barrel'})
+  ], {muzzleLength:0.853, boundsRadius:1.33, camDist:3.9, camHeight:1.38,
+    sectorCenters:[[0.80,0.31,0],[0,0.32,0.4],[0.096,0.65,0],[-0.62,0.40,0]]});
+}
+
+// Shared concrete courses, firing ports and overlapping steel roof plates.
+// At the outpost the port on +X remains clear for the animated tripod gun.
+export function addFortifiedShelter3D(mb, x, z) {
+  const concrete = [0.31,0.308,0.264], lip = [0.217,0.232,0.17], steel = [0.146,0.162,0.128];
+  for (const sign of [-1,1]) {
+    for (let row=0;row<2;row++) {
+      for (const half of [-1,1]) {
+        const block = shadeCol(concrete,1+0.046*half*sign-0.09*row);
+        mb.addBeveledBox(x+sign*0.353,0.091+row*0.178,z+half*0.203,0.103,0.175,0.403,block,0.012);
+        if (sign < 0) mb.addBeveledBox(x+half*0.15,0.091+row*0.178,z-0.354,0.296,0.175,0.10,block,0.01);
+      }
+    }
+    for (const corner of [-1,1]) {
+      mb.addBox(x+sign*0.35,0.487,z+corner*0.29,0.112,0.269,0.231,concrete);
+      mb.addBox(x+sign*0.36,0.493,z+corner*0.16,0.12,0.277,0.034,steel);
+    }
+    mb.addBox(x+sign*0.36,0.566,z,0.141,0.103,0.326,lip,{rotZ:sign*0.08});
+    mb.addBox(x+sign*0.354,0.364,z,0.123,0.021,0.33,steel);
+    mb.addBox(x+sign*0.176,0.596,z,0.061,0.047,0.877,steel);
+  }
+  mb.addBox(x,0.496,z-0.35,0.618,0.281,0.106,lip);
+  for (let i=-1;i<2;i++) {
+    mb.addBeveledBox(x,0.646,z+i*0.304,0.908,0.061,0.303,lip,0.012,{topCol:shadeCol(lip,1.13)});
+    for (const side of [-1,1]) mb.addBox(x+side*0.404,0.679,z+i*0.304,0.032,0.017,0.22,steel);
+  }
+}
+
+export function addShelterNet3D(mb, x, y, z) {
+  const patches = [[0.251,0.28,0.153],[0.135,0.168,0.092],[0.34,0.312,0.204],[0.178,0.205,0.116]];
+  const point = (i,j) => {
+    const u=i/6-1, v=j/6-1;
+    return [x+u*0.491, y+0.025*Math.cos(i*1.3+j*1.7)-0.138*(u**16+v**16), z+v*0.49];
+  };
+  for (let i=0;i<12;i++) {
+    for (let j=0;j<12;j++) {
+      const k=(i*37+j*17+i*j*23)%29;
+      if (k===0 || k===4 || k===16) continue;
+      const a=point(i,j), b=point(i,j+0.96), c=point(i+0.96,j+0.96), d=point(i+0.96,j);
+      mb.addQuad(a,b,c,d,patches[k%4],0.02,0.05);
+      if (k%3===0) mb.addTri(a,b,[a[0]+0.055,a[1]+0.038,a[2]+0.041],patches[(k+1)%4],0.01,0.05);
+    }
+  }
+}
+
 export class RigNode3D {
   constructor(name, builderOrFloats, opts = {}) {
     this.name = name;

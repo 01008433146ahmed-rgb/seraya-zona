@@ -3978,7 +3978,6 @@ export class UIManager {
     this._lastMinimapFrameSig = '';
     this._minimapBldgHashTok = '';
     this._minimapLang = '';
-    this._lastSqcamBadgeSig = '';
     this._lastHoverCardSig = '';
   }
 
@@ -6745,8 +6744,6 @@ export class UIManager {
     this.syncHud6aMinimap(state, uiState, this._lastRenderer3d || null);
     // Stage 5.2 Node 2A: Sync compact top tactical compass strip (dirty-signature guarded)
     this.syncHud6aCompass(state, uiState, this._lastRenderer3d || null);
-    // Queue 10: Sync clean RU/EN over-unit SquadCam weapon & armor/AP telemetry plaque (dirty-signature guarded, 0 idle writes)
-    this.syncHud6aSqcamBadge(state, uiState, this._lastRenderer3d || null);
     // Queue 13: Sync battlefield hover tactical inspection dossier card (strict class weapons, 0 AK fallback on armor/support/HQ, 0 idle writes)
     this.syncHud6aUnitHoverCard(state, uiState, this._lastRenderer3d || null);
 
@@ -7236,183 +7233,6 @@ export class UIManager {
       dZoomIn.classList.toggle('is-at-limit', Boolean(lim.atMin));
       dZoomIn.setAttribute('aria-disabled', lim.atMin ? 'true' : 'false');
     }
-  }
-
-  /**
-   * Queue 10: Frameless smoky-glass [ ] over-unit SquadCam plaque (`#hud6a-sqcam-badge`)
-   * with strict RU/EN weapon caliber parity (BTR-82A 30mm 2A72, T-72B3 125mm 2A46M, 2B14 82mm, AK-74M 5.45mm + RPG-7, PKM 7.62mm),
-   * quantized 2px coordinates (0 idle DOM writes), and pointer-events: none.
-   */
-  syncHud6aSqcamBadge(state, uiState = {}, renderer3d = null) {
-    const badge = this._el('hud6a-sqcam-badge');
-    if (!badge) return;
-    const sqActive = Boolean(
-      state &&
-      !state.over &&
-      (uiState?.squadCamActive || renderer3d?.isSquadCamActive?.()) &&
-      !uiState?.cinemaDemoActive &&
-      !uiState?.isPanorama &&
-      !renderer3d?.isCameraModeTransitioning?.() &&
-      !renderer3d?.hasActiveOutgoingAttackFx?.()
-    );
-    const vp = renderer3d?.camera?.vpMat;
-    if (!sqActive || !vp) {
-      if (this._lastSqcamBadgeSig !== 'hidden') {
-        this._lastSqcamBadgeSig = 'hidden';
-        badge.classList.add('hidden');
-      }
-      return;
-    }
-
-    const units = state.units || [];
-    let targetU = null;
-    const hov = state.hoverTile;
-    if (hov && isInBounds(state, hov.x, hov.y)) {
-      const hu = getUnitAt(state, hov.x, hov.y);
-      if (hu && hu.alive && hu.embarkedInId == null) {
-        const fogged = state.fog?.player?.[hu.y]?.[hu.x] === 1;
-        const vis = hu.team === 'player' || hu.spotted || (!fogged && hu.concealedFor?.player !== true);
-        const wallOcc = renderer3d.isSquadCamTileBadgeOccludedByWall?.(state, hu.x, hu.y, 0.85);
-        if (vis && !wallOcc) targetU = hu;
-      }
-    }
-    if (!targetU) {
-      const wantUid = uiState?.squadCamUnitId ?? state.selectedUnitId;
-      for (let i = 0; i < units.length; i++) {
-        const cand = units[i];
-        if (cand && cand.alive && cand.embarkedInId == null && cand.uid === wantUid) {
-          targetU = cand;
-          break;
-        }
-      }
-      if (!targetU) targetU = getSelectedUnit(state);
-    }
-    const def = targetU ? getUnitType(targetU.typeId) : null;
-    if (!targetU || !targetU.alive || def?.staticObj || renderer3d._unitMarches?.has?.(targetU.uid)) {
-      if (this._lastSqcamBadgeSig !== 'hidden') {
-        this._lastSqcamBadgeSig = 'hidden';
-        badge.classList.add('hidden');
-      }
-      return;
-    }
-
-    const vw = (typeof window !== 'undefined' ? window.innerWidth : 1920) || 1920;
-    const vh = (typeof window !== 'undefined' ? window.innerHeight : 1080) || 1080;
-    const metaPos = renderer3d._lastRenderedUnitMeta?.get?.(targetU.uid);
-    const wx = metaPos ? metaPos.wx : (targetU.x + 0.5) * 2.0;
-    const wz = metaPos ? metaPos.wz : (targetU.y + 0.5) * 2.0;
-    const gy = typeof renderer3d._sampleGroundY === 'function'
-      ? renderer3d._sampleGroundY(wx, wz)
-      : ((getElevation(state, targetU.x, targetU.y) || 0) * 0.55);
-    const isVeh = def?.chassis === 'tracked' || def?.chassis === 'wheeled';
-    const wy = gy + (isVeh ? 1.48 : 1.54);
-
-    // Zero-alloc inline clip-space projection (0 object/array allocations per 60 Hz frame!)
-    const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
-    if (cw <= 0.05) {
-      if (this._lastSqcamBadgeSig !== 'hidden') {
-        this._lastSqcamBadgeSig = 'hidden';
-        badge.classList.add('hidden');
-      }
-      return;
-    }
-    const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
-    const cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13];
-    const cz = vp[2] * wx + vp[6] * wy + vp[10] * wz + vp[14];
-    const ndcX = cx / cw, ndcY = cy / cw, ndcZ = cz / cw;
-    if (ndcZ < -1 || ndcZ > 1 || ndcX < -1.15 || ndcX > 1.15 || ndcY < -1.15 || ndcY > 1.15) {
-      if (this._lastSqcamBadgeSig !== 'hidden') {
-        this._lastSqcamBadgeSig = 'hidden';
-        badge.classList.add('hidden');
-      }
-      return;
-    }
-
-    const lang = state.lang || this.lang || 'ru';
-    const rawSx = Math.round((ndcX * 0.5 + 0.5) * vw);
-    const rawSy = Math.round((0.5 - ndcY * 0.5) * vh);
-    const sx = ((Math.max(252, Math.min(vw - 252, rawSx))) >> 1) << 1;
-    const sy = ((Math.max(176, Math.min(vh - 172, rawSy))) >> 1) << 1;
-
-    const isEnemy = targetU.team !== 'player';
-    const mHp = Math.max(1, Math.round(targetU.maxHp || def?.hp || 100));
-    const visOvHp = uiState?.visualHpOverrides?.get?.(targetU.uid)?.hp;
-    const cHp = Math.max(0, Math.round(Number.isFinite(visOvHp) ? visOvHp : (targetU.hp ?? 0)));
-    const mAp = Math.max(1, Math.round(targetU.maxAp || def?.ap || 5));
-    const cAp = Math.max(0, Math.floor((targetU.ap || 0) + 1e-6));
-    const isDef = Boolean(!isEnemy && (targetU.entrenched || uiState?.heldUnitIds?.has?.(targetU.uid)));
-
-    // Fast primitive dirty-flag guard BEFORE string formatting or DOM queries!
-    const fastKey = `${lang}|${targetU.uid}|${isEnemy ? 1 : 0}|${isDef ? 1 : 0}|${cHp}/${mHp}|${cAp}/${mAp}:${getAvailableMoveAp(targetU)}/${getAvailableCombatAp(targetU)}|${sx},${sy}`;
-    if (fastKey === this._lastSqcamBadgeSig) return;
-    this._lastSqcamBadgeSig = fastKey;
-
-    let csLabel = '';
-    if (!isEnemy) {
-      csLabel = this._sqcamCallsignMap?.get?.(targetU.uid) || '';
-      if (!csLabel) {
-        const cardBtn = typeof document !== 'undefined'
-          ? document.querySelector(`#hud6a-squad-strip button[data-uid="${targetU.uid}"]`)
-          : null;
-        csLabel = cardBtn?.dataset?.callsign || t(lang, targetU.typeId === 'inf' ? 'hud.gear.mgCode' : getCallsignKeyForType(targetU.typeId));
-      }
-    } else {
-      csLabel = def?.nameKey ? t(lang, def.nameKey) : targetU.typeId.toUpperCase();
-    }
-
-    const wpnKeyMap = this._sqcamWpnKeyMap || (this._sqcamWpnKeyMap = Object.freeze({
-      ass: 'hud6a.sq_badge_ass',
-      eng: 'hud6a.sq_badge_ass',
-      par: 'hud6a.sq_badge_ass',
-      inf: 'hud6a.sq_badge_inf',
-      for: 'hud6a.hcard_wpn_for',
-      tnk: 'hud6a.sq_badge_tnk',
-      apc: 'hud6a.sq_badge_apc',
-      ifv: 'hud6a.sq_badge_apc',
-      tec: 'hud6a.hcard_wpn_tec',
-      mor: 'hud6a.sq_badge_mor',
-      art: 'hud6a.hcard_wpn_art',
-      mrl: 'hud6a.hcard_wpn_mrl',
-      atg: 'hud6a.hcard_wpn_atg',
-      fpv: 'hud6a.sq_badge_fpv',
-      bmb: 'hud6a.sq_badge_fpv',
-      fpv_fiber: 'hud6a.sq_badge_fpv_fiber',
-      rec: 'hud6a.hcard_wpn_rec',
-      uav: 'hud6a.hcard_wpn_rec',
-      ew: 'hud6a.sq_badge_ew',
-      rer_station: 'hud6a.sq_badge_ew',
-      hq_bunker: 'hud6a.hcard_wpn_hq',
-      supply_truck: 'hud6a.hcard_wpn_sup'
-    }));
-    const wpnTxt = wpnKeyMap[targetU.typeId]
-      ? t(lang, wpnKeyMap[targetU.typeId])
-      : (def?.nameKey ? t(lang, def.nameKey) : '');
-
-    const hpLbl = t(lang, isVeh ? 'hud6a.armor_unit' : 'hud6a.hp_unit');
-    const statTxt = isEnemy
-      ? `${hpLbl} ${cHp}/${mHp}`
-      : `${hpLbl} ${cHp}/${mHp} · ${formatMoveCombat(lang, targetU)}`;
-
-    if (!this._sqcamBadgeDom) {
-      badge.innerHTML =
-        '<span class="hud6a-sqb-cs"></span>' +
-        '<span class="hud6a-sqb-sep">•</span>' +
-        '<span class="hud6a-sqb-wpn"></span>' +
-        '<span class="hud6a-sqb-sep">•</span>' +
-        '<span class="hud6a-sqb-stat"></span>';
-      this._sqcamBadgeDom = {
-        cs: badge.querySelector('.hud6a-sqb-cs'),
-        wpn: badge.querySelector('.hud6a-sqb-wpn'),
-        stat: badge.querySelector('.hud6a-sqb-stat')
-      };
-    }
-    this._sqcamBadgeDom.cs.textContent = csLabel;
-    this._sqcamBadgeDom.wpn.textContent = wpnTxt;
-    this._sqcamBadgeDom.stat.textContent = statTxt;
-    badge.dataset.unitClass = targetU.typeId;
-    badge.className = `hud6a-sqcam-badge${isEnemy ? ' is-enemy' : (isDef ? ' is-defending' : '')}`;
-    badge.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
-    this._sqcamBadgeDomWriteCount = (this._sqcamBadgeDomWriteCount || 0) + 1;
   }
 
   _getTacticalClassSilhouetteSvg(typeId) {
@@ -13023,14 +12843,18 @@ export class UIManager {
         this.handlers.onUiClick?.();
         this.handlers.onSelectAssaultWeapon?.(mode);
       });
-      wEl?.addEventListener('mouseenter', () => {
+      wEl?.addEventListener('pointerenter', () => {
         if (wEl.disabled || wEl.classList.contains('hidden')) return;
         this.handlers.onWeaponSlotHover?.(mode);
       });
-      wEl?.addEventListener('mouseleave', () => {
+      wEl?.addEventListener('pointerleave', () => {
         this.handlers.onWeaponSlotHover?.(null);
       });
     }
+    const dock = this._el('hud6a-bc');
+    const leaveWeaponDock = () => this.handlers.onWeaponSlotHover?.(null);
+    dock?.addEventListener('pointerleave', leaveWeaponDock);
+    dock?.addEventListener('pointercancel', leaveWeaponDock);
 
     // Top-Left AI Control Bar (`АВТОБОЙ` + `ИИ: АВТО / ТАКТИКА`)
     this._el('hud6a-autobattle-btn')?.addEventListener('click', (e) => {

@@ -1178,43 +1178,15 @@ function getBakhmutCellLocalBounds(cellInfo) {
 let _cachedRubbleProtos = null;
 function getRubblePrototypes3D() {
   if (_cachedRubbleProtos) return _cachedRubbleProtos;
-  const weatheredConc = [0.236, 0.242, 0.250];
-  const fractureLight = [0.266, 0.272, 0.281];
-  const slabDeckDust  = [0.210, 0.216, 0.224];
-  const screeMid      = [0.202, 0.208, 0.216];
-  const screeDark     = [0.172, 0.177, 0.185];
-  const soffitDark    = [0.152, 0.157, 0.165];
-  const rebarSteel    = [0.152, 0.155, 0.160];
-
-  const p0 = new MeshBuilder3D();
-  p0.addBox(-0.10, 0.0, 0.0, 0.76, 0.16, 0.88, weatheredConc, {
-    topCol: weatheredConc, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.86, taperTopZ: 0.90, noBottom: true, spec: 0.13, heat: 0.01
+  _cachedRubbleProtos = Array.from({length:4},(_,i)=>{
+    const mb = new MeshBuilder3D();
+    addIrregularSlabShard3D(mb,{
+      cy:.09, width:.93, depth:.56+i*.08, thick:.19, shadowDrop:0,
+      sides:6+i%3, seed:71+i*17, rebars:i===3 ? 2 : 0,
+      kind:i===1 ? 'panel_jamb' : 'slab',topCol:[.248,.243,.231],edgeCol:[.204,.202,.197]
+    });
+    return mb.build();
   });
-  p0.addBox(0.32, -0.01, -0.18, 0.34, 0.15, 0.48, fractureLight, {
-    topCol: weatheredConc, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.72, noBottom: true, spec: 0.14, heat: 0.01
-  });
-
-  const p1 = new MeshBuilder3D();
-  p1.addBox(0.0, 0.0, 0.0, 0.96, 0.15, 0.72, fractureLight, {
-    topCol: slabDeckDust, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.78, taperTopZ: 0.66, shiftTopX: -0.08, noBottom: true, spec: 0.13, heat: 0.01
-  });
-
-  const p2 = new MeshBuilder3D();
-  p2.addBox(0.0, -0.04, 0.0, 0.94, 0.28, 0.88, screeMid, {
-    topCol: weatheredConc, sideCol: screeMid, botCol: screeDark, taperTopX: 0.36, taperTopZ: 0.42, shiftTopX: 0.08, shiftTopZ: -0.06, noBottom: true, spec: 0.12, heat: 0.01
-  });
-  p2.addBox(-0.18, -0.08, 0.16, 0.56, 0.20, 0.52, screeDark, {
-    topCol: screeMid, taperTopX: 0.44, taperTopZ: 0.46, rotY: 0.48, noBottom: true, spec: 0.12, heat: 0.01
-  });
-
-  const p3 = new MeshBuilder3D();
-  p3.addBox(-0.08, 0.0, 0.0, 0.74, 0.22, 0.66, weatheredConc, {
-    topCol: slabDeckDust, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.68, taperTopZ: 0.74, noBottom: true, spec: 0.14, heat: 0.01
-  });
-  addBentRebarRod3D(p3, 0.26, 0.03, -0.12, 1.0, 0.20, -0.10, 0.32, -0.11, 0.20, rebarSteel, 2.0);
-  addBentRebarRod3D(p3, 0.24, -0.03, 0.14, 1.0, -0.10, 0.25, 0.28, -0.09, 0.16, rebarSteel, 2.0);
-
-  _cachedRubbleProtos = [p0.build(), p1.build(), p2.build(), p3.build()];
   return _cachedRubbleProtos;
 }
 
@@ -2215,19 +2187,11 @@ export function addContinuousRubbleTalus3D(mb, opts = {}) {
     const yaw = (rnd(ci, 127) - 0.5) * 1.65;
     const safePt = clampBoxForRotBox(baseCell.p[0], baseCell.p[1] + ch * 0.26, baseCell.p[2], cw, cd, yaw, clampBox, 0.022);
     if (!safePt) continue;
-    const isBrick = (ci % 5 === 2);
-    const isDarkStone = (ci % 5 === 4);
-    const bCol = isBrick ? brickBlock : (isDarkStone ? ashHollow : panelChunk);
-    mb.addBox(safePt[0], safePt[1], safePt[2], cw, ch, cd, bCol, {
-      rotY: yaw,
-      rotX: (wallSide === 'N' ? 0.24 : wallSide === 'S' ? -0.24 : 0.10) * (1.0 - rv * 0.5),
-      rotZ: (rnd(ci, 131) - 0.5) * 0.30,
-      taperTopX: 0.66 + (ci % 3) * 0.12,
-      taperTopZ: 0.72 + (ci % 2) * 0.12,
-      noBottom: true,
-      topCol: isBrick ? brickBlock : (isDarkStone ? ashMid : spallTop),
-      spec: 0.15,
-      heat: 0.01
+    addIrregularSlabShard3D(mb,{
+      cx:safePt[0],cy:safePt[1],cz:safePt[2],width:cw,depth:cd,thick:.18,
+      yaw,pitch:(wallSide==='N' ? .31 : -.31)*(1-rv*.5),roll:(rnd(ci,131)-.5)*.56,
+      seed:ci+397,rebars:ci%6===0 ? 1 : 0,shadowDrop:0,clampBox,
+      topCol:ci%3===0 ? panelChunk : ashMid,edgeCol:ashHollow
     });
   }
 }
@@ -2921,7 +2885,7 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
 
   const sweepCurb = (length, sample, topH = 0.140, lowFlush = false) => {
     let prev;
-    const h1 = lowFlush ? 0.030 : (topH - 0.025);
+    const h1 = lowFlush ? 0.030 : topH - (topH < .08 ? .014 : .025);
     const h2 = lowFlush ? 0.042 : topH;
     const section = (s, k) => {
       const [x, z, nx, nz] = sample(s);
@@ -3055,7 +3019,7 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
         const p0 = [cx - rL * Math.cos(a0), h - 0.0005, cz + rL * Math.sin(a0)];
         const p1 = [cx - rL * Math.cos(a1), h - 0.0005, cz + rL * Math.sin(a1)];
         const cPt = [cx, h - 0.0005, cz];
-        mb.addQuad(cPt, p0, p1, cPt, paving, 0.1, -14);
+        mb.addTri(cPt, p0, p1, paving, 0.1, -14);
       }
       const sideD = (zFront - rL) - zBack, arc = rL * Math.PI * 0.5;
       sweepCurb(sideD + arc, (s) => {
@@ -3075,7 +3039,7 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
         const p0 = [cx + rR * Math.sin(a0), h - 0.0005, cz + rR * Math.cos(a0)];
         const p1 = [cx + rR * Math.sin(a1), h - 0.0005, cz + rR * Math.cos(a1)];
         const cPt = [cx, h - 0.0005, cz];
-        mb.addQuad(cPt, p0, p1, cPt, paving, 0.1, -14);
+        mb.addTri(cPt, p0, p1, paving, 0.1, -14);
       }
       const arc = rR * Math.PI * 0.5, sideD = (zFront - rR) - zBack;
       sweepCurb(arc + sideD, (s) => {
@@ -3100,7 +3064,7 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
   //    Continuously guides sidewalks along Main Avenue & intra-quarter streets and closes smoothly around 10-segment circular corners
   //    strictly at intra-quarter asphalt driveways (`x = 0, 2, 6, 10, 14` and `y = 7`) without broken stubs or grey holes!
   const emitBlockSidewalkCollar = (bx0, bx1, bz0, bz1, wW, wE, wN, wS, openEast = false, doors = null) => {
-    const hSw = 0.044, hCb = 0.056, rC = 0.34, SEGS_C = 10;
+    const hSw = 0.044, hCb = 0.056, rC = 0.38, SEGS_C = 10;
     const xOutW = bx0 - wW, xOutE = bx1 + wE;
     const zOutN = bz0 - wN, zOutS = bz1 + wS;
     const rNW = (wW > 0 && wN > 0) ? rC : 0;
@@ -3123,12 +3087,12 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
 
     // 10-segment circular sidewalk corner fans (SW, SE, NE, NW)
     const emitCornerFan = (cx, cz, sx, sz) => {
-      // Inner fill quad bridging building corner `[bx, bz]` to arc center `[cx, cz]`
-      const ix0 = Math.min(cx, sx < 0 ? bx0 + 0.02 : bx1 - 0.02);
-      const ix1 = Math.max(cx, sx < 0 ? bx0 + 0.02 : bx1 - 0.02);
-      const iz0 = Math.min(cz, sz < 0 ? bz0 + 0.02 : bz1 - 0.02);
-      const iz1 = Math.max(cz, sz < 0 ? bz0 + 0.02 : bz1 - 0.02);
-      if (ix1 - ix0 > 0.01 && iz1 - iz0 > 0.01) patch(ix0, iz0, ix1 - ix0, iz1 - iz0, hSw, paving);
+      // Fill only the gap between the arc and the straight paving strips.
+      const innerX = sx<0 ? bx0 + .04 : bx1 - .04;
+      const innerZ = sz<0 ? bz0 + rear : bz1 + garden;
+      if ((innerX-cx)*sx<0 && (innerZ-cz)*sz<0) {
+        patch(Math.min(cx,innerX),Math.min(cz,innerZ),Math.abs(cx-innerX),Math.abs(cz-innerZ),hSw,paving);
+      }
       for (let k = 0; k < SEGS_C; k++) {
         const a0 = (k / SEGS_C) * (Math.PI * 0.5), a1 = ((k + 1) / SEGS_C) * (Math.PI * 0.5);
         const p0 = [cx + sx * rC * Math.cos(a0), hSw - 0.0003, cz + sz * rC * Math.sin(a0)];
@@ -3151,28 +3115,13 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
     }
 
     // Continuous swept low-profile BR-100 curb (`hCb = 0.056 m`) with 10-segment circular corner arcs
+    // Use the same bevel and width across straight and curved stones.
     const sweepArc = (cx, cz, aStart, aDelta) => {
-      const arcLen = rC * Math.abs(aDelta);
-      let prev;
-      for (let k = 0; k <= SEGS_C; k++) {
-        const ang = aStart + (aDelta * k) / SEGS_C;
-        const cs = Math.cos(ang), sn = Math.sin(ang);
-        const x = cx + rC * cs, z = cz + rC * sn;
-        const nx = -cs, nz = -sn;
-        const p = (r, h) => [x + nx * r, h, z + nz * r];
-        const row = [p(0, 0.012), p(0, hCb - 0.014), p(0.022, hCb), p(0.13, hCb)];
-        if (prev) {
-          for (let j = 0; j < 3; j++) {
-            const a = prev[j], b = row[j], c = row[j + 1], d = prev[j + 1];
-            const normal = j === 0 ? [-nx, 0, -nz] : j === 1 ? [-nx * 0.707, 0.707, -nz * 0.707] : [0, 1, 0];
-            const col = shade(stone, (k === SEGS_C ? 0.72 : 0.92) * [0.54, 0.96, 0.86][j]);
-            const forward = (b[2] - a[2]) * nx > (b[0] - a[0]) * nz;
-            for (const v of forward ? [a, b, c, a, c, d] : [a, d, c, a, c, b]) mb.pushVertex(...v, ...normal, col, 0.1, -14);
-          }
-        }
-        prev = row;
-      }
-      void arcLen;
+      const length = rC*Math.abs(aDelta);
+      sweepCurb(length, s => {
+        const a=aStart+aDelta*s/length, nx=Math.cos(a), nz=Math.sin(a);
+        return [cx+rC*nx,cz+rC*nz,-nx,-nz];
+      },hCb);
     };
 
     if (wS > 0 && (xOutE - rSE) > (xOutW + rSW)) {
@@ -3260,14 +3209,14 @@ const districtDrives = [
 // junction and the entire curved section (sampled like the render mesh).
 const roadSegments = [
   ...districtDrives.map(d=>[...d,WALK_HALF]),
-  [WEST_LIMIT,23.26,EAST_LIMIT,23.26,4.8],
+  [WEST_LIMIT,23.26,EAST_LIMIT,23.26,5.16],
   [-12.6,7.79,0,7.79,2.37],[0,4.09,40,4.09,3.57],
-  [18,-3,18,0,2.62],[SE_TURN_X+SE_BRANCH_WIDTH/2,28.02,SE_TURN_X+SE_BRANCH_WIDTH/2+(SOUTH_LIMIT-28.02)*.42,SOUTH_LIMIT,4.82]
+  [18,-3,18,0,2.62],[SE_TURN_X+SE_BRANCH_WIDTH/2,28.02,SE_TURN_X+SE_BRANCH_WIDTH/2+(SOUTH_LIMIT-28.02)*.42,SOUTH_LIMIT,4.86]
 ];
 const nwRoadFrames=nwStations(20);
 for(let i=1;i<nwRoadFrames.length;i++){
   const [x,z]=nwRoadFrames[i-1], [u,v]=nwRoadFrames[i];
-  roadSegments.push([x,z,u,v,3.1]);
+  roadSegments.push([x,z,u,v,3.1+1.75]);
 }
 function roadClearance(x,z) {
   let min=Infinity;
@@ -3282,12 +3231,73 @@ function roadClearance(x,z) {
 // These surfaces share the avenue's actual material pass, atlas and normals.
 // The existing nine-cell extensions end at x=-18 / 54 and z=28.26.
 export const BAKHMUT_ROADS = {
-  crossings:[-1.15,29,34.54,47.8],
+  crossings:[-.66,34.54],
+  northCrossings:[3,33],
+  northAxis:(.52+7.66)/2,
+  alleyCrossings:[13,21,29],
+  alleyStripeEnd:18.80,
+  halfCrossing:.86,
   parkingLines:Array.from({length:6},(_,i)=>45.80+1.98*i),
   footpaths:[[-1.2,1.36,-1.2,4.54,.134], [58,5.4,66.9,5.4,.134], [51,27.13,61,27.13,.134]],
   nwFrameAtZ, nwEndZ: NW_END_Z, nwGrade: NW_GRADE,
   seX: SE_TURN_X+SE_BRANCH_WIDTH/2, seGrade:.42, seWidth:SE_BRANCH_WIDTH
 };
+// The continuous asphalt mesh supplies the bowl and its normals. Wedges
+// penetrate the outer slope so their broken edges never hover over the lip.
+export function emitRoadDetails3D(mb, craters, manholes, radiusAt, noise) {
+  const metal = [.122,.120,.116], oxide = [.070,.068,.065], iron = [.214,.212,.206];
+  let fragments=0;
+  for (const [i,cr] of craters.entries()) {
+    const n=Math.ceil(26*cr.rad);
+    const point=(a,r,h) => {
+      const d = radiusAt(cr,a)*r;
+      return [cr.cx+Math.cos(a)*d,h,cr.cz+Math.sin(a)*d];
+    };
+    for (let k=0;k<n*3;k++) {
+      const rand=s=>noise(i*97+k,s,877);
+      const big=k<n, a=(k+cr.seed+.36*rand(1))*2*Math.PI/n;
+      const half=(big ? .75+.59*rand(2) : .19+.36*rand(2))*Math.PI/n;
+      const r=big ? .94+.13*rand(3) : 1.10+.29*rand(3);
+      const rise=big ? .024+.037*rand(4) : .019+.014*rand(4);
+      const w=big ? .10 : .042;
+      const top=shadeCol([.264,.260,.252],.64+.57*rand(5));
+      const side=shadeCol(top,.53);
+      const p=point(a-half,r-w,rise), q=point(a+half,r-w*.58,rise*.87);
+      const b=point(a+.3*half,r+w*1.46,.016);
+      const l=point(a-half,r-w,-.051), u=point(a+half,r-w*.58,-.051);
+      mb.addTri(p,q,b,top,.08,-17);
+      mb.addQuad(l,u,q,p,side,.05,-17);
+      mb.addTri(p,b,l,side,.05,-17);
+      mb.addTri(q,u,b,side,.05,-17);
+      fragments++;
+    }
+  }
+  for (const {cx,cz} of manholes) {
+    // 660 mm cover with a recessed joint and raised concentric casting.
+    const at=(r,h,k)=>[cx+r*Math.cos(k*Math.PI/16),.015+h,cz+r*Math.sin(k*Math.PI/16)];
+    const bands=[[.33,0,oxide],[.324,.004,iron],[.29,.004,metal],[.28,.002,oxide],
+                 [.269,.005,iron],[.245,.005,metal],[.238,.003,oxide],[.106,.003,metal],
+                 [.097,.006,iron],[.081,.006,metal],[.074,.003,oxide]];
+    for(let k=0;k<32;k++) {
+      for(let j=1;j<bands.length;j++) {
+        const [r,h]=bands[j-1], [s,y,col]=bands[j];
+        mb.addQuad(at(r,h,k),at(s,y,k),at(s,y,k+1),at(r,h,k+1),col,.35,-17);
+      }
+      mb.addTri(at(0,.003,k),at(.074,.003,k+1),at(.074,.003,k),metal,.21,-17);
+      if (!(k%2)) mb.addQuad(at(.229,.006,k),at(.119,.006,k),at(.119,.006,k+.45),at(.229,.006,k+.25),iron,.31,-17);
+    }
+  }
+  // Cast gutter grates, just clear of the foot of the BR-100.
+  for (const [x,z] of [[2.83,20.91],[11.68,20.91],[22.38,20.91],[31.28,20.91],
+                        [5.4,25.8],[26.8,25.8],[4.45,.74],[31.55,.74],[8.2,7.44],[27,7.44]]) {
+    const box=(dx,dz,w,d,y,col)=>mb.addBox(x+dx,y,z+dz,w,.006,d,col,{noBottom:true,spec:.22,heat:-17});
+    box(0,0,.54,.29,.018,oxide);
+    for (const side of [-1,1]) box(0,side*.132,.54,.026,.024,metal);
+    for (let k=-5;k<=5;k++) box(k*.051,0,.022,.236,.024,k%2 ? metal : iron);
+  }
+  return fragments;
+}
+
 export function emitAvenueApproaches3D(mb) {
   const road = [.5,.5,.5];
   const slab = (a,b,c,d) => mb.addQuad(a,b,c,d,road,.22,.08);
@@ -3852,129 +3862,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     for (const x of [46.74, 52.62]) patch(x - 0.61, 2.64, 1.22, 2.12, 0.1225, parkOilC);
   }
 
-  // 4) Queue 6/6: Thin 3D Tire-Tread & Ribbed Tank-Track Decal Ribbons (`y + 0.004 m` above local asphalt, ZERO z-fighting,
-  //    `wy <= 0.018 m <= 0.028 m` on playable grid -> `walkableViolations === 0`, ZERO new sampler2D, ZERO new draw calls,
-  //    strictly +Y CCW winding & restrained `4..8` luma contrast relative to unified asphalt, staying 100% inside roadways!).
-  {
-    const ashTreadCol = [0.122, 0.126, 0.131];
-    const trackBedCol = [0.080, 0.084, 0.088];
-    const btrLugCol   = [0.120, 0.124, 0.129];
 
-    const smoothSpline3D = (ctrl, subdiv = 5) => {
-      if (ctrl.length < 3) return ctrl;
-      const out = [ctrl[0]];
-      for (let i = 0; i < ctrl.length - 1; i++) {
-        const p0 = ctrl[Math.max(0, i - 1)];
-        const p1 = ctrl[i];
-        const p2 = ctrl[i + 1];
-        const p3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
-        for (let s = 1; s <= subdiv; s++) {
-          const t = s / subdiv, t2 = t * t, t3 = t2 * t;
-          const cr = (a, b, c, d) => 0.5 * (
-            (2 * b) + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3
-          );
-          out.push([cr(p0[0], p1[0], p2[0], p3[0]), cr(p0[1], p1[1], p2[1], p3[1]), cr(p0[2], p1[2], p2[2], p3[2])]);
-        }
-      }
-      return out;
-    };
-
-    const addUpQuad = (a, b, c, d, col, specVal) => {
-      const crossY = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
-      if (crossY >= 0) mb.addQuad(a, b, c, d, col, specVal, -14);
-      else mb.addQuad(a, d, c, b, col, specVal, -14);
-    };
-
-    const emitPairedDecalRibbon = (rawPts, halfGauge, stripW, col, specVal = 0.06, doSmooth = true) => {
-      const pts = doSmooth ? smoothSpline3D(rawPts, 4) : rawPts;
-      const norms = pts.map((p, idx) => {
-        const pPrev = pts[Math.max(0, idx - 1)];
-        const pNext = pts[Math.min(pts.length - 1, idx + 1)];
-        const tx = pNext[0] - pPrev[0], tz = pNext[1] - pPrev[1];
-        const tl = Math.hypot(tx, tz) || 1;
-        return [-tz / tl, tx / tl];
-      });
-      for (const side of [-1, 1]) {
-        const offC = side * halfGauge;
-        const offL = offC - stripW * 0.5, offR = offC + stripW * 0.5;
-        for (let k = 0; k < pts.length - 1; k++) {
-          const [x0, z0, y0] = pts[k], [x1, z1, y1] = pts[k + 1];
-          const [nx0, nz0] = norms[k], [nx1, nz1] = norms[k + 1];
-          addUpQuad(
-            [x0 + nx0 * offL, y0, z0 + nz0 * offL],
-            [x1 + nx1 * offL, y1, z1 + nz1 * offL],
-            [x1 + nx1 * offR, y1, z1 + nz1 * offR],
-            [x0 + nx0 * offR, y0, z0 + nz0 * offR],
-            col, specVal
-          );
-        }
-      }
-    };
-
-    // Passenger tyre arcs live underneath the paint in the shared atlas.
-    // 3D Ribbed Tank Track Cleat Imprints (`ТНК-1` at `(13.0, 25.0)` & `ТНК-2` at `(21.0, 25.0)`, `wy = 0.0175..0.0182 m <= 0.028 m`!)
-    const emitRibbedArmorTrackDecal = (pts, halfGauge, beltW, isTank) => {
-      emitPairedDecalRibbon(pts, halfGauge, beltW, trackBedCol, 0.07, false);
-      const step = isTank ? 0.19 : 0.17;
-      for (let k = 0; k < pts.length - 1; k++) {
-        const [x0, z0, y0] = pts[k], [x1, z1, y1] = pts[k + 1];
-        const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz) || 1;
-        const tx = dx / len, tz = dz / len;
-        const nx = -tz, nz = tx;
-        const nCleats = Math.max(1, Math.floor(len / step));
-        for (let c = 0; c < nCleats; c++) {
-          const t = (c + 0.5) / nCleats;
-          const bx = x0 + dx * t, bz = z0 + dz * t, by = y0 + (y1 - y0) * t + 0.0006;
-          for (const side of [-1, 1]) {
-            const cx = bx + nx * (side * halfGauge);
-            const cz = bz + nz * (side * halfGauge);
-            if (isTank) {
-              // Straight rectangular transverse tank trackpad cleat (0.082 m long x 0.34 m wide — ZERO chevrons/arrows!)
-              const hl = 0.041, hw = beltW * 0.47;
-              mb.addQuad(
-                [cx - tx * hl - nx * hw, by, cz - tz * hl - nz * hw],
-                [cx + tx * hl - nx * hw, by, cz + tz * hl - nz * hw],
-                [cx + tx * hl + nx * hw, by, cz + tz * hl + nz * hw],
-                [cx - tx * hl + nx * hw, by, cz - tz * hl + nz * hw],
-                ashTreadCol, 0.04, -14
-              );
-            } else {
-              // Staggered dual-shoulder rectangular BTR tire lug blocks
-              const hl = 0.038, hw = beltW * 0.21;
-              for (const lugSide of [-1, 1]) {
-                const sShift = lugSide * 0.022;
-                const lOff = lugSide * beltW * 0.24;
-                const lx = cx + tx * sShift + nx * lOff;
-                const lz = cz + tz * sShift + nz * lOff;
-                mb.addQuad(
-                  [lx - tx * hl - nx * hw, by, lz - tz * hl - nz * hw],
-                  [lx + tx * hl - nx * hw, by, lz + tz * hl - nz * hw],
-                  [lx + tx * hl + nx * hw, by, lz + tz * hl + nz * hw],
-                  [lx - tx * hl + nx * hw, by, lz - tz * hl + nz * hw],
-                  btrLugCol, 0.04, -14
-                );
-              }
-            }
-          }
-        }
-      }
-    };
-
-    // `ТНК-1` `(13.0, 25.0)` ribbed caterpillar track beds & cleats
-    emitRibbedArmorTrackDecal([
-      [7.60, 25.12, 0.0175], [11.20, 25.08, 0.0175], [12.75, 25.15, 0.0175],
-      [13.00, 25.45, 0.0175], [13.00, 23.15, 0.0175]
-    ], 0.84, 0.36, true);
-    // `ТНК-2` `(21.0, 25.0)` ribbed caterpillar track beds & cleats
-    emitRibbedArmorTrackDecal([
-      [26.80, 25.10, 0.0175], [22.90, 25.08, 0.0175], [21.25, 25.15, 0.0175],
-      [21.00, 25.45, 0.0175], [21.00, 23.15, 0.0175]
-    ], 0.84, 0.36, true);
-    // `БТР` `(5.0, 25.0)` wheeled 8x8 lug tread trail
-    emitRibbedArmorTrackDecal([
-      [0.35, 24.92, 0.0175], [3.10, 25.02, 0.0175], [5.05, 25.04, 0.0175], [7.35, 23.75, 0.0175]
-    ], 0.76, 0.25, false);
-  }
 }
 
 // Queue 6/6: Detailed Procedural Unpowered City Traffic Light (`emitTrafficLightPost3D`):
@@ -3994,12 +3882,12 @@ export function emitTrafficLightPost3D(fullMb, plinthMb, opts = {}) {
   const fullStart = fullMb.data.length;
   const plinthStart = plinthMb ? plinthMb.data.length : 0;
 
-  const postSteel  = [0.138, 0.148, 0.162];
-  const flangeCol  = [0.168, 0.178, 0.192];
-  const boxBody    = [0.068, 0.074, 0.084];
-  const borderCol  = [0.268, 0.278, 0.292]; // classic Soviet GOST light-grey backing border rim around dark signal head
-  const visorCol   = [0.052, 0.058, 0.066];
-  const cabBoxCol  = [0.156, 0.166, 0.180];
+  const postSteel  = [0.152, 0.149, 0.144];
+  const flangeCol  = [0.180, 0.177, 0.170];
+  const boxBody    = [0.074, 0.073, 0.071];
+  const borderCol  = [0.276, 0.272, 0.264]; // classic Soviet GOST light-grey backing border rim around dark signal head
+  const visorCol   = [0.058, 0.057, 0.055];
+  const cabBoxCol  = [0.168, 0.165, 0.159];
   // Strictly unpowered dark matte glass lenses (subtle dead-glass tint, ZERO emissive glow!)
   const deadRed    = [0.086, 0.036, 0.038];
   const deadAmber  = [0.082, 0.060, 0.032];
@@ -4140,27 +4028,33 @@ export function emitTrafficLightPost3D(fullMb, plinthMb, opts = {}) {
   }
 }
 
-// Emits all `8` unpowered city traffic lights at BR-100 sidewalk corners of the Left & Right Avenue Crosswalks
-// and the two Transverse Intra-Quarter Passages (`gx = 6` & `gx = 10`), strictly outside walkable tile centers (`walkableViolations === 0`).
+// The crossing edges and stop offsets are shared with the asphalt atlas.
 export function emitCityTrafficLights3D(fullMb, plinthMb) {
-  const specs = [
-    // 1..2: Left Avenue Crosswalk (`wx < 0`, North & South BR-100 sidewalk corners)
-    { wx: -0.55, wz: 20.26, baseY: 0.133, height: 3.68, vehYaw:  Math.PI * 0.5, pedYaw: 0.0,           clampBox: { minX: -1.20, maxX: -0.04, minZ: 19.90, maxZ: 21.10 } },
-    { wx: -0.55, wz: 26.26, baseY: 0.134, height: 3.66, vehYaw: -Math.PI * 0.5, pedYaw: Math.PI,       clampBox: { minX: -1.20, maxX: -0.04, minZ: 25.88, maxZ: 26.90 } },
-    // 3..4: Transverse Intra-Quarter Passage #1 (`gx = 6`, West `(5,9)` & East `(7,9)` curb corners)
-    { wx: 11.82, wz: 19.81, baseY: 0.046, height: 3.62, vehYaw: -Math.PI * 0.5, pedYaw:  Math.PI * 0.5, clampBox: { minX: 11.20, maxX: 11.994, minZ: 19.40, maxZ: 19.994 } },
-    { wx: 14.20, wz: 19.81, baseY: 0.046, height: 3.64, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 14.006, maxX: 14.80, minZ: 19.40, maxZ: 19.994 } },
-    // 5..6: Transverse Intra-Quarter Passage #2 (`gx = 10`, West `(9,9)` & East `(11,9)` curb corners)
-    { wx: 19.83, wz: 19.81, baseY: 0.046, height: 3.62, vehYaw: -Math.PI * 0.5, pedYaw:  Math.PI * 0.5, clampBox: { minX: 19.62, maxX: 19.994, minZ: 19.40, maxZ: 19.994 } },
-    { wx: 22.20, wz: 19.81, baseY: 0.046, height: 3.64, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 22.006, maxX: 22.80, minZ: 19.40, maxZ: 19.994 } },
-    // 7..9: Right Avenue Crosswalk (`x = 14`) & Eastern SE Intersection (`wx = 36.22 > 36.0`, outside `x = 17`)
-    { wx: 27.82, wz: 19.81, baseY: 0.046, height: 3.68, vehYaw: -Math.PI * 0.5, pedYaw: 0.0,           clampBox: { minX: 27.20, maxX: 27.994, minZ: 19.40, maxZ: 19.994 } },
-    { wx: 30.20, wz: 19.81, baseY: 0.046, height: 3.68, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 30.006, maxX: 30.80, minZ: 19.40, maxZ: 19.994 } },
-    { wx: 36.22, wz: 26.26, baseY: 0.134, height: 3.66, vehYaw: -Math.PI * 0.5, pedYaw: 0.0,           clampBox: { minX: 36.04, maxX: 36.70, minZ: 25.90, maxZ: 26.90 } }
-  ];
+  const { crossings, alleyCrossings, alleyStripeEnd, halfCrossing } = BAKHMUT_ROADS;
+  const posts = [];
   const startVert = fullMb.vertexCount;
-  for (const sp of specs) emitTrafficLightPost3D(fullMb, plinthMb, sp);
-  return { count: specs.length, startVert, endVert: fullMb.vertexCount };
+  const post = (wx,wz,baseY,height,face,pedYaw,distance,clampBox) => {
+    emitTrafficLightPost3D(fullMb,plinthMb,{wx,wz,baseY,height,vehYaw:face*Math.PI/2,pedYaw,clampBox});
+    posts.push({wx,wz,distance});
+  };
+  for (const [i,x] of crossings.entries()) {
+    const side = i===0 ? -1 : 1;
+    const wx = x+side*(halfCrossing+.94);
+    const distance = Math.abs(wx-x)-halfCrossing;
+    post(wx,20.24,i===0 ? .133 : .132,3.68,-side,0,distance);
+    post(wx,26.38,.134,3.66,side,Math.PI,distance);
+  }
+  for (const x of alleyCrossings) {
+    for (const side of [-1,1]) {
+      // Keep the entire housing inside the corner lot, including the visor.
+      const wx=x+side*1.19, wz=19.78;
+      post(wx,wz,.044,3.64,side,-side*Math.PI/2,wz-alleyStripeEnd,{
+        minX:side<0 ? wx-.38 : x+1.005, maxX:side<0 ? x-1.005 : wx+.38,
+        minZ:19.48,maxZ:19.995
+      });
+    }
+  }
+  return { count:posts.length, posts, startVert, endVert:fullMb.vertexCount };
 }
 
 // Southern sidewalk bus shelter (`wx ~ -10.10..-5.40 m, wz ~ 27.34..28.92 m`), open front & passenger bench facing NORTH (`-Z`) toward Main Avenue!
@@ -4992,109 +4886,21 @@ export function addCoarse3DRubbleCone3D(fullMb, plinthMb, opts = {}) {
     seed = 31, clampBox = null,
     cutSplitY = 0.445
   } = opts;
-  const ashBright  = [0.385, 0.400, 0.416]; // #90959a bright light-ash concrete block top
-  const ashMid     = [0.305, 0.318, 0.332]; // #7e8388 weathered concrete
-  const ashSide    = [0.208, 0.218, 0.230]; // #61666b concrete side
-  const creviceBlk = [0.024, 0.027, 0.032]; // #131518 deep boulder crevice shadow
-  const brickChip  = [0.295, 0.136, 0.070]; // muted dusty terracotta brick clast
-  const jambDark   = [0.045, 0.048, 0.054]; // broken window reveal notch
-  const rebarCol   = [0.132, 0.138, 0.146];
-  const nse = (k) => 0.5 + 0.5 * Math.sin(seed * 2.71 + k * 7.13);
-  const dLen = Math.hypot(dirX, dirZ) || 1;
-  const ux = dirX / dLen, uz = dirZ / dLen;
-  const vx = -uz, vz = ux;
-
-  const fullStartIdx = fullMb.data.length;
-  const plinthStartIdx = plinthMb ? plinthMb.data.length : 0;
-  const emitRoutedBox = (bx, by, bz, bw, bh, bd, col, boxOpts) => {
-    const [sx, sz] = clampPtToBox3D(bx, bz, clampBox);
-    const maxW = clampBox ? Math.max(0.10, Math.min(bw, (clampBox.maxX - clampBox.minX) * 0.86)) : bw;
-    const maxD = clampBox ? Math.max(0.10, Math.min(bd, (clampBox.maxZ - clampBox.minZ) * 0.86)) : bd;
-    let cxSafe = sx, czSafe = sz;
-    if (clampBox) {
-      const ext = Math.max(maxW, maxD) * 0.54;
-      cxSafe = Math.max(clampBox.minX + ext, Math.min(clampBox.maxX - ext, sx));
-      czSafe = Math.max(clampBox.minZ + ext, Math.min(clampBox.maxZ - ext, sz));
-    }
-    const topEst = by + bh * 0.62 + Math.max(maxW, maxD) * 0.18;
-    fullMb.addBox(cxSafe, by, czSafe, maxW, bh, maxD, col, boxOpts);
-    if (plinthMb && topEst <= cutSplitY) {
-      plinthMb.addBox(cxSafe, by, czSafe, maxW, bh, maxD, col, boxOpts);
-    }
-  };
-
-  // 1) Base conical talus bed (`noBottom: true`) anchored behind the indented 1F wall
-  const bedH = Math.min(0.40, peakH * 0.28);
-  emitRoutedBox(cx - ux * rx * 0.12, baseY + bedH * 0.5 + 0.02, cz - uz * rz * 0.12,
-    rx * 1.42, bedH, rz * 1.38, ashSide, {
-      topCol: ashMid, sideCol: creviceBlk, taperTopX: 0.48, taperTopZ: 0.50,
-      rotY: 0.28, noBottom: true, spec: 0.05, heat: 0.0
-    });
-  if (peakH > 0.65) {
-    const upperConeH = peakH * 0.62;
-    emitRoutedBox(cx - ux * rx * 0.26, baseY + upperConeH * 0.5 + 0.06, cz - uz * rz * 0.26,
-      rx * 0.98, upperConeH, rz * 0.94, ashSide, {
-        topCol: ashMid, sideCol: creviceBlk, taperTopX: 0.36, taperTopZ: 0.38,
-        shiftTopX: -ux * 0.18, shiftTopZ: -uz * 0.18, noBottom: true, spec: 0.05, heat: 0.0
-      });
-  }
-
-  // 2) Recognizable shattered 1-464 window-panel L-corner fragments tumbling down the cone!
-  for (let p = 0; p < panelChunks; p++) {
-    const t = (p + 0.3) / Math.max(1, panelChunks);
-    const along = (-0.28 + 0.62 * t) * Math.min(rx, rz);
-    const across = ((p % 2 === 0 ? -1 : 1) * (0.18 + 0.24 * nse(p * 5))) * Math.max(rx, rz);
-    const px = cx + ux * along + vx * across;
-    const pz = cz + uz * along + vz * across;
-    const py = baseY + Math.max(0.24, peakH * (0.72 - 0.48 * t));
-    const yaw = Math.atan2(ux, uz) + (nse(p * 9) - 0.5) * 1.25;
-    const tiltX = 0.28 + 0.24 * nse(p * 3 + 1);
-    const tiltZ = (p % 2 ? -1 : 1) * (0.22 + 0.20 * nse(p * 7));
-    // L-shaped broken precast window panel piece (spandrel + pier + dark window jamb groove)
-    emitRoutedBox(px, py, pz, 0.72, 0.17, 0.52, ashMid, {
-      topCol: ashBright, sideCol: ashSide, botCol: creviceBlk,
-      rotY: yaw, rotX: tiltX, rotZ: tiltZ, taperTopX: 0.84, noBottom: true, spec: 0.06, heat: 0.0
-    });
-    emitRoutedBox(px + 0.14 * Math.cos(yaw), py + 0.11, pz - 0.14 * Math.sin(yaw), 0.26, 0.18, 0.36, ashBright, {
-      topCol: ashBright, sideCol: jambDark,
-      rotY: yaw + 0.08, rotX: tiltX, rotZ: tiltZ, noBottom: true, spec: 0.06, heat: 0.0
+  const fullStartIdx=fullMb.data.length, plinthStartIdx=plinthMb?.data.length || 0;
+  const yaw=Math.atan2(dirX,dirZ);
+  const at=(u,v,h)=>[cx+u*Math.cos(yaw)+v*Math.sin(yaw),baseY+h,cz-u*Math.sin(yaw)+v*Math.cos(yaw)];
+  for (let i=0;i<panelChunks+2;i++) {
+    const y=Math.min(peakH*.82,.17+i*.185);
+    const reach=Math.min(peakH*.24,.13+i*.064);
+    const off=(i%2 ? -.22 : .22)*rx;
+    addIrregularSlabShard3D(fullMb,{
+      from:at(off,-rz*.51,y+reach),to:at(-off,rz*(.8-i*.1),Math.max(.14,y-reach)),
+      width:rx*1.05,thick:.20,seed:seed+i*7,crossSlope:i%2 ? .17 : -.14,
+      kind:i%3===1 ? 'panel_jamb' : 'slab',shadowDrop:0,clampBox
     });
   }
-
-  // 3) Coarse angular concrete boulders & crushed brick pockets (`wy = 0.04 .. peakH`)
-  for (let i = 0; i < boulders; i++) {
-    const uFrac = i / Math.max(1, boulders - 1);
-    const rad = Math.pow(uFrac, 0.62); // denser near apex, spreading smoothly to cell edge
-    const ang = -1.35 + 2.70 * nse(i * 11 + 3);
-    const localF = (-0.32 + 1.04 * rad * Math.cos(ang * 0.55)) * rx;
-    const localS = (Math.sin(ang) * (0.25 + 0.68 * rad)) * rz;
-    const bx = cx + ux * localF + vx * localS;
-    const bz = cz + uz * localF + vz * localS;
-    const hProfile = Math.max(0.0, 1.0 - Math.max(0, (localF + rx * 0.28) / (rx * 1.15)));
-    const bw = 0.22 + 0.32 * (1.0 - 0.45 * uFrac) * (0.65 + 0.5 * nse(i * 3));
-    const bd = 0.19 + 0.28 * (1.0 - 0.45 * uFrac) * (0.65 + 0.5 * nse(i * 5 + 2));
-    const bh = 0.14 + 0.24 * (0.55 + 0.6 * nse(i * 7 + 4));
-    const by = baseY + 0.03 + peakH * 0.74 * Math.pow(hProfile, 1.25) + bh * 0.32;
-    const isBrick = (i % 7 === 4);
-    const topC = isBrick ? brickChip : (i % 3 === 0 ? ashBright : ashMid);
-    const sideC = isBrick ? [0.16, 0.06, 0.034] : (i % 2 === 0 ? ashSide : creviceBlk);
-    emitRoutedBox(bx, by, bz, bw, bh, bd, sideC, {
-      topCol: topC, sideCol: sideC, botCol: creviceBlk,
-      taperTopX: 0.46 + 0.34 * nse(i), taperTopZ: 0.48 + 0.34 * nse(i + 9),
-      shiftTopX: (nse(i + 4) - 0.5) * 0.08,
-      rotY: i * 1.37 + seed * 0.2,
-      rotX: (nse(i * 2) - 0.5) * 0.45,
-      rotZ: (nse(i * 2 + 1) - 0.5) * 0.45,
-      noBottom: true, spec: isBrick ? 0.03 : 0.06, heat: 0.0
-    });
-    if (i < 4) {
-      const [rxSafe, rzSafe] = clampPtToBox3D(bx, bz, clampBox);
-      if (!plinthMb || by + 0.22 > cutSplitY) {
-        addBentRebarRod3D(fullMb, rxSafe, by + bh * 0.35, rzSafe,
-          ux * 0.7 + (i % 2 ? 0.35 : -0.35), 0.28, uz * 0.7, 0.22, -0.09, 0.13, rebarCol, 1e6);
-      }
-    }
-  }
+  emitCollapseDebris(fullMb,cx,baseY,cz,seed);
+  if(plinthMb && baseY<cutSplitY-.09) scatterChips(plinthMb,cx,baseY,cz,boulders,seed);
   if (clampBox) {
     clampMbRangeXZ(fullMb, fullStartIdx, clampBox);
     if (plinthMb) clampMbRangeXZ(plinthMb, plinthStartIdx, clampBox);
@@ -5763,7 +5569,7 @@ export function addIrregularSlabShard3D(mb, opts = {}) {
     const nW = wear(seed + i * 23 + 41);
     // Wedge thickness taper (thicker near anchored rear v < 0, thinner wedge toward fractured nose v > 0)
     const wedgeK = Math.max(0.54, Math.min(1.08, 0.86 - 0.24 * (p.v / Math.max(0.2, hd)) + (nW - 0.5) * 0.18));
-    const localT = thick * wedgeK;
+    const localT = thick >= .16 ? Math.max(.16,Math.min(.22,thick*wedgeK)) : thick*wedgeK;
     // Oblique bevel slant (0.045..0.115 m) so the light-ash concrete break face catches top skylight!
     const bev = p.isJamb ? 0.012 : (0.045 + 0.070 * wear(seed + i * 37 + 17));
     const rad = Math.hypot(p.u, p.v) || 1;
@@ -6114,6 +5920,10 @@ function emitArchFloorDeck3D(mb, x0, x1, z0, z1, yTop, opts = {}) {
 
   const baseC = tarTop ? [0.044, 0.049, 0.057] : archFloorAsh;
   const fCol = tarTop ? [0.165, 0.175, 0.188] : archFloorEdge;
+  if (!tarTop && yTop<=.58 && !uCutout) {
+    emitGroundDeck(mb,x0,x1,z0,z1,yTop,(x0+x1)/2);
+    return;
+  }
   const yBot = yTop - thick;
 
   // Subdivided 4x3 cellular grid so U-shaped floor breaches can drop out front/central cells while preserving rich corner AO!
@@ -6600,7 +6410,7 @@ export function emitOutskirtsArchitecturalBreach3D(mb, opts = {}) {
       amberBox: isFireFl ? { x0: x0 + 0.14, x1: x1 - 0.14, z0: z0 + 0.14, z1: z1 - 0.16, heat: 0.10 } : null,
       seed: seed + fl * 29
     });
-    if (fl <= floors - 2) {
+    if (fl>0 && fl <= floors - 2) {
       emitInteriorFloorDebris3D(mb, x0 + 0.22, x1 - 0.22, z0 + 0.22, zm - 0.08, yFl, seed + fl * 41, { density: 0.9 });
     }
     if (isFireFl) {
@@ -6707,7 +6517,7 @@ export function brokenPanel(mb, from, to, width, seed, kind = 'floor', crossSlop
     width: kind === 'beam' ? Math.max(0.45, width) : width,
     crossSlope,
     kind: kind === 'tar' ? 'tar' : (kind === 'window' || kind === 'half' ? 'panel_jamb' : 'slab'),
-    rebars: kind === 'tar' ? 1 : 2,
+    thick:.20, rebars: kind === 'tar' ? 1 : 2,
     seed
   });
 }
@@ -6830,6 +6640,58 @@ function emitBrokenBay(mb, x, y, z, ends) {
   }
 }
 
+// All first-floor zones are disjoint regions of one level deck. Partition
+// openings get a narrow stone threshold at exactly the same elevation.
+function emitGroundDeck(mb,x0,x1,z0,z1,y,entry) {
+  const l=Math.max(x0,entry-.37), r=Math.min(x1,entry+.37);
+  const strip=(a,b,c,d,col)=>{
+    if(b>a && d>c) mb.addQuad([a,y,c],[a,y,d],[b,y,d],[b,y,c],col,.05,-17);
+  };
+  const room=[.164,.16,.151], hall=[.116,.118,.116], sill=[.203,.198,.181];
+  strip(x0,l,z0,z1,room);
+  strip(r,x1,z0,z1,room);
+  strip(l,r,z0,z1-.11,hall);
+  strip(l,r,z1-.11,z1,sill);
+  mb.addQuad([x0,y-.18,z1],[x1,y-.18,z1],[x1,y,z1],[x0,y,z1],archConcWall,.04,-17);
+}
+
+function scatterChips(mb,x,y,z,count,seed) {
+  for(let i=0;i<count;i++) {
+    const pick=k=>breachHash01(seed,i,k);
+    const u=x+1.47*(pick(3)-.5), v=z+.94*(pick(7)-.5), a=pick(13)*6.28;
+    const r=.026+.065*pick(11);
+    const tip=[u+.21*r,y+r*.69,v];
+    for (let j=0;j<4;j++) {
+      const point=k=>[u+Math.cos(a+k*Math.PI/2)*r,y-.008,v+Math.sin(a+k*Math.PI/2)*r*.67];
+      mb.addTri(point(j+1),point(j),tip,shadeCol(archFloorAsh,.67+.55*pick(17+j)),.06,-17);
+    }
+  }
+}
+
+function emitCollapseDebris(mb,x,y,z,seed) {
+  scatterChips(mb,x,y,z,46,seed);
+  const panel=(from,to,w,kind,slope,k)=>addIrregularSlabShard3D(mb,{
+    from,to,width:w,kind,thick:.194,crossSlope:slope,shadowDrop:0,seed:seed+k,
+    topCol:[.273,.267,.254],edgeCol:[.228,.227,.221],rebars:3
+  });
+  panel([x-.58,y+.14,z+.15],[x+.41,y+.35,z-.21],.78,'slab',.13,1);
+  panel([x-.19,y+.31,z+.29],[x+.38,y+.73,z-.22],.57,'panel_jamb',-.16,2);
+  // Interrupted flight with a continuous saw-tooth edge and exposed rods.
+  const point=(k,side,dy=0)=>[x-.69+.097*k+side*.42,y+.066+.082*k+dy,z-.42+.105*k-side*.12];
+  const face=(a,b,c,d,n,col)=>ruinQuadWound(mb,a,b,c,d,col,col,col,col,.05,-17,n);
+  for (let i=0;i<5;i++) {
+    face(point(i,0),point(i,1),point(i,1,.082),point(i,0,.082),[0,0,-1],archConcMid);
+    face(point(i,0,.082),point(i,1,.082),point(i+1,1),point(i+1,0),[0,1,0],archFloorEdge);
+    for(const side of [0,1]) {
+      const n=[side ? 1 : -1,0,0];
+      face(point(i,side,-.16),point(i+1,side,-.16),point(i+1,side),point(i,side),n,archConcMid);
+      ruinTriWound(mb,point(i,side),point(i,side,.082),point(i+1,side),archConcMid,archConcMid,archConcMid,.04,-17,n);
+    }
+  }
+  for(const side of [.14,.82]) emitBreachRebarRod3D(mb,...point(5,side,-.08),.4,.48,1,.17,-.20,.14);
+  emitBentStructuralBeam3D(mb,[x+.62,y+.07,z+.39],[x-.48,y+.57,z-.21],{seed});
+}
+
 function addApartmentBreach(mb) {
   // Honest 5-story 1-464 breached apartment cross-section for `front_left_6x2` (`x = 1..5, y = 8..9`, anchor `(5, 9)` at `wx = 11.0, wz = 19.0`):
   //   - Toothed 0.26 m outer precast panel shell framing the diagonal breach
@@ -6874,11 +6736,8 @@ function addApartmentBreach(mb) {
 
   // 2) Terraced 0.22 m hollow-core PK floor slabs across all 5 tiers (1F..5F) — stepped back upward like city_approved_ref.jpeg
   //    so ALL 5 apartment levels, room partitions & doorways are clearly visible without upper floor lids hiding lower stories!
-  // 1F floor (`y = 0.51 m`)
-  emitArchFloorDeck3D(mb, -2.45, xE - 0.06, zN + 0.10, zS - 0.08, pTop, {
-    thick: 0.16, fasciaS: false, fasciaE: false, seed: 1231
-  });
-  emitInteriorFloorDebris3D(mb, -1.75, xE - 0.28, zN + 0.26, zMid - 0.12, pTop, 1237, { density: 0.90 });
+  emitGroundDeck(mb,-2.98,xE-.06,zN+.10,zS-.08,pTop,-1.12);
+  emitCollapseDebris(mb,-.56,pTop+fStep,-1.82,1241);
 
   const interiorStart = mb.data.length;
   // 2F PK floor deck (`y = 1.326 m`)
@@ -7012,6 +6871,8 @@ function addGuttedCourt(mb) {
   const fStep = PANEL_STEP;
   const xL = -2.76, xR = 2.76;
   const zB = -2.76, zF = 0.56;
+  emitGroundDeck(mb,xL+.06,xR-.06,zB+.06,zF-.06,pTop,0);
+  emitCollapseDebris(mb,1.88,pTop+2*fStep,-1.88,2233);
 
   emitArchFloorDeck3D(mb, xL + 0.06, xR - 0.06, zB + 0.06, zF - 0.06, pTop + 1 * fStep, {
     aoN: true, aoS: true, aoW: true, aoE: true, fasciaS: false, seed: 2101
@@ -7109,6 +6970,7 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
   }
   ruinQuadWound(mb, ptAt(u1, -0.025, backCoord), ptAt(u0, -0.025, backCoord), ptAt(u0, plinthY, backCoord), ptAt(u1, plinthY, backCoord), archConcWall, archConcWall, archConcWall, archConcWall, 0.04, 0.0, inN);
 
+  const faceStart=mb.data.length;
   const colW = (u1 - u0) / Math.max(1, nCols);
   const isBlindEnd = !isZ && nCols === 2 && (u1 - u0) < 4.2;
 
@@ -7136,7 +6998,7 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
     for (let fl = 0; fl < nFull; fl++) {
       const y0 = plinthY + fl * flStep;
       const y1 = y0 + flStep;
-      const pCol = ((fl + c + seed) & 1) ? pAshB : pAshA;
+      const pCol = mixCol(pAshA,pAshB,.46);
       const nearCrown = fl === nFull - 1 && maxFl < 4.85;
       const topTone = nearCrown ? mixCol(pCol, archSootDeep, 0.36) : pCol;
 
@@ -7170,13 +7032,14 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
         ruinQuadWound(mb, ptAt(w0, wy1, fixedCoord), ptAt(w1, wy1, fixedCoord), ptAt(w1, y1 - 0.018, fixedCoord), ptAt(w0, y1 - 0.018, fixedCoord), mixCol(pCol, archSootDeep, 0.44), mixCol(pCol, archSootDeep, 0.44), topTone, topTone, 0.10, 0.0, outN);
         ruinQuadWound(mb, ptAt(w0, wy0, revP), ptAt(w1, wy0, revP), ptAt(w1, wy1, revP), ptAt(w0, wy1, revP), archSootDeep, archSootDeep, archSootDeep, archSootDeep, 0.02, 0.0, outN);
         ruinQuadWound(mb, ptAt(w0 - 0.015, wy0, revP), ptAt(w1 + 0.015, wy0, revP), ptAt(w1 + 0.015, wy0 - 0.018, fixedCoord + sgn * 0.034), ptAt(w0 - 0.015, wy0 - 0.018, fixedCoord + sgn * 0.034), archConcWall, archConcWall, sillC, sillC, 0.14, 0.0, [0, 1, 0]);
-        if (nearCrown) {
-          emitSootPlumeFan3D(mb, face, fixedCoord, cMid, wy1 - 0.04, wHalf * 0.9, flStep * 0.19, ((c & 1) ? 0.10 : -0.10), seed + c * 19 + fl);
-        }
       }
       ruinQuadWound(mb, ptAt(c0, y1 - 0.018, fixedCoord - sgn * 0.008), ptAt(c1, y1 - 0.018, fixedCoord - sgn * 0.008), ptAt(c1, y1 + 0.018, fixedCoord - sgn * 0.008), ptAt(c0, y1 + 0.018, fixedCoord - sgn * 0.008), seamC, seamC, seamC, seamC, 0.05, 0.0, outN);
       ruinQuadWound(mb, ptAt(c1, y0, backCoord), ptAt(c0, y0, backCoord), ptAt(c0, y1, backCoord), ptAt(c1, y1, backCoord), archConcWall, archConcWall, mixCol(archConcMid, archSootDeep, 0.48), mixCol(archConcMid, archSootDeep, 0.48), 0.04, 0.0, inN);
     }
+
+    const joint=panelJoinery(mb,face,fixedCoord,.05,-17);
+    joint.rect(c0-.018,c0+.018,plinthY,plinthY+nFull*flStep,-.009,seamC);
+    if (c===nCols-1) joint.rect(c1-.018,c1+.018,plinthY,plinthY+nFull*flStep,-.009,seamC);
 
     // Jagged L/U-shaped half-window breach crown + 0.24 m concrete fracture teeth + bent #1d2024 rebar (ZERO flat horizontal cut!)
     const yBase = plinthY + nFull * flStep;
@@ -7217,6 +7080,16 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
     } else {
       ruinQuadWound(mb, ptAt(c0, yBase, fixedCoord), ptAt(c1, yBase, fixedCoord), ptAt(c1, yBase, backCoord), ptAt(c0, yBase, backCoord), spallC, spallC, mixCol(spallC, archSootDeep, 0.45), mixCol(spallC, archSootDeep, 0.45), 0.08, 0.0, [0, 1, 0]);
     }
+  }
+  // Continuous soot on the actual face, including the fracture teeth.
+  // Identical coordinates at storey joints receive identical attenuation.
+  for(let i=faceStart;i<mb.data.length;i+=11) {
+    const a=mb.data, u=a[i+(isZ?0:2)], y=a[i+1];
+    if(Math.abs(a[i+(isZ?2:0)]-fixedCoord)>.02 || a[i+10]!==0) continue;
+    const d=(u-u0)/colW;
+    const stream=Math.pow(.5+.5*Math.cos(6.283*(d+.016*y)),4);
+    const k=1-(.08+.39*stream)*Math.min(1,Math.max(0,(y-plinthY)/1.64));
+    for(let j=i+6;j<=i+8;j++) a[j]*=k;
   }
 }
 
@@ -7474,6 +7347,9 @@ function addEastSlope(mb, outer) {
   const zN = -2.85, zS = 0.56;
   mb.addBox(-4.61,.23,-1,.28,.48,3.7,archConcMid,{noBottom:true,heat:0});
   addRuinPlinth(mb,-4.47,1,zS,-2.87);
+  emitGroundDeck(mb,xW+.16,xE,zN+.12,zS-.12,pTop,-2.87);
+  emitCollapseDebris(mb,-3.53,pTop+2*fStep,-1.92,3213);
+  emitCollapseDebris(mb,-2.48,pTop+2*fStep,-.44,3239);
   const frontBays=addRuinLoggias(mb,'S',zS,[
     [-3.97,1,'rail'],[-3.97,2,'broken'],[-2.87,0,'entry'],
     [-1.76,1,'panel'],[-1.76,2,'broken'],[.44,1,'rail'],[.44,2,'panel'],[.44,3,'broken']
@@ -7577,6 +7453,8 @@ export function addEastRuinSection3D(mb) {
   const y5F = pTop + 4 * fStep; // 3.764 m
   const zN = 16.15, zS = 19.56;
   addRuinPlinth(mb,36,40.40,zS,38.48);
+  emitGroundDeck(mb,36,45.15,zN+.12,zS-.12,pTop,38.48);
+  emitCollapseDebris(mb,37.74,y5F,17.08,3781);
   const frontBays=addRuinLoggias(mb,'S',zS,[
     [37.2,1,'panel'],[37.2,2,'rail'],[37.2,3,'broken'],[38.48,0,'entry'],
     [39.76,1,'rail'],[39.76,2,'panel'],[39.76,3,'broken']
@@ -12708,8 +12586,11 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           };
           void rBaseY; void makeSideBandClamp;
           if (clB?.hasRightAlleyDiagonalCollapse && gx === clB.maxGx && !bLocR.joinS) {
-            // Single interior concrete chunk inside deep room floor (keeps terrain:instancedRubble VBO non-empty at 64 draws, 0 street polygons!)
-            rubbleBatcher.addInstance(0, cx - 0.42, bldgBaseY + 0.56, cz - 0.62, 0.0, 0.25, 0.0, 0.24, 0.12, 0.20, 0.78);
+            // Broken panels caught on the second floor, above the entrance.
+            const top=bldgBaseY+.51+PANEL_STEP;
+            for (const [i,x,z,dy,tilt] of [[0,-.4,-.6,.15,.24],[1,-.7,-.68,.29,-.31],[3,-.52,-.87,.44,.36]]) {
+              rubbleBatcher.addInstance(i,cx+x,top+dy,cz+z,tilt,.4+i*.77,-.19,.81,1,.72,.94);
+            }
           }
 
           if (clB?.isCollapsed1x1Shell || bakhmutCellInfo.isSpur) {
@@ -14722,6 +14603,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
 
   const emitUnderbrushShrub = (s) => {
     const gy = sampleSoilHeight(s.x, s.z);
+    if (s.z>28) cutFullMb.addCylinder(s.x,gy-.01,s.z,.31,.33,.032,'y',10,[.121,.093,.067],{heat:-18});
     const coreDark = [.087,.114,.072]; // #0e160f
     const leafMid  = [.125,.164,.113]; // #162217
     const leafTip  = [0.108, 0.148, 0.098]; // #212e1f
@@ -14750,7 +14632,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   };
 
   let totalOutskirtsTreesCount = 0;
-  let floatingTreesCount = 0;
+  let floatingTreesCount = 0, bushesOnSidewalksCount = 0;
   let treesOnOutskirtsRoadsCount=0, minTreeClearance=Infinity, bushesOnAsphaltCount=0;
   const recordGroundedTree = (x,z,groundY,trunkBotY) => {
     // Use the largest trunk base radius, including the near spruce tier.
@@ -14829,7 +14711,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   // Level Urban Horizon Skyline (`wz = -40 .. -74 m` + West/East avenue flanks, ZERO random `-2.2*outUnit` pit sink!):
   // Middle distance. Align the balcony stacks with the existing window
   // material's 0.78 bays/m. Each has a slab, two returns, a screen and rail.
-  const emitStreetDetails = (x,z,w,d,floors,base,step,seed,entry) => {
+  const emitStreetDetails = (x,z,w,d,floors,base,step,seed,entry,street) => {
     const rim = [.255,.252,.235], steel = [.065,.072,.080];
     const top = base+floors*step;
     for (const [alongX,sign] of [[true,1],[true,-1],[false,1],[false,-1]]) {
@@ -14852,12 +14734,29 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
         entry1464(cutFullMb,face,plane,u-.26,u+.26,ground,head,.36,seed,-21);
         emitPanelVerge(cutFullMb,face,plane,lo,hi,ground,[u],.86);
       } else plinth(lo,hi);
+      // Sills and deep jambs on the visible elevations use the same world
+      // pitch as the recessed panes in the distant-wall material.
+      const facing = sign*(alongX ? 14-z : 18-x)>0;
+      if (street && facing) {
+        for (let bay=Math.ceil((lo+.37)*.78-.5); (bay+.5)/.78<hi-.37; bay++) {
+          const u=(bay+.5)/.78, l=u-.321, r=u+.321;
+          for (let f=0;f<5;f++) {
+            if (f===0 && entry && Math.abs(u-entry.u)<.4) continue;
+            const b=base+step*(f+.26), t=base+step*(f+.78);
+            const trim=[.229,.222,.202];
+            quad(pt(l,b,.076),pt(r,b,.076),pt(r,b,0),pt(l,b,0),trim);
+            quad(pt(l,b,0),pt(l,b,.064),pt(l,t,.064),pt(l,t,0),steel);
+            quad(pt(r,b,.064),pt(r,b,0),pt(r,t,0),pt(r,t,.064),trim);
+          }
+        }
+      }
+      if (!street && (!facing || span<6)) continue;
       const first = Math.ceil((lo+.65)*.78-.5);
-      for (let c=first; (c+.5)/.78 < hi-.65; c+=3) {
+      for (let c=first; (c+.5)/.78 < hi-.65; c+=street ? 3 : 5) {
         const u=(c+.5)/.78, l=u-.49, r=u+.49;
         for (let fl=1; fl<floors; fl++) {
           const y=base+fl*step+.025, t=y+.41;
-          const paint=shadeCol(BALCONY_SCREENS[Math.floor(outUnit(seed+c,fl,794)*BALCONY_SCREENS.length)],.77);
+          const paint=shadeCol([.232,.212,.183],.76+.24*outUnit(seed+c,1,794));
           quad(pt(l,y,.39),pt(r,y,.39),pt(r,y,0),pt(l,y,0),steel);
           quad(pt(l,y,0),pt(l,y,.39),pt(l,t,.39),pt(l,t,0),paint);
           quad(pt(r,y,.39),pt(r,y,0),pt(r,t,0),pt(r,t,.39),paint);
@@ -14873,24 +14772,23 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     }
   };
 
-  const emitHorizonBlock = (x, z, w, d, floors, angle, seed, isIndustrial = false, street = false) => {
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const y0 = sampleSoilHeight(x, z) + (street ? .38 : -.32);
-    const floorH = street ? .86 : isIndustrial ? .96 : .88;
-    const h = floors * floorH * (street ? 1 : 1.06 + 0.14 * outUnit(seed, 7, 223));
-    const yBot = y0 - (street ? .78 : 2.2);
+  const skylineLots = [];
+  const emitHorizonBlock = (x,z,w,d,seed,street=false) => {
+    // Keep panel joints vertical and in phase with balcony stacks, including
+    // on the third row. Haze is distance based in the existing city material.
+    const floors=5, floorH=PANEL_STEP, h=5*floorH;
+    const y0=sampleSoilHeight(x,z)+.48, yBot=y0-.84;
+    skylineLots.push([x,z,w,d]);
     // Align the recessed entry with one full bay of the distant wall material.
     const alongX=w>=d, center=alongX ? x : z;
-    const entry=street && floors===5 && !angle
+    const entry=street
       ? {alongX,u:(Math.floor(center*.78)+.5)/.78,head:y0+.63} : null;
-    if (street) emitStreetDetails(x,z,w,d,floors,y0,floorH,seed,entry);
+    emitStreetDetails(x,z,w,d,floors,y0,floorH,seed,entry,street);
     const yTop = y0 + h;
-    const p = (u, y, v) => [x + c * u + s * v, y, z + c * v - s * u];
+    const p = (u,y,v) => [x+u,y,z+v];
     const face = (a, b, nx, nz, col) => {
-      const nr = nx * c + nz * s, nzR = nz * c - nx * s;
-      const v = (q, y, fl) => cutFullMb.pushVertex(...p(q[0], y, q[1]), nr, 0, nzR, col, fl, -20.0);
-      const fBot = street ? (yBot-y0)/floorH : -1.2;
-      const fTop = isIndustrial ? 0.3 : floors;
+      const v = (q, y, fl) => cutFullMb.pushVertex(...p(q[0], y, q[1]), nx, 0, nz, col, fl, -20);
+      const fBot = (yBot-y0)/floorH, fTop=floors;
       const section=(l,r,bottom,fl)=>{
         v(l,bottom,fl); v(r,bottom,fl); v(r,yTop,fTop);
         v(l,bottom,fl); v(r,yTop,fTop); v(l,yTop,fTop);
@@ -14903,8 +14801,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
         section(at(.26),b,yBot,fBot);
       } else section(a,b,yBot,fBot);
     };
-    const tone = .94 + .18 * outUnit(seed, 2, 213);
-    const wall = shadeCol(street ? shadeCol(panelConcrete1464(seed),.71) : [.099,.109,.123],tone);
+    const tone = .97 + .06 * outUnit(seed, 2, 213);
+    const wall = shadeCol(mixCol([.392,.338,.262],panelConcrete1464(seed),.32),tone*(street ? .87 : .77));
     const end  = shadeCol(wall,.86);
     const roof = shadeCol([.061,.069,.077],tone);
     const a = [-w / 2, d / 2], b = [w / 2, d / 2], e = [w / 2, -d / 2], f = [-w / 2, -d / 2];
@@ -14919,13 +14817,6 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     cutFullMb.pushVertex(...r0, 0, 1, 0, roof, 1.0, -21.0);
     cutFullMb.pushVertex(...r2, 0, 1, 0, roof, 1.0, -21.0);
     cutFullMb.pushVertex(...r3, 0, 1, 0, roof, 1.0, -21.0);
-    if (floors >= 7 || isIndustrial || street) {
-      const pw = isIndustrial ? w * 0.54 : Math.min(3.2, w * 0.34);
-      const pd = isIndustrial ? d * 0.58 : Math.min(2.4, d * 0.54);
-      const ph = isIndustrial ? 1.05 : 0.68;
-      const ox = ((seed % 3) - 1) * w * 0.16;
-      cutFullMb.addBox(...p(ox, yTop + ph * 0.5, 0), pw, ph, pd, end, { rotY: angle, heat: -21.0, noBottom: true });
-    }
   };
 
   // Intact five-storey courts facing the NW street and the east parking lot.
@@ -14981,47 +14872,43 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
 
     // 1) Left & West Flank Distant City (`wx = -96 .. +14 m, wz = -55 .. -78 m`): organic overlapping stepped Soviet clusters & low open center horizon (matching `city_approved_ref.jpeg`!)
     const leftHorizonBlocks = [
-      [-92.0,   2.0,  5.0, 12.8, 5, 0.00],
-      [-94.0, -18.0,  5.0, 12.2, 6, 0.03],
-      [-83.0, -47.0, 12.0,  4.8, 4, -0.03, true],
-      [-74.0, -56.5, 14.5,  5.0, 5, 0.02],
-      [-58.5, -55.0, 17.5,  6.2, 3, 0.00, true],
-      [-45.0, -57.5,  9.4,  4.8, 7, -0.02],
-      [-35.5, -55.5, 12.8,  4.6, 4, 0.00],
-      [-23.5, -58.0, 13.6,  4.6, 5, 0.03],
-      [-9.5,  -61.5, 15.5,  5.0, 2, 0.00, true],
-      [8.5,   -63.0, 14.8,  4.8, 3, -0.02, true],
-      [-80.0, -72.0, 15.0,  5.2, 6, 0.00],
-      [-63.0, -70.5, 11.2,  5.0, 8, -0.02],
-      [-50.5, -73.0, 16.0,  5.2, 5, 0.00],
-      [-31.0, -71.5, 10.5,  5.0, 7, 0.02],
-      [-17.5, -74.0, 14.2,  5.0, 3, 0.00, true]
+      [-92.0,   2.0,  5.0, 12.8],
+      [-94.0, -18.0,  5.0, 12.2],
+      [-83.0, -47.0, 12.0,  4.8],
+      [-74.0, -56.5, 14.5,  5.0],
+      [-58.5, -55.0, 17.5,  6.2],
+      [-45.0, -57.5,  9.4,  4.8],
+      [-35.5, -55.5, 12.8,  4.6],
+      [-23.5, -58.0, 13.6,  4.6],
+      [-9.5,  -61.5, 15.5,  5.0],
+      [8.5,   -63.0, 14.8,  4.8],
+      [-80.0, -72.0, 15.0,  5.2],
+      [-63.0, -70.5, 11.2,  5.0],
+      [-50.5, -73.0, 16.0,  5.2],
+      [-31.0, -71.5, 10.5,  5.0],
+      [-17.5, -74.0, 14.2,  5.0]
     ];
-    leftHorizonBlocks.forEach(([bx, bz, bw, bd, bf, ba, ind], idx) => {
-      emitHorizonBlock(bx, bz, bw, bd, bf, ba, 100 + idx, Boolean(ind));
-    });
+    leftHorizonBlocks.forEach(([bx,bz,bw,bd],i)=>emitHorizonBlock(bx,bz,bw,bd,100+i));
     emitBoilerStack(-53.5, -60.5, 13.5);
     emitWaterTower(-28.5, -60.0, 9.8);
 
     // 2) Right & East Flank Distant City (`wx = +25 .. +104 m, wz = -55 .. -76 m`): stepped industrial & residential cluster behind NE-1 & NE-2!
     const rightHorizonBlocks = [
-      [26.5, -60.0, 14.2,  5.0, 3, 0.00, true],
-      [39.0, -56.0, 10.4,  5.0, 7, -0.02],
-      [48.5, -57.5, 13.2,  4.8, 5, 0.00],
-      [63.5, -55.5, 17.6,  6.6, 4, 0.00, true],
-      [78.5, -57.0, 11.4,  5.0, 6, 0.03],
-      [91.5, -59.5, 14.0,  5.0, 4, 0.00],
-      [32.0, -72.5, 15.0,  5.2, 5, 0.00],
-      [45.5, -70.5, 10.6,  5.2, 8, 0.02],
-      [57.5, -73.5, 15.4,  5.4, 6, 0.00],
-      [71.5, -71.5, 11.2,  5.2, 8, -0.02],
-      [85.5, -74.0, 14.6,  5.2, 5, 0.00],
-      [100.0, -28.0, 5.0, 12.8, 6, 0.02],
-      [102.0,  -6.0, 5.0, 13.2, 5, -0.02]
+      [26.5, -60.0, 14.2,  5.0],
+      [39.0, -56.0, 10.4,  5.0],
+      [48.5, -57.5, 13.2,  4.8],
+      [63.5, -55.5, 17.6,  6.6],
+      [78.5, -57.0, 11.4,  5.0],
+      [91.5, -59.5, 14.0,  5.0],
+      [32.0, -72.5, 15.0,  5.2],
+      [45.5, -70.5, 10.6,  5.2],
+      [57.5, -73.5, 15.4,  5.4],
+      [71.5, -71.5, 11.2,  5.2],
+      [85.5, -74.0, 14.6,  5.2],
+      [100.0, -28.0, 5.0, 12.8],
+      [102.0,  -6.0, 5.0, 13.2]
     ];
-    rightHorizonBlocks.forEach(([bx, bz, bw, bd, bf, ba, ind], idx) => {
-      emitHorizonBlock(bx, bz, bw, bd, bf, ba, 200 + idx, Boolean(ind));
-    });
+    rightHorizonBlocks.forEach(([bx,bz,bw,bd],i)=>emitHorizonBlock(bx,bz,bw,bd,200+i));
     emitBoilerStack(58.8, -60.5, 14.6);
     emitWaterTower(70.8, -59.5, 10.8);
   };
@@ -15078,38 +14965,38 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   // footprint and number of storeys. The last row overlaps the hazy skyline
   // in projection without occupying a factory or the NW diagonal carriageway.
   const eastCourts = [
-    [32,-18.7,12.6,4.4,5], [42,-19,4.5,6.5,5], [56,-17,13,4.8,9],
-    [65,-18,4.5,6.6,5], [55,-4,12.6,4.3,5], [65,.6,4.4,8,5],
-    [32,-31,13.4,4.6,9], [42,-32,4.5,9.6,5], [52,-32,4.6,10,9],
-    [62,-34,11.6,4.4,5], [30,-44.5,4.6,6.8,5], [39,-46,11.6,4.6,9],
-    [59,-45,15,4.5,5], [78,-44,9,4,9], [90,-45,10,5,5],
-    [76,-31.5,4.8,9.6,5], [89,-31,10.5,4.6,9], [78,-17,10,4.8,9],
-    [91,-14,4.5,13.6,5], [77,-3,4.8,9.4,5], [88,0,12,4.6,9],
-    [78,14,10,4.5,5], [91,12,4.8,11.6,5]
+    [32,-18.7,12.6,4.4], [42,-19,4.5,6.5], [56,-17,13,4.8],
+    [65,-18,4.5,6.6], [55,-4,12.6,4.3], [65,.6,4.4,8],
+    [32,-31,13.4,4.6], [42,-32,4.5,9.6], [52,-32,4.6,10],
+    [62,-34,11.6,4.4], [30,-44.5,4.6,6.8], [39,-46,11.6,4.6],
+    [59,-45,15,4.5], [78,-44,9,4], [90,-45,10,5],
+    [76,-31.5,4.8,9.6], [89,-31,10.5,4.6], [78,-17,10,4.8],
+    [91,-14,4.5,13.6], [77,-3,4.8,9.4], [88,0,12,4.6],
+    [78,14,10,4.5], [91,12,4.8,11.6]
   ];
   const westCourts = [
-    [-15,-22,4.3,10.6,5], [-24,-30.5,11,4.6,9], [-37,-32,4.4,9,5],
-    [-47,-31,10,4.5,5], [-17,-44,8,4.7,5], [-27,-45,8,4.5,9],
-    [-43,-45,13,4.7,5], [-61,-43,8,4.5,9],
-    [-30,6.5,10.5,4.5,5], [-42,2,4.4,13,5], [-54,-9,10,4.8,9],
-    [-55,7,12.5,4.7,5], [-68,7,4.4,10,5], [-68,-12,4.7,14,5],
-    [-81,9,10,4.6,9], [-81,-5,10,4.5,5], [-81,-19,4.5,12,5]
+    [-15,-22,4.3,10.6], [-24,-30.5,11,4.6], [-37,-32,4.4,9],
+    [-47,-31,10,4.5], [-17,-44,8,4.7], [-27,-45,8,4.5],
+    [-43,-45,13,4.7], [-61,-43,8,4.5],
+    [-30,6.5,10.5,4.5], [-42,2,4.4,13], [-54,-9,10,4.8],
+    [-55,7,12.5,4.7], [-68,7,4.4,10], [-68,-12,4.7,14],
+    [-81,9,10,4.6], [-81,-5,10,4.5], [-81,-19,4.5,12]
   ];
   const courts = [...eastCourts,...westCourts];
   const obstructsCourt = (x,z) =>
     courts.some(([cx,cz,w,d]) => Math.abs(x-cx)<w/2+1.16 && Math.abs(z-cz)<d/2+1.16) ||
     roadClearance(x,z)<TREE_SHOULDER+TREE_BASE_RADIUS;
   const emitDistricts = () => {
-    courts.forEach(([x,z,w,d,floors],i) => {
+    courts.forEach(([x,z,w,d],i) => {
       if (x>46 && x<70 && z>=-4) emitOutskirtsCourt1464(x,z,w,d,310+i);
-      else emitHorizonBlock(x,z,w,d,floors,0,310+i,false,true);
+      else emitHorizonBlock(x,z,w,d,310+i,true);
     });
     // Beyond the roofs the silhouettes dissolve into the same mist as the soil.
     for (let i=0; i<5; i++) {
       for (const side of [-1,1]) {
         const x = side*(21+i*15)+(side>0 ? 9 : 0);
-        emitHorizonBlock(x,-84+2*(i%2),11,5,i%2 ? 5 : 9,.035*side,401+i);
-        emitHorizonBlock(side<0 ? -119 : 111,12-i*14,5,10,i%2 ? 9 : 5,0,410+i);
+        emitHorizonBlock(x,-84+2*(i%2),11,5,401+i);
+        emitHorizonBlock(side<0 ? -119 : 111,12-i*14,5,10,410+i);
       }
     }
     const pavement=[.183,.185,.183], asphalt=[.099,.104,.108];
@@ -15203,6 +15090,44 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     }
   };
 
+  // Irregular concentric stands. Two overlapping crowns and a triangular
+  // trunk cost 48 vertices per tree and share the original forest draw.
+  const ringSectors=Array(24).fill(0);
+  const emitHorizonForest = () => {
+    const lots=[...courts,...skylineLots,[-23.5,-17.5,8.2,3.8],[-33,-19.5,3.9,8.6]];
+    for (let row=0;row<10;row++) {
+      const radius=48+row*6.9, n=Math.round(2*Math.PI*radius/2.98);
+      for (let i=0;i<n;i++) {
+        const a=2*Math.PI*(i+.84*outUnit(i,row,1271))/n;
+        const r=radius+2.4*Math.sin(7*a+row*.42)+4*(outUnit(i,row,1273)-.5);
+        const x=18+Math.cos(a)*r, z=14+Math.sin(a)*r;
+        if (roadClearance(x,z)<TREE_SHOULDER+TREE_BASE_RADIUS ||
+            (z>-7 && z<20 && x>35 && x<69) ||
+            lots.some(([u,v,w,d])=>Math.abs(x-u)<w/2+1.55 && Math.abs(z-v)<d/2+1.55)) continue;
+        const y=sampleSoilHeight(x,z), h=3.4+row*.22+outUnit(i,row,1277)*3.9;
+        const w=1.55+outUnit(i,row,1279)*1.13;
+        const col=shadeCol([.11,.146,.113],.77+.39*outUnit(i,row,1281));
+        cutFullMb.addCylinder(x,y+(h*.4-.38)/2,z,.078,.154,h*.4+.38,'y',3,[.075,.068,.062],{noCaps:true,heat:-19});
+        recordGroundedTree(x,z,y,y-.38);
+        ringSectors[Math.floor(a*12/Math.PI)]++;
+        for(let tier=0;tier<2;tier++) {
+          const color=shadeCol(col,.8+tier*.2);
+          const rim=k=>{
+            const phase=a*13+k*Math.PI*.4+tier;
+            const rr=w*(1-tier*.32)*(.85+.25*outUnit(i,k%5,1283));
+            return [x+rr*Math.cos(phase),y+h*(.12+.29*tier+.1*outUnit(i,k%5,1289)),z+rr*Math.sin(phase)];
+          };
+          const tip=[x+.25*Math.cos(a*17),y+h*(.78+.22*tier),z+.25*Math.sin(a*17)];
+          for(let k=0;k<5;k++) cutFullMb.addTri(rim(k+1),rim(k),tip,color,.02,-19);
+        }
+      }
+    }
+  };
+
+  // Plant the two small verge shrubs behind the eastern footway and rail.
+  for (const [x,z] of [[50.3,30.6],[52.2,30.25]]) {
+    shrubsBySector[0].push({x,z,h:.87,seed:outHash(x*10,7,411)});
+  }
   const sectorRecords = [];
   for (let s = 0; s < sectorDefs.length; s++) {
     const def = sectorDefs[s];
@@ -15213,9 +15138,10 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
       emitSoil();
       emitSkyline();
       emitDistricts();
+      emitHorizonForest();
       // Two staggered stands and the distant gable share the forest cut span.
       const grove = [
-        [-15.8,9],[-18.2,7.4],[-18.6,10.2],[-16.5,12],[-15.8,14.6],[-18,15.7],
+        [-15.8,9],[-18.2,7.4],[-18.95,10.2],[-16.5,12],[-15.8,14.6],[-18,15.7],
         [-20.8,14.2],[-23.4,15.8],[-26.2,14.8],[-29.5,15.6],[-33.2,15.2],[-22.0,11.2],[-25.4,9.6],
         [-16,5],[-17,3],[-18,5],[-19,2],[-21,1],[-23,0],[-25,-2],
         [-15,-5],[-17,-7],[-19,-9],[-21,-11],[-23,-13],
@@ -15247,7 +15173,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
       standTree(35.46,-2.88,2.38,.88,202);
       for (let i=0;i<5;i++) standTree(-1.43,-2.05-i*1.67,2.1+.58*outUnit(i,2,867),.88,220+i);
       for (const [x,z] of [[-26.8,-14.4],[-27.1,-21.6],[-32,-13.9],[-34.5,-13.7],[-36.6,-17],[-36.2,-20],[-32,-24.8],[-24,-22]]) {
-        if (!nearDiagNwRoad(x,z,4.85)) standTree(x,z,4.1+outUnit(x,z,871),1.62,-x);
+        if (!obstructsCourt(x,z)) standTree(x,z,4.1+outUnit(x,z,871),1.62,-x);
       }
       // Two 360-degree 5-story `1-464` panel houses set back across the NW diagonal street (`0` smooth grey boxes!)
       emitOutskirtsCourt1464(-23.5, -17.5, 8.2, 3.8, 880);
@@ -15259,6 +15185,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     for (const sh of shrubs) {
       const start=cutFullMb.data.length;
       emitUnderbrushShrub(sh);
+      if (roadClearance(sh.x,sh.z)<.86*sh.h) bushesOnSidewalksCount++;
       for(let k=start;k<cutFullMb.data.length;k+=11) {
         if(roadClearance(cutFullMb.data[k],cutFullMb.data[k+2])<0) {
           bushesOnAsphaltCount++;
@@ -15301,7 +15228,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     plinthStartVert: cutPlinthMb.vertexCount, plinthVertCount: 0, maxCutY: 0,
     treeCount: 0, tuftCount: 0, shrubCount: 0,
     totalOutskirtsTreesCount, floatingTreesCount, cityBlocks: courts.length,
-    roadAudit:{treesOnOutskirtsRoadsCount,minTreeClearance,bushesOnAsphaltCount}
+    roadAudit:{treesOnOutskirtsRoadsCount,minTreeClearance,bushesOnAsphaltCount,bushesOnSidewalksCount,ringSectors}
   });
   return sectorRecords;
 }

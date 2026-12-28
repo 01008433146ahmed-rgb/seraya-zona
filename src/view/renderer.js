@@ -8763,7 +8763,12 @@ export class Renderer {
             : (keyEffect
               ? t(lang, 'target.hover_compact_effect', { dmg: hovAvail.expectedDamage, effect: keyEffect })
               : t(lang, 'target.hover_compact_plain', { dmg: hovAvail.expectedDamage, hit: hovAvail.hitChance }));
-          const line1 = `${arcPrefix}${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${coreStat}`;
+          const indirect = sel?.typeId === 'mor' || sel?.typeId === 'mortar' ||
+            (sel?.typeId === 'ass' && uiState.assaultWeaponMode === 'grenade');
+          const compactAim = !hovAvail.weaponOutOfRange && (indirect || sel?.typeId === 'fpv' || sel?.typeId === 'fpv_fiber');
+          const line1 = compactAim
+            ? t(lang, indirect ? 'target.aim_suppress' : 'target.aim_strike', { dmg: exactDmg, hit: hovAvail.hitChance })
+            : `${arcPrefix}${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${coreStat}`;
           hoverFireCardSnapshot = {
             expectedDamage: exactDmg,
             predictedDmg: exactDmg,
@@ -8791,7 +8796,8 @@ export class Renderer {
           hoverFireCardSpec = {
             sp,
             line1,
-            accentBorder,
+            compactAim,
+            accentBorder: compactAim ? 'rgba(199, 205, 193, 0.32)' : accentBorder,
             cw,
             ch,
             targetUid: hovDefUnit?.uid ?? null,
@@ -9649,11 +9655,11 @@ export class Renderer {
       const { line1, accentBorder } = hoverFireCardSpec;
       const { x: cx0, y: cy0, w: cw, h: ch } = hoverCardRect;
       ctx.save();
-      ctx.fillStyle = 'rgba(14, 11, 18, 0.94)';
-      roundRectPath(ctx, cx0, cy0, cw, ch, 6);
+      ctx.fillStyle = hoverFireCardSpec.compactAim ? 'rgba(18, 23, 26, 0.91)' : 'rgba(14, 11, 18, 0.94)';
+      roundRectPath(ctx, cx0, cy0, cw, ch, hoverFireCardSpec.compactAim ? 3 : 6);
       ctx.fill();
       ctx.strokeStyle = accentBorder || '#fb7185';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = hoverFireCardSpec.compactAim ? 1 : 1.6;
       ctx.stroke();
       ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
       ctx.fillStyle = '#d8dfe6';

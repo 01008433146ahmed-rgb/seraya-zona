@@ -123,11 +123,11 @@ async function captureRun(browser, port, runLabel) {
   return { coreHash, runLabel, pngBuffer, hash: sha256(pngBuffer), rawCanvasHash, diag, pixelStats, externalRequests, errors };
 }
 
-async function main() {
+export async function verifyDeterminism(sharedBrowser = null) {
   mkdirSync(ARTIFACTS, { recursive: true });
   const { server, port } = await startServer();
 
-  const browser = await chromium.launch({
+  const browser = sharedBrowser ?? await chromium.launch({
     headless: true,
     args: [
       '--use-gl=angle',
@@ -189,13 +189,14 @@ async function main() {
     }
 
     console.log(`[25d-determinism] PASS — Byte-identical PNGs (${r1.hash.slice(0, 16)}...), DrawCalls=${r1.diag.drawCalls} (vs ${r1.diag.unbatchedBaselineCalls} unbatched), Samplers=${r1.diag.activeFragmentSamplers}/15!`);
+    return report;
   } finally {
-    await browser.close();
+    if (!sharedBrowser) await browser.close();
     server.close();
   }
 }
 
-main().catch((err) => {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) verifyDeterminism().catch((err) => {
   console.error('[25d-determinism] FAILED:', err);
   process.exit(1);
 });
