@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=7e041e77d854';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=7e041e77d854';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -15,7 +15,7 @@ import {
   getUnitDrillPips,
   getUtilityAp, getAvailableMoveAp, getAvailableCombatAp, spendCombatAp, finishActivation,
   getUnitType
-} from './core/config.js';
+} from './core/config.js?v=7e041e77d854';
 import {
   createInitialState,
   serializeState,
@@ -35,17 +35,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js';
-import { MapEngine } from './core/map.js';
-import { UnitManager, unitNeedsAmmoResupply } from './core/units.js';
-import { CombatSystem } from './core/combat.js';
-import { AIController } from './core/ai.js';
-import { Renderer } from './view/renderer.js';
-import { CompositeHudRecorder } from './view/compositeRecorder.js';
-import { soundEngine } from './view/sound.js';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js';
-import { damageTracker } from './view/damageModel.js';
+} from './core/state.js?v=7e041e77d854';
+import { MapEngine } from './core/map.js?v=7e041e77d854';
+import { UnitManager, unitNeedsAmmoResupply } from './core/units.js?v=7e041e77d854';
+import { CombatSystem } from './core/combat.js?v=7e041e77d854';
+import { AIController } from './core/ai.js?v=7e041e77d854';
+import { Renderer } from './view/renderer.js?v=7e041e77d854';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=7e041e77d854';
+import { soundEngine } from './view/sound.js?v=7e041e77d854';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=7e041e77d854';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=7e041e77d854';
+import { damageTracker } from './view/damageModel.js?v=7e041e77d854';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -53,10 +53,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js';
-import { hangar3d } from './view/hangar3d.js';
-import { titleDiorama3d } from './view/titleDiorama3d.js';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js';
+} from './view/metaProgression.js?v=7e041e77d854';
+import { hangar3d } from './view/hangar3d.js?v=7e041e77d854';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=7e041e77d854';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=7e041e77d854';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -66,7 +66,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js';
+} from './ui/interactionRules.js?v=7e041e77d854';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -76,7 +76,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js';
+} from './ui/hommLoopHud.js?v=7e041e77d854';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -89,8 +89,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js';
+} from './ui/tacticalPickups.js?v=7e041e77d854';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=7e041e77d854';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -138,8 +138,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
+} from './ui/tacticalDirector.js?v=7e041e77d854';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=7e041e77d854';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -154,7 +154,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js';
+} from './view/demoDirector.js?v=7e041e77d854';
 import {
   loadProfile,
   updateSavedSettings,
@@ -166,14 +166,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js';
+} from './view/storage.js?v=7e041e77d854';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=7e041e77d854';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js';
+} from './data/bakhmutPolygon.js?v=7e041e77d854';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -6144,7 +6144,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=7e041e77d854')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -18298,7 +18298,6 @@ export class GameLoop {
               }
             }
             this.ui.syncHud6aCompass?.(this.state, this.uiState, this.renderer?.renderer3d);
-            this.ui.syncHud6aSqcamBadge?.(this.state, this.uiState, this.renderer?.renderer3d);
             this.ui.syncHud6aEdgeThreats?.(this.state, this.uiState, this.renderer?.renderer3d, nowTs);
             this.ui.syncHud6aAmbushCallouts?.(this.state, this.uiState, this.renderer?.renderer3d);
             this.ui.syncHud6aTankBadges?.(this.state, this.uiState, this.renderer?.renderer3d);

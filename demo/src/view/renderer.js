@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js';
+} from '../core/config.js?v=7e041e77d854';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js';
+} from '../core/state.js?v=7e041e77d854';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js';
-import { CombatSystem } from '../core/combat.js';
-import { t } from '../i18n.js';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js';
-import { hdAtlas } from './hdAssets.js';
-import { webglStrikeEngine } from './webglStrikeEngine.js';
-import { Renderer3D } from './engine3d/renderer3d.js';
+} from '../core/map.js?v=7e041e77d854';
+import { CombatSystem } from '../core/combat.js?v=7e041e77d854';
+import { t } from '../i18n.js?v=7e041e77d854';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=7e041e77d854';
+import { hdAtlas } from './hdAssets.js?v=7e041e77d854';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=7e041e77d854';
+import { Renderer3D } from './engine3d/renderer3d.js?v=7e041e77d854';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js';
-import { impactCutaway } from './impactCutaway.js';
-import { soundEngine } from './sound.js';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
+} from './damageModel.js?v=7e041e77d854';
+import { impactCutaway } from './impactCutaway.js?v=7e041e77d854';
+import { soundEngine } from './sound.js?v=7e041e77d854';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=7e041e77d854';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=7e041e77d854';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -8763,7 +8763,12 @@ export class Renderer {
             : (keyEffect
               ? t(lang, 'target.hover_compact_effect', { dmg: hovAvail.expectedDamage, effect: keyEffect })
               : t(lang, 'target.hover_compact_plain', { dmg: hovAvail.expectedDamage, hit: hovAvail.hitChance }));
-          const line1 = `${arcPrefix}${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${coreStat}`;
+          const indirect = sel?.typeId === 'mor' || sel?.typeId === 'mortar' ||
+            (sel?.typeId === 'ass' && uiState.assaultWeaponMode === 'grenade');
+          const compactAim = !hovAvail.weaponOutOfRange && (indirect || sel?.typeId === 'fpv' || sel?.typeId === 'fpv_fiber');
+          const line1 = compactAim
+            ? t(lang, indirect ? 'target.aim_suppress' : 'target.aim_strike', { dmg: exactDmg, hit: hovAvail.hitChance })
+            : `${arcPrefix}${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${coreStat}`;
           hoverFireCardSnapshot = {
             expectedDamage: exactDmg,
             predictedDmg: exactDmg,
@@ -8791,7 +8796,8 @@ export class Renderer {
           hoverFireCardSpec = {
             sp,
             line1,
-            accentBorder,
+            compactAim,
+            accentBorder: compactAim ? 'rgba(199, 205, 193, 0.32)' : accentBorder,
             cw,
             ch,
             targetUid: hovDefUnit?.uid ?? null,
@@ -9649,11 +9655,11 @@ export class Renderer {
       const { line1, accentBorder } = hoverFireCardSpec;
       const { x: cx0, y: cy0, w: cw, h: ch } = hoverCardRect;
       ctx.save();
-      ctx.fillStyle = 'rgba(14, 11, 18, 0.94)';
-      roundRectPath(ctx, cx0, cy0, cw, ch, 6);
+      ctx.fillStyle = hoverFireCardSpec.compactAim ? 'rgba(18, 23, 26, 0.91)' : 'rgba(14, 11, 18, 0.94)';
+      roundRectPath(ctx, cx0, cy0, cw, ch, hoverFireCardSpec.compactAim ? 3 : 6);
       ctx.fill();
       ctx.strokeStyle = accentBorder || '#fb7185';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = hoverFireCardSpec.compactAim ? 1 : 1.6;
       ctx.stroke();
       ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
       ctx.fillStyle = '#d8dfe6';

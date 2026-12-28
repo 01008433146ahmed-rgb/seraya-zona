@@ -37,7 +37,7 @@ import {
   BAKHMUT_ENEMY_ARMOR_PROFILES,
   resolveEnemyDifficultyTier,
   isBakhmutTacticalV2
-} from './config.js';
+} from './config.js?v=7e041e77d854';
 import {
   createInitialState,
   nextRand,
@@ -51,8 +51,8 @@ import {
   syncTimeOfDay,
   syncAshStormState,
   initSecondaryObjective
-} from './state.js';
-import { MapEngine, manhattanDist } from './map.js';
+} from './state.js?v=7e041e77d854';
+import { MapEngine, manhattanDist } from './map.js?v=7e041e77d854';
 
 const CARDINAL_DIRS = Object.freeze([
   [0, -1],
