@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=49d87ed6eef8';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=49d87ed6eef8';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=83a7cc5e61e8';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=83a7cc5e61e8';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -16,7 +16,7 @@ import {
   getUnitDrillPips,
   getUtilityAp, getAvailableMoveAp, getAvailableCombatAp, spendCombatAp, finishActivation,
   getUnitType
-} from './core/config.js?v=49d87ed6eef8';
+} from './core/config.js?v=83a7cc5e61e8';
 import {
   createInitialState,
   serializeState,
@@ -36,18 +36,18 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=49d87ed6eef8';
-import { revealSector, visibleToPlayer } from './view/visibility.js?v=49d87ed6eef8';
-import { MapEngine } from './core/map.js?v=49d87ed6eef8';
-import { UnitManager, unitNeedsAmmoResupply } from './core/units.js?v=49d87ed6eef8';
-import { CombatSystem } from './core/combat.js?v=49d87ed6eef8';
-import { AIController } from './core/ai.js?v=49d87ed6eef8';
-import { Renderer } from './view/renderer.js?v=49d87ed6eef8';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=49d87ed6eef8';
-import { soundEngine } from './view/sound.js?v=49d87ed6eef8';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=49d87ed6eef8';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=49d87ed6eef8';
-import { damageTracker } from './view/damageModel.js?v=49d87ed6eef8';
+} from './core/state.js?v=83a7cc5e61e8';
+import { revealSector, visibleToPlayer } from './view/visibility.js?v=83a7cc5e61e8';
+import { MapEngine } from './core/map.js?v=83a7cc5e61e8';
+import { UnitManager, unitNeedsAmmoResupply } from './core/units.js?v=83a7cc5e61e8';
+import { CombatSystem } from './core/combat.js?v=83a7cc5e61e8';
+import { AIController } from './core/ai.js?v=83a7cc5e61e8';
+import { Renderer } from './view/renderer.js?v=83a7cc5e61e8';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=83a7cc5e61e8';
+import { soundEngine } from './view/sound.js?v=83a7cc5e61e8';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=83a7cc5e61e8';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=83a7cc5e61e8';
+import { damageTracker } from './view/damageModel.js?v=83a7cc5e61e8';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -55,10 +55,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=49d87ed6eef8';
-import { hangar3d } from './view/hangar3d.js?v=49d87ed6eef8';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=49d87ed6eef8';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=49d87ed6eef8';
+} from './view/metaProgression.js?v=83a7cc5e61e8';
+import { hangar3d } from './view/hangar3d.js?v=83a7cc5e61e8';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=83a7cc5e61e8';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=83a7cc5e61e8';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -68,7 +68,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=49d87ed6eef8';
+} from './ui/interactionRules.js?v=83a7cc5e61e8';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -78,7 +78,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=49d87ed6eef8';
+} from './ui/hommLoopHud.js?v=83a7cc5e61e8';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -91,8 +91,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=49d87ed6eef8';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=49d87ed6eef8';
+} from './ui/tacticalPickups.js?v=83a7cc5e61e8';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=83a7cc5e61e8';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -143,8 +143,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=49d87ed6eef8';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=49d87ed6eef8';
+} from './ui/tacticalDirector.js?v=83a7cc5e61e8';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=83a7cc5e61e8';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -159,7 +159,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=49d87ed6eef8';
+} from './view/demoDirector.js?v=83a7cc5e61e8';
 import {
   loadProfile,
   updateSavedSettings,
@@ -171,14 +171,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=49d87ed6eef8';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=49d87ed6eef8';
+} from './view/storage.js?v=83a7cc5e61e8';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=83a7cc5e61e8';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=49d87ed6eef8';
+} from './data/bakhmutPolygon.js?v=83a7cc5e61e8';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -657,7 +657,7 @@ export class GameLoop {
     };
   }
 
-  _advanceBattleRounds(s, { autoTurns, maxTurns }) {
+  _advanceBattleRounds(s, { autoTurns, maxTurns, ordersPerTeam = Infinity }) {
     if (maxTurns != null) {
       s.scenario = { ...s.scenario, victoryCondition: { ...s.scenario.victoryCondition, maxTurns } };
     }
@@ -667,7 +667,8 @@ export class GameLoop {
         const player = team === 'player';
         const plan = { difficulty: player ? 'hard' : s.aiDifficulty,
           doctrine: player ? s.autoDoctrine || 'balanced' : 'balanced', allowSatellite: player };
-        while (!s.over) {
+        // Direct battle drills can ration orders to keep small tutorial squads in play.
+        for (let n = 0; n < ordersPerTeam && !s.over; n++) {
           const order = AIController.planNextTeamAction(s, team, plan);
           if (!order || !AIController.applyTeamAction(s, team, order)) break;
         }
@@ -883,6 +884,7 @@ export class GameLoop {
       clearTimeout(this._demo3dAutoCloseTimer);
       this._demo3dAutoCloseTimer = null;
     }
+    this.uiState.holdTerrain = null;
     this._matchSession = (this._matchSession || 0) + 1;
     this.uiState.hoverPath = null;
     this.uiState.hoverSafety = null;
@@ -6228,7 +6230,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=49d87ed6eef8')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=83a7cc5e61e8')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -10033,7 +10035,7 @@ export class GameLoop {
           if (vic && vic.team === 'player' && rawD > 0) {
             const hpB = pHps?.has?.(vic.uid) ? pHps.get(vic.uid) : ((vic.hp ?? 0) + rawD);
             if (!this.uiState.visualHpOverrides.has(vic.uid)) {
-              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true });
+              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true, holdTerrain: true });
             }
             heldHqUids.push(vic.uid);
           }
@@ -10114,7 +10116,7 @@ export class GameLoop {
           if (vic && vic.team === 'player' && rawD > 0) {
             const hpB = pHps?.has?.(vic.uid) ? pHps.get(vic.uid) : ((vic.hp ?? 0) + rawD);
             if (!this.uiState.visualHpOverrides.has(vic.uid)) {
-              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true });
+              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true, holdTerrain: true });
             }
             heldHqUids.push(vic.uid);
           }
@@ -10622,6 +10624,7 @@ export class GameLoop {
           hp: he.hp,
             ewZone: he.ewZone,
           holdPreImpact: true,
+          holdTerrain: res?.terrainChanges?.some(change => change.degraded),
           holdAmbushReady: Boolean(he.wasAmbushReady),
           wasVisible: he.wasVisible
         });
@@ -11693,6 +11696,9 @@ export class GameLoop {
           const hqSession = this._matchSession;
           // Core resolves immediately. Keep each visible victim in the regular rig pass
           // until the first world-space contact, including survivors in adjacent rooms.
+          // Unoccupied buildings have no victim HP entry to carry the hold.
+          const terrainHold = res.terrainChanges?.some(change => change.degraded) ? {} : null;
+          if (terrainHold) this.uiState.holdTerrain = terrainHold;
           const holds = this.uiState.visualHpOverrides ||= new Map();
           const victims = hqAreaSnaps.filter(snap => snap.wasVisible &&
             (getUnitById(s, snap.uid)?.hp ?? 0) < snap.hp);
@@ -11703,6 +11709,7 @@ export class GameLoop {
             this.renderer.renderer3d?.openBuildingCutAtTile(s, snap.x, snap.y, 5200);
           }
           const revealImpact = () => {
+            if (this.uiState.holdTerrain === terrainHold) this.uiState.holdTerrain = null;
             for (const snap of victims) {
               if (holds.get(snap.uid) === snap.hold) holds.delete(snap.uid);
             }

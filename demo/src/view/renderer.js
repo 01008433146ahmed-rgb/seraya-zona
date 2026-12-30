@@ -1,4 +1,4 @@
-import { visibleToPlayer } from './visibility.js?v=49d87ed6eef8';
+import { visibleToPlayer } from './visibility.js?v=83a7cc5e61e8';
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Isometric 2D Vector Canvas Renderer
 // Pure ES6 presentation module: reads state cleanly, ZERO state mutation,
@@ -16,7 +16,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js?v=49d87ed6eef8';
+} from '../core/config.js?v=83a7cc5e61e8';
 import {
   isInBounds,
   getTile,
@@ -25,29 +25,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js?v=49d87ed6eef8';
+} from '../core/state.js?v=83a7cc5e61e8';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js?v=49d87ed6eef8';
-import { CombatSystem } from '../core/combat.js?v=49d87ed6eef8';
-import { t } from '../i18n.js?v=49d87ed6eef8';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=49d87ed6eef8';
-import { hdAtlas } from './hdAssets.js?v=49d87ed6eef8';
-import { webglStrikeEngine } from './webglStrikeEngine.js?v=49d87ed6eef8';
-import { Renderer3D } from './engine3d/renderer3d.js?v=49d87ed6eef8';
+} from '../core/map.js?v=83a7cc5e61e8';
+import { CombatSystem } from '../core/combat.js?v=83a7cc5e61e8';
+import { t } from '../i18n.js?v=83a7cc5e61e8';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=83a7cc5e61e8';
+import { hdAtlas } from './hdAssets.js?v=83a7cc5e61e8';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=83a7cc5e61e8';
+import { Renderer3D } from './engine3d/renderer3d.js?v=83a7cc5e61e8';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js?v=49d87ed6eef8';
-import { impactCutaway } from './impactCutaway.js?v=49d87ed6eef8';
-import { soundEngine } from './sound.js?v=49d87ed6eef8';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=49d87ed6eef8';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=49d87ed6eef8';
+} from './damageModel.js?v=83a7cc5e61e8';
+import { impactCutaway } from './impactCutaway.js?v=83a7cc5e61e8';
+import { soundEngine } from './sound.js?v=83a7cc5e61e8';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=83a7cc5e61e8';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=83a7cc5e61e8';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32

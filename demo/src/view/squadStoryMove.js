@@ -14,12 +14,12 @@
 //      instant non-blocking cancel on ANY click or Space!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getTile, getElevation, isInBounds, getAliveUnits } from '../core/state.js?v=49d87ed6eef8';
-import { UNIT_TYPES } from '../core/config.js?v=49d87ed6eef8';
-import { getRoomInteriorBounds3D, ROOM_FLOOR_Y } from './engine3d/terrain3dMeshes.js?v=49d87ed6eef8';
-import { computePassageTightness, getCellPortal } from '../core/map.js?v=49d87ed6eef8';
-import { TILE_WORLD_SIZE, clamp, tileToWorld3D } from './engine3d/math3d.js?v=49d87ed6eef8';
-import { getBuildingGarrisonAnchor3D } from './engine3d/terrain3dMeshes.js?v=49d87ed6eef8';
+import { getTile, getElevation, isInBounds, getAliveUnits } from '../core/state.js?v=83a7cc5e61e8';
+import { UNIT_TYPES } from '../core/config.js?v=83a7cc5e61e8';
+import { getRoomInteriorBounds3D, ROOM_FLOOR_Y } from './engine3d/terrain3dMeshes.js?v=83a7cc5e61e8';
+import { computePassageTightness, getCellPortal } from '../core/map.js?v=83a7cc5e61e8';
+import { TILE_WORLD_SIZE, clamp, tileToWorld3D } from './engine3d/math3d.js?v=83a7cc5e61e8';
+import { getBuildingGarrisonAnchor3D } from './engine3d/terrain3dMeshes.js?v=83a7cc5e61e8';
 
 export const MOVE_CAM_MODES = ['mini_film', 'assault_only', 'hq'];
 

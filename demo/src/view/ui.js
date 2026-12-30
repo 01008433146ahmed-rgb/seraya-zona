@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=49d87ed6eef8';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=49d87ed6eef8';
-import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=49d87ed6eef8';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=49d87ed6eef8';
-import { titleDiorama3d } from './titleDiorama3d.js?v=49d87ed6eef8';
-import { titleMenuFx } from './titleMenuFx.js?v=49d87ed6eef8';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=49d87ed6eef8';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=83a7cc5e61e8';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=83a7cc5e61e8';
+import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=83a7cc5e61e8';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=83a7cc5e61e8';
+import { titleDiorama3d } from './titleDiorama3d.js?v=83a7cc5e61e8';
+import { titleMenuFx } from './titleMenuFx.js?v=83a7cc5e61e8';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=83a7cc5e61e8';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=49d87ed6eef8';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=49d87ed6eef8';
+} from '../ui/tacticalDirector.js?v=83a7cc5e61e8';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=83a7cc5e61e8';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=49d87ed6eef8';
+} from '../ui/battleBriefingGuide.js?v=83a7cc5e61e8';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=49d87ed6eef8';
+} from './damageModel.js?v=83a7cc5e61e8';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType, getAvailableCombatAp, getAvailableMoveAp,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=49d87ed6eef8';
+} from '../core/config.js?v=83a7cc5e61e8';
 import {
   createInitialState,
   isInBounds,
@@ -84,13 +84,13 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=49d87ed6eef8';
-import { UnitManager } from '../core/units.js?v=49d87ed6eef8';
-import { visibleToPlayer } from './visibility.js?v=49d87ed6eef8';
-import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=49d87ed6eef8';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=49d87ed6eef8';
-import { getWeaponActionApCost, canUnitUseWeaponSlot, radioLinkBlocked } from '../ui/tacticalDirector.js?v=49d87ed6eef8';
-import { drawUnitThumbnail } from './renderer.js?v=49d87ed6eef8';
+} from '../core/state.js?v=83a7cc5e61e8';
+import { UnitManager } from '../core/units.js?v=83a7cc5e61e8';
+import { visibleToPlayer } from './visibility.js?v=83a7cc5e61e8';
+import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=83a7cc5e61e8';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=83a7cc5e61e8';
+import { getWeaponActionApCost, canUnitUseWeaponSlot, radioLinkBlocked } from '../ui/tacticalDirector.js?v=83a7cc5e61e8';
+import { drawUnitThumbnail } from './renderer.js?v=83a7cc5e61e8';
 
 function formatMoveCombat(lang, unit) {
   return t(lang, 'hud6a.move_combat', {
@@ -207,11 +207,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=49d87ed6eef8';
+} from './glossary.js?v=83a7cc5e61e8';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=49d87ed6eef8';
+} from './metaProgression.js?v=83a7cc5e61e8';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -4338,17 +4338,10 @@ export class UIManager {
     const gw = Math.max(1, state.width || state.grid[0]?.length || 1);
     const gh = Math.max(1, state.height || state.grid.length || 1);
     const isBakhmut = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
-    const pad = isBakhmut ? 0 : 4;
-    const minTileX = isBakhmut ? -2.2 : 0;
-    const maxTileX = isBakhmut ? 20.2 : gw;
-    const spanX = maxTileX - minTileX;
-    const rawCellX = (cssW - pad * 2) / spanX;
-    const minTileY = isBakhmut ? -2.5 : 0;
-    const maxTileY = isBakhmut ? (minTileY + (cssH - pad * 2) / rawCellX) : gh;
-    const spanY = maxTileY - minTileY;
-    const cellSize = Math.min((cssW - pad * 2) / spanX, (cssH - pad * 2) / spanY);
-    const offX = (cssW - spanX * cellSize) * 0.5 - minTileX * cellSize;
-    const offY = (cssH - spanY * cellSize) * 0.5 - minTileY * cellSize;
+    const pad = 5;
+    const cellSize = Math.min((cssW-2*pad)/gw, (cssH-2*pad)/gh);
+    const offX = (cssW-gw*cellSize)/2;
+    const offY = (cssH-gh*cellSize)/2;
 
     const proj = this._mmProj || (this._mmProj = { offX: 0, offY: 0, cellSize: 1, gw: 1, gh: 1, cssW: 214, cssH: 176 });
     proj.offX = offX;
@@ -4418,7 +4411,7 @@ export class UIManager {
         if (!fRow) continue;
         let rowBits = 0;
         for (let gx = 0; gx < gw; gx++) {
-          if (fRow[gx] === 1) rowBits |= (1 << (gx & 30));
+          if (fRow[gx] === 1) rowBits |= (1 << (gx & 31));
         }
         fogDirtyHash = (Math.imul(fogDirtyHash, 131) + rowBits + gy * 17) | 0;
       }
@@ -4436,7 +4429,11 @@ export class UIManager {
     const scanElapsedMs = this._minimapSatScanStartMs > 0 ? Math.max(0, this._minimapSatScanElapsedMs || 0) : -1;
     const isSatScanning = scanElapsedMs >= 0 && scanElapsedMs <= (this._minimapSatScanDurMs || 1100);
     const scanBucket = isSatScanning ? Math.floor((scanElapsedMs / Math.max(1, this._minimapSatScanDurMs || 1100)) * 60) : -1;
-    const mmFrameSig = `${lang}|${backW}x${backH}|${bldgHash}|${camDirtyHash}|${fogDirtyHash}|${unitDirtyHash}|${scanBucket}`;
+    const reliefKey = `${state.scenarioId}|${renderer3d?._terrainRevision || 0}`;
+    if (camPre?.vpMat) {
+      for (const value of camPre.vpMat) camDirtyHash = Math.imul(camDirtyHash ^ Math.round(value*2048), 16777619);
+    }
+    const mmFrameSig = `${reliefKey}|${lang}|${backW}x${backH}|${bldgHash}|${camDirtyHash}|${fogDirtyHash}|${unitDirtyHash}|${scanBucket}`;
     if (mmFrameSig === this._lastMinimapFrameSig && this._minimapAerialBaseCanvas) {
       this._minimapDirtySkipCount = (this._minimapDirtySkipCount || 0) + 1;
       return;
@@ -4444,7 +4441,7 @@ export class UIManager {
     this._lastMinimapFrameSig = mmFrameSig;
     this._minimapRedrawCount = (this._minimapRedrawCount || 0) + 1;
 
-    const bgSig = `v4_aerial_drone|${state.scenarioId || ''}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
+    const bgSig = `v5_aerial|${reliefKey}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
     if (bgSig !== this._minimapBgSig || !this._minimapAerialBaseCanvas) {
       this._minimapBgSig = bgSig;
       if (!this._minimapAerialBaseCanvas) {
@@ -4464,28 +4461,55 @@ export class UIManager {
           return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
         };
 
-        // 1) Damp dark earth & olive steppe base (#21261A — strictly R >= B, ZERO blue/cyan!)
-        bctx.fillStyle = '#21261A';
-        bctx.fillRect(0, 0, cssW, cssH);
-
-        // Subtle organic earth/olive patches across ground & outskirts
-        for (let py = 0; py < cssH; py += 6) {
-          for (let px = 0; px < cssW; px += 6) {
-            const h = hash2(px, py);
-            bctx.fillStyle = h < 0.34 ? '#1E2318' : (h < 0.68 ? '#242A1D' : '#292F21');
-            bctx.fillRect(px, py, 6.2, 6.2);
+        const urban = isBakhmut || state.grid.flat().filter(t => t?.type === 'building' || t?.type === 'ruins').length > gw;
+        bctx.fillStyle = urban ? '#0D1012' : '#292D20';
+        bctx.fillRect(0,0,cssW,cssH);
+        const line = (x,y,X,Y,width,color) => {
+          bctx.beginPath();
+          bctx.moveTo(x,y);
+          bctx.lineTo(X,Y);
+          bctx.strokeStyle=color;
+          bctx.lineWidth=width;
+          bctx.stroke();
+        };
+        const disk = (x,y,r,color) => {
+          bctx.beginPath();
+          bctx.arc(x,y,r,0,Math.PI*2);
+          bctx.fillStyle=color;
+          bctx.fill();
+        };
+        const crown = (x,y,r) => {
+          disk(x+r*.78,y+r*.86,r*1.12,'rgba(4,6,5,.68)');
+          disk(x,y,r,'#202518');
+          disk(x-r*.21,y-r*.24,r*.81,'#414931');
+          disk(x-r*.4,y-r*.48,r*.35,'#687051');
+        };
+        const crater = (x,y,r,isEarth=false) => {
+          if (isEarth) {
+            disk(x,y,r*1.18,'rgba(54,42,28,.70)');
+            disk(x-.25,y-.32,r,'#5A4A34');
+            disk(x,y,r*.80,'#2B2117');
+            disk(x-.2,y-.38,r*.58,'#130F0B');
+          } else {
+            disk(x,y,r*1.15,'rgba(42,40,37,.68)');
+            disk(x-.25,y-.32,r,'#5E5B55');
+            disk(x,y,r*.82,'#252320');
+            disk(x-.2,y-.4,r*.61,'#0B0C0B');
           }
+        };
+        // Grain and plough lines are baked once, in the same projection as the markers.
+        for (let j=0; j<1150; j++) {
+          const x=hash2(j,9)*cssW, y=hash2(13,j)*cssH;
+          line(x,y,x+hash2(j,8)*6,y-1,.9,j%3 ? 'rgba(166,156,112,.10)' : 'rgba(3,6,3,.26)');
         }
-
-        // 2) Tile-accurate terrain, wet asphalt roads (#1A1B1A..#212220), curbs (#2F302D), crosswalks & craters
         const drawRoadRect = (wx0, wz0, wx1, wz1, withCurb = true) => {
           const rx = wxToX(wx0), ry = wzToY(wz0);
           const rw = wxToX(wx1) - rx, rh = wzToY(wz1) - ry;
           if (withCurb) {
-            bctx.fillStyle = '#2E2F2C';
+            bctx.fillStyle = '#353A3F';
             bctx.fillRect(rx - 1.1, ry - 1.1, rw + 2.2, rh + 2.2);
           }
-          bctx.fillStyle = '#1C1D1C';
+          bctx.fillStyle = '#22262A';
           bctx.fillRect(rx, ry, rw, rh);
         };
 
@@ -4555,46 +4579,61 @@ export class UIManager {
           bctx.lineTo(wxToX(36.0), yPo2);
           bctx.stroke();
 
-          // Dark scorched impact craters on streets
-          const bakhmutCraters = [[3.5, 11.5], [10.5, 7.5], [1.5, 12.5], [11.5, 11.5], [15.5, 10.5], [6.5, 11.5], [14.5, 3.5]];
-          for (const [cgx, cgy] of bakhmutCraters) {
-            const cxC = offX + cgx * cellSize;
-            const cyC = offY + cgy * cellSize;
-            bctx.fillStyle = 'rgba(42, 37, 31, 0.68)';
-            bctx.beginPath();
-            bctx.arc(cxC, cyC, cellSize * 0.42, 0, Math.PI * 2);
-            bctx.fill();
-            bctx.fillStyle = '#0F100F';
-            bctx.beginPath();
-            bctx.arc(cxC, cyC, cellSize * 0.22, 0, Math.PI * 2);
-            bctx.fill();
-          }
         } else {
-          for (let gy = 0; gy < gh; gy++) {
-            const row = state.grid[gy];
-            if (!row) continue;
-            for (let gx = 0; gx < gw; gx++) {
-              const tp = row[gx]?.type;
-              const rx = offX + gx * cellSize, ry = offY + gy * cellSize;
-              if (tp === 'road' || tp === 'bridge' || tp === 'pontoon') {
-                bctx.fillStyle = '#2D2E2B';
-                bctx.fillRect(rx - 0.6, ry - 0.6, cellSize + 1.2, cellSize + 1.2);
-                bctx.fillStyle = '#1C1D1C';
-                bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
-              } else if (tp === 'forest') {
-                bctx.fillStyle = '#1B2216';
-                bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
-              } else if (tp === 'water') {
-                bctx.fillStyle = '#1D201D';
-                bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
-              } else if (tp === 'crater') {
-                bctx.fillStyle = '#121210';
-                bctx.beginPath();
-                bctx.arc(rx + cellSize * 0.5, ry + cellSize * 0.5, cellSize * 0.34, 0, Math.PI * 2);
-                bctx.fill();
+          const isRoad = t => t === 'road' || t === 'bridge' || t === 'pontoon';
+          const type = (x,y) => state.grid[y]?.[x]?.type;
+          const d = cellSize, half=d/2;
+          for (let gy=0; gy<gh; gy++) for (let gx=0; gx<gw; gx++) {
+            const tp=type(gx,gy), x=offX+(gx+.5)*d, y=offY+(gy+.5)*d;
+            const east=type(gx+1,gy), south=type(gx,gy+1);
+            if (tp === 'water') {
+              bctx.fillStyle='#1B2222';
+              bctx.fillRect(x-half,y-half,d+.4,d+.4);
+              line(x-half,y+1,x+half-2,y,.6,'#454B42');
+            } else if (isRoad(tp)) {
+              const ew=isRoad(east) || isRoad(type(gx-1,gy));
+              const ns=isRoad(south) || isRoad(type(gx,gy-1));
+              for (const vertical of [false,true]) {
+                if (vertical ? !ns : !ew && ns) continue;
+                const a=vertical ? 0 : half+.4, b=vertical ? half+.4 : 0;
+                line(x-a,y-b,x+a,y+b,d*.94,urban ? '#353A3F' : '#696351');
+                line(x-a,y-b,x+a,y+b,d*.72,'#22262A');
+                line(x-a*.43,y-b*.43,x+a*.43,y+b*.43,.7,'#777565');
+              }
+              if (ew && ns && urban) {
+                for (let i=-2; i<=2; i++) line(x+i*1.3,y-4,x+i*1.3,y-2,.7,'#ACABA1');
+              }
+            } else if (tp === 'trench' || tp === 'bunker') {
+              const links = [[1,0],[0,1],[-1,0],[0,-1]].filter(([a,b])=>type(gx+a,gy+b)==='trench');
+              if (!links.length) links.push([-1,0],[1,0]);
+              for (const [a,b] of links) {
+                const ex=x+a*half, ey=y+b*half;
+                line(x-.65,y-.75,ex-.65,ey-.75,4.6,'#86806B');
+                line(x,y,ex,ey,4,'#4D493B');
+                line(x,y,ex,ey,2.1,'#11100D');
+              }
+              if (tp==='bunker') disk(x,y,2.5,'#171811');
+            } else if (tp === 'forest') {
+              for (let i=0; i<7; i++) {
+                crown(x+(hash2(gx*31+i,gy)-.5)*d,y+(hash2(gy*13+i,gx)-.5)*d,1.6+hash2(gx+i,gy)*1.6);
+              }
+            } else if (tp === 'grass') {
+              if (hash2(gx,gy)>.82) crown(x,y,2.3);
+              if (east==='grass' && hash2(gy,11)>.56) {
+                for (const off of [-1.1,1.1]) line(x-half,y+off,x+half,y-.5+off,.95,'#5E573F');
               }
             }
           }
+        }
+        for (let gy=0; gy<gh; gy++) for (let gx=0; gx<gw; gx++) {
+          if (state.grid[gy][gx]?.type==='crater') crater(offX+(gx+.5)*cellSize,offY+(gy+.5)*cellSize,cellSize*.38,!urban);
+        }
+        for (const c of renderer3d?._staticCraters || []) {
+          crater(wxToX(c.x),wzToY(c.z),Math.max(2,(c.rad || .7)*cellSize/2),!urban && !c.onRoad);
+        }
+        for (const c of renderer3d?._terrainField?.marks || []) {
+          const markEarth = c.surfaceKind ? c.surfaceKind === 'earth' : !urban;
+          crater(wxToX(c.x),wzToY(c.z),Math.max(2,c.rad*cellSize/2),markEarth);
         }
 
         // Helper for destroyed/ruined building footprint (#2A2927..#383633 dark ash rubble)
@@ -4611,8 +4650,8 @@ export class UIManager {
           for (let sy = ry + 1.5; sy < ry + rh - 1.8; sy += 3.2) {
             for (let sx = rx + 1.5; sx < rx + rw - 1.8; sx += 3.2) {
               const h = hash2(sx * 13, sy * 17);
-              bctx.fillStyle = h > 0.62 ? '#45433E' : (h < 0.28 ? '#1E1D1B' : '#383633');
-              bctx.fillRect(sx, sy, 1.9, 1.7);
+              line(sx+.4,sy+.8,sx+2,sy+h*2,2.3,'#121410');
+              line(sx,sy,sx+h*2.6,sy+h*2-1,1.5,h>.55 ? '#898475' : '#534F43');
             }
           }
         };
@@ -4671,13 +4710,15 @@ export class UIManager {
           drawRuinBlock(x0, z0, x1, z1);
         }
 
-        // 4) Pass A: Crisp directional SE courtyard drop shadows (`rgba(5, 7, 9, 0.78)` shifted +3.6px SE)
+        // Cast the shadows first, so a neighbouring roof covers them.
         for (let bi = 0; bi < roofBlocks.length; bi++) {
           const b = roofBlocks[bi];
           const rx = wxToX(b.wx0), ry = wzToY(b.wz0);
           const rw = Math.max(3, wxToX(b.wx1) - rx), rh = Math.max(3, wzToY(b.wz1) - ry);
-          bctx.fillStyle = 'rgba(6, 7, 7, 0.80)';
-          bctx.fillRect(rx + 3.6, ry + 3.6, rw, rh);
+          const rec=renderer3d?.getBuildingCutRec?.(Math.floor(b.wx0/2),Math.floor(b.wz0/2));
+          const offset=Math.min(7,Math.max(2,(rec?.fullHeight || 4)*cellSize*.081));
+          bctx.fillStyle='rgba(4,6,8,.80)';
+          bctx.fillRect(rx+offset,ry+offset,rw,rh);
         }
 
         // 5) Pass B: Ash-concrete panel building roofs (#555750..#61635B), inner parapet (#6E7067), & HVAC/elevator shafts
@@ -4685,15 +4726,16 @@ export class UIManager {
           const b = roofBlocks[bi];
           const rx = wxToX(b.wx0), ry = wzToY(b.wz0);
           const rw = Math.max(3, wxToX(b.wx1) - rx), rh = Math.max(3, wzToY(b.wz1) - ry);
-          bctx.fillStyle = b.muted ? '#4E504A' : '#5C5E56';
-          bctx.fillRect(rx, ry, rw, rh);
-          // Subtle inner concrete slab tone
-          if (rw > 5 && rh > 5) {
-            bctx.fillStyle = b.muted ? '#4A4C46' : '#565850';
-            bctx.fillRect(rx + 1.4, ry + 1.4, rw - 2.8, rh - 2.8);
+          const roof=bctx.createLinearGradient(rx,ry,rx+rw,ry+rh);
+          roof.addColorStop(0,b.muted ? '#595C55' : '#6B6E65');
+          roof.addColorStop(1,b.muted ? '#40433D' : '#565952');
+          bctx.fillStyle=roof;
+          bctx.fillRect(rx,ry,rw,rh);
+          for (let y=ry+3; y<ry+rh-1; y+=4) {
+            line(rx+1,y,rx+rw-1,y,.6,'rgba(23,23,20,.42)');
+            line(rx+1,y+.7,rx+rw-1,y+.7,.5,'rgba(225,221,200,.27)');
           }
-          // Inner parapet rim
-          bctx.strokeStyle = b.muted ? '#5F615A' : '#6E7067';
+          bctx.strokeStyle=b.muted ? '#696C63' : '#989B8D';
           bctx.lineWidth = 0.95;
           bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
 
@@ -4714,8 +4756,8 @@ export class UIManager {
               const sy = ry + rh * 0.36;
               bctx.fillStyle = '#181917';
               bctx.fillRect(sx + 0.8, sy + 0.8, 3.0, 2.3);
-              bctx.fillStyle = '#383A35';
-              bctx.fillRect(sx, sy, 3.0, 2.3);
+              bctx.fillStyle = '#A3A598';
+              bctx.fillRect(sx-.45,sy-.55,2.7,1.9);
             }
           }
 
@@ -4744,6 +4786,10 @@ export class UIManager {
           }
         }
 
+        for (let i=0; i<4500; i++) {
+          bctx.fillStyle=i%2 ? 'rgba(217,211,192,.10)' : 'rgba(8,7,5,.18)';
+          bctx.fillRect(hash2(i,73)*cssW,hash2(53,i)*cssH,1,1);
+        }
         // 6) Soft charcoal perimeter vignette (`rgba(6, 8, 8, 0..0.64)`)
         const vig = bctx.createRadialGradient(
           cssW * 0.5, cssH * 0.52, Math.min(cssW, cssH) * 0.32,
@@ -4762,13 +4808,13 @@ export class UIManager {
     ctx.drawImage(this._minimapAerialBaseCanvas, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 2. Fog of War charcoal dim on unrevealed cells (`rgba(6, 8, 8, 0.56)`, 0 blue!)
+    // 2. Fog of War charcoal dim on unrevealed cells (`rgba(6, 8, 8, 0.34)`, 0 blue!)
     const fogGrid = Array.isArray(state.fog)
       ? state.fog
       : (Array.isArray(state.fog?.player) ? state.fog.player : null);
     const revealAll = Boolean(uiState?.revealAll);
     if (fogGrid && !revealAll) {
-      ctx.fillStyle = 'rgba(6, 8, 8, 0.56)';
+      ctx.fillStyle = 'rgba(6, 8, 8, 0.34)';
       for (let gy = 0; gy < gh; gy++) {
         const fRow = fogGrid[gy];
         if (!fRow) continue;
@@ -4807,58 +4853,36 @@ export class UIManager {
     }
 
     const cam = renderer3d?.camera;
-    const hasCamTarget = Boolean(
-      cam && (
-        (Number.isFinite(cam.targetX) && Number.isFinite(cam.targetZ)) ||
-        (cam.target && cam.target.length >= 3)
-      )
-    );
-    if (hasCamTarget) {
-      const worldTx = Number.isFinite(cam.targetX) ? cam.targetX : cam.target[0];
-      const worldTz = Number.isFinite(cam.targetZ) ? cam.targetZ : cam.target[2];
-      const tileX = worldTx / 2.0;
-      const tileY = worldTz / 2.0;
-      const camX = offX + tileX * cellSize;
-      const camY = offY + tileY * cellSize;
-
-      let fx = 0;
-      let fz = -1;
-      if (cam.eyePos && cam.eyePos.length >= 3) {
-        const dx = worldTx - cam.eyePos[0];
-        const dz = worldTz - cam.eyePos[2];
-        const len = Math.hypot(dx, dz);
-        if (len > 1e-4) {
-          fx = dx / len;
-          fz = dz / len;
-        }
+    this._minimapFrustum = null;
+    if (cam?.screenToRay) {
+      const w = renderer3d.viewW, h = renderer3d.viewH;
+      const datum = renderer3d._terrainField?.average ?? 0;
+      const horizon = 2*Math.hypot(gw,gh);
+      const corners = [];
+      for (const [sx,sy] of [[0,0],[w,0],[w,h],[0,h]]) {
+        const ray = cam.screenToRay(sx,sy,w,h);
+        if (!ray) break;
+        const {origin:o,dir:d} = ray;
+        const far = horizon/Math.max(.001,Math.hypot(d[0],d[2]));
+        const hit = d[1] < -.0001 ? (datum-o[1])/d[1] : far;
+        const t = Math.max(0,Math.min(hit,far));
+        corners.push([offX+(o[0]+t*d[0])*cellSize/2,offY+(o[2]+t*d[2])*cellSize/2]);
       }
-      const px = -fz;
-      const pz = fx;
-      const dist = Number.isFinite(cam.distance) ? cam.distance : (Number.isFinite(cam.dist) ? cam.dist : 24);
-      const isSq = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
-      const backDist = isSq ? 4 : Math.max(8, Math.min(18, dist * 0.42));
-      const fwdDist = isSq ? 24 : Math.max(16, Math.min(34, dist * 0.72));
-      const nearHalf = isSq ? 3.5 : Math.max(7, Math.min(16, dist * 0.34));
-      const farHalf = isSq ? 16 : Math.max(16, Math.min(34, dist * 0.76));
-
-      const x0 = camX - fx * backDist;
-      const y0 = camY - fz * backDist;
-      const x1 = camX + fx * fwdDist;
-      const y1 = camY + fz * fwdDist;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(x0 - px * nearHalf, y0 - pz * nearHalf);
-      ctx.lineTo(x1 - px * farHalf, y1 - pz * farHalf);
-      ctx.lineTo(x1 + px * farHalf, y1 + pz * farHalf);
-      ctx.lineTo(x0 + px * nearHalf, y0 + pz * nearHalf);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(236, 238, 236, 0.07)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(236, 239, 238, 0.46)';
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
-      ctx.restore();
+      if (corners.length === 4) {
+        this._minimapFrustum = corners;
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(...corners[0]);
+        for (let i=1; i<4; i++) ctx.lineTo(...corners[i]);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(236,240,244,0.07)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(236,240,244,0.54)';
+        ctx.lineWidth = 1.15;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // 4. Tactical markers over aerial photo: light-olive (#9EB86E) friendly with 1px dark outline, brick-red (#C9453B) spotted enemies
@@ -4866,7 +4890,8 @@ export class UIManager {
     const allUnits = state.units || [];
     let allyDotsDrawn = 0;
     let hqDrawn = 0;
-    let visibleEnemyDotsDrawn = 0;
+    const enemyDots = this._minimapEnemyIds ??= [];
+    enemyDots.length = 0;
     let hiddenEnemyDotsSkipped = 0;
     const drawDiamond = (cx, cy, rx, ry = rx) => {
       ctx.beginPath();
@@ -4928,7 +4953,7 @@ export class UIManager {
           const isArmor = Boolean(u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv' || uDef?.chassis === 'tracked' || uDef?.chassis === 'wheeled');
           const isInf = Boolean(u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'eng' || u.typeId === 'par' || u.typeId === 'atg');
           if (isSel) {
-            drawSelectionBrackets(cx, cy, 5.2);
+            drawSelectionBrackets(cx,cy,Math.min(5.2,cellSize/2+1.4));
           }
           ctx.fillStyle = '#9EB86E';
           if (isArmor) {
@@ -4950,9 +4975,9 @@ export class UIManager {
           hiddenEnemyDotsSkipped++;
           continue;
         }
-        visibleEnemyDotsDrawn++;
+        enemyDots.push(u.uid);
         const p = ((t0 + ((u.uid || i) * 370)) % 2200) / 2200;
-        const br = 3.0 + p * 5.6;
+        const br = Math.min(3.0+p*5.6,cx-3.5,cy-3.5,cssW-cx-3.5,cssH-cy-3.5);
         const ba = 0.36 * (1.0 - p);
         if (ba > 0.015) {
           ctx.strokeStyle = `rgba(201, 69, 59, ${ba.toFixed(3)})`;
@@ -4997,7 +5022,7 @@ export class UIManager {
     const mmStats = this._lastMinimapStats || (this._lastMinimapStats = { allyDotsDrawn: 0, hqDrawn: 0, visibleEnemyDotsDrawn: 0, hiddenEnemyDotsSkipped: 0 });
     mmStats.allyDotsDrawn = allyDotsDrawn;
     mmStats.hqDrawn = hqDrawn;
-    mmStats.visibleEnemyDotsDrawn = visibleEnemyDotsDrawn;
+    mmStats.visibleEnemyDotsDrawn = enemyDots.length;
     mmStats.hiddenEnemyDotsSkipped = hiddenEnemyDotsSkipped;
 
     if (typeof performance !== 'undefined') {
@@ -7704,6 +7729,14 @@ export class UIManager {
     if (!card || this._lastHoverCardSig === 'hidden') return;
     const vw = (typeof window !== 'undefined' ? window.innerWidth : 1920) || 1920;
     const vh = (typeof window !== 'undefined' ? window.innerHeight : 1080) || 1080;
+    if (vw >= 1024) {
+      if (card.style.left || card.style.top) {
+        card.style.removeProperty('left');
+        card.style.removeProperty('top');
+        this._lastHoverCardPosKey = '';
+      }
+      return;
+    }
     const cardW = 256;
     const cardH = this._hoverCardHeight || card.offsetHeight || 168;
     const minY = 52;
@@ -12845,6 +12878,21 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onToggleSquadCam?.();
     });
+    // Ensure both HTML entry points use centered 16x16 (13x13px) rotation SVGs & .cam-key-lbl spans.
+    const rotSpecs = [
+      ['hud6a-dock-rot-left', 'M8.29 12.75A4.55 4.55 0 1 0 4.00 9.15M2.70 7.25L4.00 9.15L5.60 7.55'],
+      ['hud6a-dock-rot-right', 'M7.71 12.75A4.55 4.55 0 1 1 12.00 9.15M13.30 7.25L12.00 9.15L10.40 7.55']
+    ];
+    for (const [btnId, dPath] of rotSpecs) {
+      const button = this._el(btnId);
+      if (!button) continue;
+      const keySpan = button.querySelector('.hud6a-rot-key');
+      if (keySpan) keySpan.classList.add('cam-key-lbl');
+      const glyph = button.querySelector('span.hud6a-rot-glyph');
+      if (glyph) {
+        glyph.outerHTML = `<svg class="hud6a-rot-glyph" aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${dPath}"/></svg>`;
+      }
+    }
     this._el('hud6a-dock-rot-left')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();

@@ -22633,6 +22633,7 @@ button, select {
   padding: 0 !important;
   background: #0a0c0e !important;
   border: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
   border-radius: 0 !important;
   box-shadow: none !important;
   overflow: hidden !important;
@@ -22663,18 +22664,19 @@ button, select {
   left: auto !important;
   display: flex !important;
   flex-direction: row !important;
-  align-items: stretch !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
   width: 100% !important;
   height: 32px !important;
-  max-height: none !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
   margin: 0 !important;
   padding: 0 !important;
   box-sizing: border-box !important;
   background: #0a0c0e !important;
   border: none !important;
-  border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
   box-shadow: none !important;
-  overflow: visible !important;
+  overflow: hidden !important;
   opacity: 1 !important;
   pointer-events: auto !important;
 }
@@ -22682,12 +22684,17 @@ button, select {
   position: relative;
   display: inline-flex !important;
   flex-direction: row !important;
+  flex-wrap: nowrap !important;
   align-items: center !important;
   justify-content: center !important;
   gap: 5px !important;
-  height: 100% !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
   margin: 0 !important;
-  padding: 0 !important;
+  padding: 0 6px !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
   box-sizing: border-box !important;
   background: #0a0c0e !important;
   border: none !important;
@@ -22706,18 +22713,51 @@ button, select {
   color: #f4f8fc !important;
 }
 #hud-6a #hud6a-br #hud6a-cam-dock .hud6a-cam-rot {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
   flex: 0 0 52px !important;
   width: 52px !important;
   min-width: 52px !important;
+  height: 32px !important;
+  padding: 0 6px !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+  box-sizing: border-box !important;
 }
-#hud-6a #hud6a-br #hud6a-cam-dock .hud6a-rot-glyph {
-  font-size: 13px;
-  line-height: 1;
-  opacity: 0.88;
+#hud-6a #hud6a-br #hud6a-cam-dock svg.hud6a-rot-glyph {
+  width: 13px !important;
+  height: 13px !important;
+  flex: 0 0 13px !important;
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  position: static !important;
+  transform: none !important;
+  color: inherit !important;
+  overflow: visible !important;
+}
+#hud-6a #hud6a-br #hud6a-cam-dock .cam-key-lbl,
+#hud-6a #hud6a-br #hud6a-cam-dock .hud6a-rot-key,
+#hud-6a #hud6a-br #hud6a-cam-dock .hud6a-eye-key {
+  display: inline-block !important;
+  font: 700 11px/1 Consolas, 'JetBrains Mono', monospace !important;
+  line-height: 1 !important;
+  letter-spacing: 0.04em !important;
+  color: inherit !important;
+  transform: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  position: static !important;
 }
 #hud-6a #hud6a-br #hud6a-cam-dock #hud6a-cam-mode-btn.hud6a-cam-eye-btn {
   flex: 1 1 auto !important;
   width: auto !important;
+  height: 32px !important;
+  padding: 0 8px !important;
   border-left: 1px solid rgba(255, 255, 255, 0.12) !important;
   border-right: 1px solid rgba(255, 255, 255, 0.12) !important;
   gap: 7px !important;
@@ -22729,10 +22769,12 @@ button, select {
 }
 #hud-6a #hud6a-br #hud6a-cam-mode-btn svg.hud6a-eye-svg {
   display: block !important;
-  width: 20px !important;
-  height: 13px !important;
+  width: 19px !important;
+  height: 12px !important;
+  flex: 0 0 19px !important;
+  margin: 0 !important;
+  position: static !important;
   color: #c8d3dc;
-  flex-shrink: 0;
   transition: transform 140ms ease, opacity 140ms ease, color 140ms ease;
 }
 #hud-6a #hud6a-br #hud6a-cam-mode-btn .hud6a-eye-lids,
@@ -22876,5 +22918,25 @@ button, select {
 @media (max-height: 800px) {
   #hud-6a #hud6a-br #hud6a-minimap-cv {
     height: 156px !important;
+  }
+}
+
+/* Desktop inspection shares the console baseline. On compact screens the
+   belt fills this gap, so put the card above its top edge. */
+@media (min-width: 1024px) {
+  #hud6a-dossier,
+  #hud-6a #hud6a-unit-hover-card {
+    position: fixed;
+    inset: auto 240px 12px auto;
+    transform: none;
+  }
+  #hud-6a:has(+ #hud6a-dossier:not(.hidden)) #hud6a-unit-hover-card {
+    display: none;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1799px) {
+  #hud6a-dossier,
+  #hud-6a #hud6a-unit-hover-card {
+    bottom: 140px;
   }
 }

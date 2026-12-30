@@ -1,4 +1,4 @@
-import { visibleToPlayer } from '../view/visibility.js?v=49d87ed6eef8';
+import { visibleToPlayer } from '../view/visibility.js?v=83a7cc5e61e8';
 // ═══════════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Semi-Auto "Smart HQ [Auto]" Tactical Director
 // 100% UI / presentation-layer advisor & click-guard (ZERO src/core/ edits!)
@@ -17,15 +17,15 @@ import { visibleToPlayer } from '../view/visibility.js?v=49d87ed6eef8';
 //      "Pull Up Behind Infantry (Into Cover)" + End-Turn Rear-Echelon Safety Check.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=49d87ed6eef8';
-import { getUnitType, getUtilityAp, getAvailableMoveAp, spendCombatAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=49d87ed6eef8';
-import { MapEngine } from '../core/map.js?v=49d87ed6eef8';
-import { CombatSystem } from '../core/combat.js?v=49d87ed6eef8';
-import { UnitManager, previewIdleRecovery } from '../core/units.js?v=49d87ed6eef8';
-import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=49d87ed6eef8';
+import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=83a7cc5e61e8';
+import { getUnitType, getUtilityAp, getAvailableMoveAp, spendCombatAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=83a7cc5e61e8';
+import { MapEngine } from '../core/map.js?v=83a7cc5e61e8';
+import { CombatSystem } from '../core/combat.js?v=83a7cc5e61e8';
+import { UnitManager, previewIdleRecovery } from '../core/units.js?v=83a7cc5e61e8';
+import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=83a7cc5e61e8';
 export { previewIdleRecovery };
-import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=49d87ed6eef8';
-import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=49d87ed6eef8';
+import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=83a7cc5e61e8';
+import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=83a7cc5e61e8';
 
 export const FIRST_ECHELON_TYPES = Object.freeze([
   'inf', 'ass', 'par', 'eng', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'hel'
