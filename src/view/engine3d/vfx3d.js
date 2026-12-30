@@ -53,6 +53,10 @@ const SCORCH_LAYERS_CRATER = Object.freeze([
   Object.freeze({ scale: 1.75, rotOff: 0, yOff: 0, r: 0.024, g: 0.018, b: 0.013, aMul: 0.42 }),
   Object.freeze({ scale: 1.16, rotOff: 0.60, yOff: 0.0015, r: 0.016, g: 0.012, b: 0.008, aMul: 0.46 })
 ]);
+const SCORCH_LAYERS_CRATER_EARTH = Object.freeze([
+  Object.freeze({ scale: 1.88, rotOff: 0, yOff: 0, r: 0.036, g: 0.026, b: 0.015, aMul: 0.48 }),
+  Object.freeze({ scale: 1.24, rotOff: 0.62, yOff: 0.0015, r: 0.020, g: 0.014, b: 0.008, aMul: 0.56 })
+]);
 const SCORCH_LAYERS_SOFT = Object.freeze([
   Object.freeze({ scale: 1.56, rotOff: 0.0,  yOff: 0.0000, r: 0.12,  g: 0.11,  b: 0.10,  aMul: 0.44 }),
   Object.freeze({ scale: 1.02, rotOff: 0.85, yOff: 0.0015, r: 0.07,  g: 0.065, b: 0.06,  aMul: 0.64 }),
@@ -440,9 +444,11 @@ export class VfxSystem3D {
     const isHeavy = Boolean(opts?.heavy || (!opts?.soft && radius >= 1.35));
     const isCrater = Boolean(opts?.crater === false ? false : (opts?.crater || isHeavy || radius >= 0.95));
     const onRoad = Boolean(opts?.onRoad);
+    const resolvedSurface = opts?.surfaceKind ||
+      (typeof this.classifySurfaceAt === 'function' ? this.classifySurfaceAt(x, z) : (onRoad ? 'asphalt' : null));
     const yOffset = Number.isFinite(opts?.yOffset)
       ? opts.yOffset
-      : (onRoad ? CRATER_Y_OFFSET_ROAD : CRATER_Y_OFFSET_GROUND);
+      : ((onRoad || resolvedSurface === 'asphalt') ? CRATER_Y_OFFSET_ROAD : CRATER_Y_OFFSET_GROUND);
     const targetRad = isHeavy
       ? Math.min(1.42, Math.max(0.86, radius * 0.78))
       : isCrater
@@ -459,6 +465,7 @@ export class VfxSystem3D {
         sc.crater = Boolean(sc.crater || isCrater);
         sc.heavy = Boolean(sc.heavy || isHeavy);
         sc.onRoad = Boolean(sc.onRoad || onRoad);
+        if (resolvedSurface) sc.surfaceKind = resolvedSurface;
         sc.yOffset = Math.max(sc.yOffset || 0, yOffset);
         sc.baseY = y;
         sc.y = Math.max(sc.y, y + sc.yOffset);
@@ -478,6 +485,7 @@ export class VfxSystem3D {
       crater: isCrater,
       heavy: isHeavy,
       onRoad,
+      surfaceKind: resolvedSurface,
       staticPreBattle: isStaticPreBattle,
       emberLifeSec: isStaticPreBattle ? 0 : (isCrater ? (isHeavy ? 15.0 : 12.0) : 0),
       emberAccum: 0.45 + this._rnd() * 0.65
@@ -567,6 +575,7 @@ export class VfxSystem3D {
     const baseAng = this._rnd() * Math.PI * 2;
     const isHeavyFan = n >= 6;
     const trueGroundY = Number.isFinite(realGroundY) ? realGroundY : Math.min(Number.isFinite(y) ? y : 0.02, 0.22);
+    const isEarthChip = typeof this.classifySurfaceAt === 'function' && this.classifySurfaceAt(x, z) === 'earth';
     for (let i = 0; i < n; i++) {
       const slot = this._concreteChips[this._concreteChipCursor++ % this._concreteChips.length];
       const ang = baseAng + (i / n) * Math.PI * 2 + (this._rnd() - 0.5) * 0.62;
@@ -589,9 +598,16 @@ export class VfxSystem3D {
       slot.sx = 0.94 + this._rnd() * 0.16;
       slot.sy = 0.82 + this._rnd() * 0.16;
       slot.sz = 0.88 + this._rnd() * 0.16;
-      slot.r = tone * 1.05;
-      slot.g = tone * 0.98;
-      slot.b = tone * 0.88;
+      if (isEarthChip) {
+        const isTurf = (i % 3) === 0;
+        slot.r = tone * (isTurf ? 1.10 : 1.20);
+        slot.g = tone * (isTurf ? 1.00 : 0.92);
+        slot.b = tone * (isTurf ? 0.62 : 0.58);
+      } else {
+        slot.r = tone * 1.04;
+        slot.g = tone * 1.00;
+        slot.b = tone * 0.94;
+      }
       slot.age = 0;
       slot.life = (isHeavyFan ? 0.96 : 0.82) + this._rnd() * 0.24;
       slot.bounces = 0;
@@ -3786,12 +3802,13 @@ export class VfxSystem3D {
       });
     }
 
-    // 3. Heavy concrete slab/panel breakup & shrapnel streaks
+    // 3. Heavy concrete slab/panel breakup (urban) OR thrown soil/turf clods (natural earth) & shrapnel streaks
+    const isEarthBlast = typeof this.classifySurfaceAt === 'function' && this.classifySurfaceAt(ix, iz) === 'earth';
     this.spawnConcreteDebrisChips(ix, groundY, iz, 1.62, 14);
     for (let i = 0; i < 12; i++) {
       const ang = (i / 12) * Math.PI * 2 + (this._rnd() - 0.5) * 0.4;
       const spd = 2.4 + this._rnd() * 3.6;
-      const sh = 0.16 + (i % 3) * 0.06;
+      const sh = 0.15 + (i % 3) * 0.05;
       this._pushParticle({
         x: ix + Math.cos(ang) * 0.26,
         y: iy + 0.22,
@@ -3805,8 +3822,12 @@ export class VfxSystem3D {
         size1: 0.26 + this._rnd() * 0.12,
         rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 6.5,
         quad: 2, additive: false, ribbon: false,
-        r0: sh * 1.05, g0: sh * 1.02, b0: sh * 0.98,
-        r1: sh * 0.78, g1: sh * 0.78, b1: sh * 0.80,
+        r0: isEarthBlast ? sh * 1.18 : sh * 1.02,
+        g0: isEarthBlast ? sh * 0.92 : sh * 0.99,
+        b0: isEarthBlast ? sh * 0.58 : sh * 0.94,
+        r1: isEarthBlast ? sh * 0.88 : sh * 0.78,
+        g1: isEarthBlast ? sh * 0.70 : sh * 0.76,
+        b1: isEarthBlast ? sh * 0.44 : sh * 0.73,
         a0: 0.94, a1: 0.0
       });
     }
@@ -5396,17 +5417,19 @@ export class VfxSystem3D {
               ribbon: false,
               r0: 0.32,
               g0: 0.31,
-              b0: 0.30,
-              r1: 0.24,
+              b0: 0.29,
+              r1: 0.26,
               g1: 0.25,
-              b1: 0.26,
+              b1: 0.23,
               a0: 0.22,
               a1: 0.0
             });
           }
         }
       }
-      const layers = sc.crater ? SCORCH_LAYERS_CRATER : SCORCH_LAYERS_SOFT;
+      const layers = sc.crater
+        ? (sc.surfaceKind === 'earth' ? SCORCH_LAYERS_CRATER_EARTH : SCORCH_LAYERS_CRATER)
+        : SCORCH_LAYERS_SOFT;
       for (let li = 0; li < layers.length; li++) {
         const L = layers[li];
         const rad = sc.radius * L.scale;

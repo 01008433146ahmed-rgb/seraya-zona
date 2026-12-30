@@ -895,8 +895,10 @@
               </div>
               <div id="hud6a-cam-dock" class="hud6a-cam-row" role="toolbar" aria-label="Camera Controls">
                 <button id="hud6a-dock-rot-left" class="hud6a-cam-cell hud6a-cam-rot" type="button" title="Поворот влево [Q]" aria-label="Поворот влево [Q]">
-                  <span class="hud6a-rot-glyph" aria-hidden="true">↶</span>
-                  <span class="hud6a-rot-key">Q</span>
+                  <svg class="hud6a-rot-glyph" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M8.29 12.75A4.55 4.55 0 1 0 4.00 9.15M2.70 7.25L4.00 9.15L5.60 7.55" />
+                  </svg>
+                  <span class="cam-key-lbl hud6a-rot-key">Q</span>
                 </button>
                 <button id="hud6a-cam-mode-btn" class="hud6a-cam-cell hud6a-cam-eye-btn" type="button" aria-pressed="false" title="Вид от отряда [V]" aria-label="Вид от отряда [V]">
                   <svg class="hud6a-eye-svg" viewBox="0 0 24 14" width="19" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
@@ -906,11 +908,13 @@
                     <polygon class="hud6a-eye-iris" points="12,3.7 15.3,7 12,10.3 8.7,7" stroke-width="1.2" />
                     <rect class="hud6a-eye-pupil" x="11" y="6" width="2" height="2" fill="currentColor" stroke="none" />
                   </svg>
-                  <span class="hud6a-eye-key">V</span>
+                  <span class="cam-key-lbl hud6a-eye-key">V</span>
                 </button>
                 <button id="hud6a-dock-rot-right" class="hud6a-cam-cell hud6a-cam-rot" type="button" title="Поворот вправо [E]" aria-label="Поворот вправо [E]">
-                  <span class="hud6a-rot-key">E</span>
-                  <span class="hud6a-rot-glyph" aria-hidden="true">↷</span>
+                  <span class="cam-key-lbl hud6a-rot-key">E</span>
+                  <svg class="hud6a-rot-glyph" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M7.71 12.75A4.55 4.55 0 1 1 12.00 9.15M13.30 7.25L12.00 9.15L10.40 7.55" />
+                  </svg>
                 </button>
               </div>
               <button id="hud6a-end-turn" class="hud6a-end-turn hud-end-turn" data-hud-id="hud-end-turn" type="button">

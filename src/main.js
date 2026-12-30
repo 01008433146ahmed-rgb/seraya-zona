@@ -657,7 +657,7 @@ export class GameLoop {
     };
   }
 
-  _advanceBattleRounds(s, { autoTurns, maxTurns }) {
+  _advanceBattleRounds(s, { autoTurns, maxTurns, ordersPerTeam = Infinity }) {
     if (maxTurns != null) {
       s.scenario = { ...s.scenario, victoryCondition: { ...s.scenario.victoryCondition, maxTurns } };
     }
@@ -667,7 +667,8 @@ export class GameLoop {
         const player = team === 'player';
         const plan = { difficulty: player ? 'hard' : s.aiDifficulty,
           doctrine: player ? s.autoDoctrine || 'balanced' : 'balanced', allowSatellite: player };
-        while (!s.over) {
+        // Direct battle drills can ration orders to keep small tutorial squads in play.
+        for (let n = 0; n < ordersPerTeam && !s.over; n++) {
           const order = AIController.planNextTeamAction(s, team, plan);
           if (!order || !AIController.applyTeamAction(s, team, order)) break;
         }
@@ -883,6 +884,7 @@ export class GameLoop {
       clearTimeout(this._demo3dAutoCloseTimer);
       this._demo3dAutoCloseTimer = null;
     }
+    this.uiState.holdTerrain = null;
     this._matchSession = (this._matchSession || 0) + 1;
     this.uiState.hoverPath = null;
     this.uiState.hoverSafety = null;
@@ -10033,7 +10035,7 @@ export class GameLoop {
           if (vic && vic.team === 'player' && rawD > 0) {
             const hpB = pHps?.has?.(vic.uid) ? pHps.get(vic.uid) : ((vic.hp ?? 0) + rawD);
             if (!this.uiState.visualHpOverrides.has(vic.uid)) {
-              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true });
+              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true, holdTerrain: true });
             }
             heldHqUids.push(vic.uid);
           }
@@ -10114,7 +10116,7 @@ export class GameLoop {
           if (vic && vic.team === 'player' && rawD > 0) {
             const hpB = pHps?.has?.(vic.uid) ? pHps.get(vic.uid) : ((vic.hp ?? 0) + rawD);
             if (!this.uiState.visualHpOverrides.has(vic.uid)) {
-              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true });
+              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true, holdTerrain: true });
             }
             heldHqUids.push(vic.uid);
           }
@@ -10622,6 +10624,7 @@ export class GameLoop {
           hp: he.hp,
             ewZone: he.ewZone,
           holdPreImpact: true,
+          holdTerrain: res?.terrainChanges?.some(change => change.degraded),
           holdAmbushReady: Boolean(he.wasAmbushReady),
           wasVisible: he.wasVisible
         });
@@ -11693,6 +11696,9 @@ export class GameLoop {
           const hqSession = this._matchSession;
           // Core resolves immediately. Keep each visible victim in the regular rig pass
           // until the first world-space contact, including survivors in adjacent rooms.
+          // Unoccupied buildings have no victim HP entry to carry the hold.
+          const terrainHold = res.terrainChanges?.some(change => change.degraded) ? {} : null;
+          if (terrainHold) this.uiState.holdTerrain = terrainHold;
           const holds = this.uiState.visualHpOverrides ||= new Map();
           const victims = hqAreaSnaps.filter(snap => snap.wasVisible &&
             (getUnitById(s, snap.uid)?.hp ?? 0) < snap.hp);
@@ -11703,6 +11709,7 @@ export class GameLoop {
             this.renderer.renderer3d?.openBuildingCutAtTile(s, snap.x, snap.y, 5200);
           }
           const revealImpact = () => {
+            if (this.uiState.holdTerrain === terrainHold) this.uiState.holdTerrain = null;
             for (const snap of victims) {
               if (holds.get(snap.uid) === snap.hold) holds.delete(snap.uid);
             }
