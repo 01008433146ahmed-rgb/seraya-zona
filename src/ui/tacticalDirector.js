@@ -1,3 +1,4 @@
+import { visibleToPlayer } from '../view/visibility.js';
 // ═══════════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Semi-Auto "Smart HQ [Auto]" Tactical Director
 // 100% UI / presentation-layer advisor & click-guard (ZERO src/core/ edits!)
@@ -55,7 +56,7 @@ export function hasUnspottedEnemies(state) {
   const enemies = getAliveUnits(state, 'enemy').filter((e) => e && e.alive && e.embarkedInId == null);
   if (!enemies.length) return false;
   return enemies.some(
-    (en) => !(en.spotted || (fog?.[en.y]?.[en.x] === 0 && en.concealedFor?.player !== true))
+    en => !visibleToPlayer(state,en)
   );
 }
 
@@ -1064,7 +1065,7 @@ export function pickFirstTurnSquad(state, readyUnits = null) {
     const fog = state.fog?.player;
     const visEnemies = getAliveUnits(state, 'enemy').filter((e) => {
       if (!e || !e.alive || e.embarkedInId != null) return false;
-      return Boolean(e.spotted || (fog?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true));
+      return visibleToPlayer(state,e);
     });
     if (visEnemies.length > 0) {
       const inContact = sorted.filter((u) => {
@@ -1324,7 +1325,7 @@ export function evaluateSecondEchelonMove(state, unit, tx, ty, opts = {}) {
       for (let i = 0; i < enemies.length; i++) {
         const e = enemies[i];
         if (!e || !e.alive || e.embarkedInId != null) continue;
-        const vis = Boolean(e.spotted || (fog?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true));
+        const vis = visibleToPlayer(state,e);
         if (!vis) continue;
         if (Math.abs(tx - e.x) + Math.abs(ty - e.y) <= 2) {
           contactWarn = true;
@@ -2036,14 +2037,13 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   // Step 5: Contextual Bandage (ONLY when bleeding) & Stabilize (ONLY when adjacent ally is critically wounded) — 0 idle HUD clutter!
   if (unit.bleeding && !unit.critWounded) {
     const hasApB = getUtilityAp(unit) >= 1;
-    const hasChargesB = unit.bandageCharges == null || unit.bandageCharges > 0;
     specs.push({
       id: 'field_bandage',
       labelKey: 'cbar.field_bandage',
       apCost: 1,
       allAp: false,
       hotkeyBadge: 'H',
-      disabled: !hasApB || !hasChargesB,
+      disabled: !UnitManager.canUseMedkit(unit),
       shortfall: !hasApB ? { need: 1, left: curAp } : null,
       cls: 'cbar-btn-bandage',
       active: false
@@ -2229,7 +2229,7 @@ export function isReconDroneDoneForPrimary(state, unit) {
     const en = enemies[i];
     if (!en || !en.alive || en.embarkedInId != null) continue;
     if (Math.abs(en.x - unit.x) + Math.abs(en.y - unit.y) <= visR) {
-      const visible = Boolean(en.spotted || (fog?.[en.y]?.[en.x] === 0 && en.concealedFor?.player !== true));
+      const visible = visibleToPlayer(state,en);
       if (visible) return true;
     }
   }
@@ -3288,6 +3288,138 @@ export function getAutoBattleStepTimings(rawSpeed = 1) {
   return { speed: 1, panMs: 550, intentMs: 850, postMs: 550, watchdogMs: 5500 };
 }
 
+/**
+ * Post-explosion camera hold duration for Auto-Battle strikes:
+ *   - 1x: 780 ms (strictly inside 740..850 ms)
+ *   - 2x: 390 ms
+ *   - 4x: 260 ms (minimum 260 ms)
+ */
+export function computeAutoBattlePostStrikeHoldMs(rawSpeed = 1) {
+  const spd = Math.max(0.5, Math.min(4, Number(rawSpeed) || 1));
+  return Math.max(260, Math.round(780 / spd));
+}
+
+/**
+ * Calm Auto-Battle Camera Framing Director:
+ *   1. Skips camera glides on cold 1-tile rear shifts without fire contact (and stationary utility/defend orders).
+ *   2. On any fire/strike order, frames the midpoint `(shooter, target)` with auto-selected zoom distance
+ *      and safe target tether so BOTH the target AND its single `-ОЗ` damage toast sit cleanly inside
+ *      the central screen window `x: [24%..76%], y: [24%..74%]` (well below `#hud6a-ai-bar`), holding
+ *      `740..850 ms` after explosion (scaled at `2x / 4x`, min `260 ms`).
+ */
+export function planAutoBattleCameraFrame(state, order, opts = {}) {
+  const postExplosionHoldMs = computeAutoBattlePostStrikeHoldMs(opts.speed);
+  if (!state || !order) {
+    return { skipCamera: true, isStrike: false, reason: 'empty', postExplosionHoldMs };
+  }
+  if (order.type === 'satellite') {
+    return { skipCamera: true, isStrike: false, reason: 'satellite_full_scan', postExplosionHoldMs: 520 };
+  }
+
+  const u = order.unitId != null
+    ? (state.units || []).find((x) => x && x.uid === order.unitId)
+    : null;
+  const minDist = Math.max(19.5, Number(opts.minDist) || 21.6);
+  const maxDist = Math.min(32.0, Number(opts.maxDist) || 30.8);
+  const curDist = Number.isFinite(opts.curDist) ? opts.curDist : 22.4;
+  const projectNorm = typeof opts.projectNorm === 'function' ? opts.projectNorm : null;
+  const inCentralWindow = (gx, gy) => {
+    if (!projectNorm || !Number.isFinite(gx) || !Number.isFinite(gy)) return false;
+    const p = projectNorm(gx, gy);
+    return Boolean(p && p.xn >= 0.25 && p.xn <= 0.75 && p.yn >= 0.27 && p.yn <= 0.73);
+  };
+
+  const isStrike = order.type === 'attack' || order.type === 'fire' ||
+    (order.type === 'hq' && order.supportId !== 'hq_satellite');
+  if (isStrike && Number.isFinite(order.toX) && Number.isFinite(order.toY)) {
+    const tx = order.toX;
+    const ty = order.toY;
+    const fromX = Number.isFinite(order.fromX) ? order.fromX : u?.x;
+    const fromY = Number.isFinite(order.fromY) ? order.fromY : u?.y;
+    const shooterVisible = Boolean(
+      Number.isFinite(fromX) &&
+      Number.isFinite(fromY) &&
+      (!u || u.team === 'player' || visibleToPlayer(state, u, fromX, fromY))
+    );
+    const sx = shooterVisible ? fromX : tx;
+    const sy = shooterVisible ? fromY : ty;
+    const halfDx = Math.abs(tx - sx) * 0.5;
+    const halfDy = Math.abs(ty - sy) * 0.5;
+    const rawMidX = (sx + tx) * 0.5;
+    const rawMidY = (sy + ty) * 0.5;
+
+    // Auto-zoom so midpoint (shooter, target) fits comfortably while keeping target + toast inside [24%..74%] Y
+    const neededDist = Math.max(22.2, halfDy * 2.0 * 3.85 + 3.4, halfDx * 2.0 * 3.25 + 3.4);
+    const dist = Math.max(minDist, Math.min(maxDist, neededDist));
+    const maxOffX = dist * 0.102;
+    const maxOffY = dist * 0.088;
+    const focusGx = Math.max(tx - maxOffX, Math.min(tx + maxOffX, rawMidX));
+    const focusGy = Math.max(ty - maxOffY, Math.min(ty + maxOffY, rawMidY));
+
+    return {
+      skipCamera: false,
+      isStrike: true,
+      reason: 'strike_midpoint',
+      focusGx,
+      focusGy,
+      targetGx: tx,
+      targetGy: ty,
+      shooterGx: sx,
+      shooterGy: sy,
+      dist,
+      screenUpBias: 0.018,
+      postExplosionHoldMs
+    };
+  }
+
+  const fromX = Number.isFinite(order.fromX) ? order.fromX : (u?.x ?? order.toX);
+  const fromY = Number.isFinite(order.fromY) ? order.fromY : (u?.y ?? order.toY);
+  const toX = Number.isFinite(order.toX) ? order.toX : fromX;
+  const toY = Number.isFinite(order.toY) ? order.toY : fromY;
+  if (!Number.isFinite(toX) || !Number.isFinite(toY)) {
+    return { skipCamera: true, isStrike: false, reason: 'no_coords', postExplosionHoldMs };
+  }
+
+  const stepTiles = Math.abs(toX - fromX) + Math.abs(toY - fromY);
+  const destTile = getTile(state, Math.round(toX), Math.round(toY));
+  const enteringBuilding = Boolean(destTile?.buildingId && !getTile(state, Math.round(fromX), Math.round(fromY))?.buildingId);
+  let nearContact = Boolean(order.targetId != null || order.peek || order.ability === 'smoke');
+  if (!nearContact && enteringBuilding) {
+    const oppTeam = (u?.team || 'player') === 'player' ? 'enemy' : 'player';
+    const enemies = getAliveUnits(state, oppTeam);
+    for (let i = 0; i < enemies.length; i++) {
+      const en = enemies[i];
+      if (!en || !en.alive || en.embarkedInId != null) continue;
+      if (en.team === 'enemy' && !visibleToPlayer(state, en)) continue;
+      if (Math.abs(en.x - toX) + Math.abs(en.y - toY) <= 4) {
+        nearContact = true;
+        break;
+      }
+    }
+  }
+
+  // Skip camera flights on cold 1-tile rear shifts (or 0-tile ability/defend/EW) without fire contact!
+  if (stepTiles <= 1 && !nearContact) {
+    return { skipCamera: true, isStrike: false, reason: 'cold_1tile_shift', postExplosionHoldMs };
+  }
+  if (inCentralWindow(fromX, fromY) && inCentralWindow(toX, toY)) {
+    return { skipCamera: true, isStrike: false, reason: 'already_in_calm_window', postExplosionHoldMs };
+  }
+
+  return {
+    skipCamera: false,
+    isStrike: false,
+    reason: 'frontline_maneuver',
+    focusGx: (fromX + toX) * 0.5,
+    focusGy: (fromY + toY) * 0.5,
+    targetGx: toX,
+    targetGy: toY,
+    dist: Math.max(minDist, Math.min(25.6, Math.max(22.2, curDist))),
+    screenUpBias: 0.032,
+    postExplosionHoldMs
+  };
+}
+
 export const AUTO_BATTLE_DOCTRINES = Object.freeze([
   Object.freeze({
     id: 'urban_assault',
@@ -3325,9 +3457,7 @@ export function getAutoBattleDoctrine(id) {
 
 function _isVisibleEnemyForAuto(state, e) {
   if (!e || !e.alive || e.team === 'player' || e.embarkedInId != null) return false;
-  if (e.spotted) return true;
-  const fogged = state.fog?.player?.[e.y]?.[e.x] === 1;
-  return !fogged && e.concealedFor?.player !== true;
+  return visibleToPlayer(state,e);
 }
 
 function _countFogAround(state, cx, cy, rad = 3) {

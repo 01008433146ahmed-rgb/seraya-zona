@@ -4,7 +4,7 @@
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js';
-import { hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js';
+import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { titleMenuFx } from './titleMenuFx.js';
@@ -86,6 +86,7 @@ import {
   evaluateSecondaryObjective
 } from '../core/state.js';
 import { UnitManager } from '../core/units.js';
+import { visibleToPlayer } from './visibility.js';
 import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js';
 import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
 import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js';
@@ -93,7 +94,7 @@ import { drawUnitThumbnail } from './renderer.js';
 
 function formatMoveCombat(lang, unit) {
   return t(lang, 'hud6a.move_combat', {
-    move: getAvailableMoveAp(unit), max: unit.maxMoveAp, combat: getAvailableCombatAp(unit)
+    move: getAvailableMoveAp(unit), max: unit.maxMoveAp
   });
 }
 
@@ -289,7 +290,7 @@ export class UIManager {
    * Commander Tablet, 4-step turn sequence bar, Vanguard/Supply quick buttons, and drawers
    * on screen transitions (Main Menu, 3D Hangar, Cinema Demo, Victory/Defeat).
    */
-  hideAllTransientOverlays() {
+  hideAllTransientOverlays(keepTurnBanner = false) {
     this.battleGuide?.closeSilent();
     this._el('turn-sequence-bar')?.classList.add('hidden');
     this._el('turn-rhythm-bar')?.classList.add('hidden');
@@ -316,7 +317,7 @@ export class UIManager {
     }
     this._el('guide-banner')?.classList.add('hidden');
     this._el('mode-banner')?.classList.add('hidden');
-    this._clearTurnPhaseBanner(true);
+    if (!keepTurnBanner) this._clearTurnPhaseBanner(true);
     this._el('missions-drawer')?.classList.add('hidden');
     this._el('training-drawer')?.classList.add('hidden');
     this._el('menu-mode-missions')?.classList.remove('is-open');
@@ -4212,7 +4213,12 @@ export class UIManager {
     this._minimapCollapsed = Boolean(next);
     wrap.classList.toggle('is-collapsed', this._minimapCollapsed);
     const tog = this._el('hud6a-mm-toggle');
-    if (tog) tog.setAttribute('aria-expanded', this._minimapCollapsed ? 'false' : 'true');
+    if (tog) {
+      tog.setAttribute('aria-expanded', this._minimapCollapsed ? 'false' : 'true');
+      const chev = tog.querySelector('.hud6a-mm-chev');
+      if (chev) chev.textContent = this._minimapCollapsed ? '+' : '−';
+    }
+    this._edgeThreatSafeAreaCache = null;
     if (!this._minimapCollapsed && this._lastState) {
       this._lastMinimapFrameSig = '';
       this.syncHud6aMinimap(this._lastState, this._lastUiState || {}, this._lastRenderer3d || null);
@@ -4401,7 +4407,7 @@ export class UIManager {
       if (!u || !u.alive || u.embarkedInId != null) continue;
       const visFlag = u.team === 'player'
         ? 2
-        : ((revealAllPre || u.spotted || (fogGridPre && fogGridPre[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)) ? 1 : 0);
+        : ((revealAllPre || visibleToPlayer(state,u)) ? 1 : 0);
       unitDirtyHash = (Math.imul(unitDirtyHash, 16777619) ^ ((u.uid || i) + (u.x << 6) + (u.y << 12) + (visFlag << 18))) | 0;
     }
     const scanElapsedMs = this._minimapSatScanStartMs > 0 ? (t0 - this._minimapSatScanStartMs) : -1;
@@ -4759,11 +4765,7 @@ export class UIManager {
           ctx.stroke();
         }
       } else {
-        const isEnemyVisibleOnMinimap = Boolean(
-          revealAll ||
-          u.spotted ||
-          (fogGrid && fogGrid[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)
-        );
+        const isEnemyVisibleOnMinimap = revealAll || visibleToPlayer(state,u);
         if (!isEnemyVisibleOnMinimap) {
           hiddenEnemyDotsSkipped++;
           continue;
@@ -4824,6 +4826,7 @@ export class UIManager {
   }
 
   _clearTurnPhaseBanner(resetKey = false) {
+    if (this._lastUiState) this._lastUiState.turnBannerVisible=false;
     if (this._turnBannerRafId) {
       cancelAnimationFrame(this._turnBannerRafId);
       this._turnBannerRafId = null;
@@ -4847,10 +4850,11 @@ export class UIManager {
     }
   }
 
-  showTurnPhaseBanner({ isEnemy = false, turn = 1, maxTurns = 12, lang = 'ru' } = {}) {
+  showTurnPhaseBanner({ isEnemy = false, turn = 1, maxTurns = null, lang = 'ru' } = {}) {
     const el = this._el('hud6a-turn-banner');
     if (!el) return;
     this._clearTurnPhaseBanner(false);
+    if (this._lastUiState) this._lastUiState.turnBannerVisible=true;
     const titleEl = this._el('hud6a-tb-title');
     const subEl = this._el('hud6a-tb-sub');
     if (titleEl) {
@@ -4861,7 +4865,8 @@ export class UIManager {
     if (subEl) {
       subEl.textContent = isEnemy
         ? t(lang, 'hud6a.turn_banner_enemy_sub')
-        : t(lang, 'hud6a.turn_banner_sub', { max: maxTurns });
+        : maxTurns == null ? t(lang,'hud6a.turn_banner_unlimited')
+          : t(lang, 'hud6a.turn_banner_sub', { max: maxTurns });
     }
     el.classList.toggle('is-enemy', Boolean(isEnemy));
     el.classList.remove('hidden', 'is-fading');
@@ -4882,6 +4887,7 @@ export class UIManager {
             el.classList.remove('is-fading');
             el.classList.add('hidden');
             el.setAttribute('aria-hidden', 'true');
+            if (this._lastUiState) this._lastUiState.turnBannerVisible=false;
           }, 360);
         }, 1570);
       });
@@ -5168,7 +5174,9 @@ export class UIManager {
       const mr = mmEl.getBoundingClientRect();
       if (mr.width > 0 && mr.height > 0) {
         minimapLeft = Math.floor(mr.left - 10);
-        minimapBottom = Math.ceil(mr.bottom + 10);
+        if (mr.top < vh * 0.45) {
+          minimapBottom = Math.ceil(mr.bottom + 10);
+        }
       }
     }
     const botIds = ['hud6a-bc', 'hud6a-br'];
@@ -6066,11 +6074,7 @@ export class UIManager {
     // 1. Top-Center Unified Bar: Live Ally Pips vs Enemy Pips + Turn Number (No Duplicate Top-Left Counter)
     const curTurnNum = Math.max(1, state.turn || 1);
     const turnStr = String(curTurnNum).padStart(2, '0');
-    const vcMaxTurns = !state.disableTurnLimit
-      ? (Number.isFinite(state.scenario?.victoryCondition?.maxTurns)
-        ? state.scenario.victoryCondition.maxTurns
-        : (Number.isFinite(state.maxTurns) ? state.maxTurns : null))
-      : null;
+    const vcMaxTurns = getScenarioMaxTurns(state);
     let aliveAllies = 0;
     let aliveEnemies = 0;
     const allUnits = state.units || [];
@@ -6121,7 +6125,7 @@ export class UIManager {
     }
 
     // 1b. Transient Centered Turn Phase Banner ([ ХОД 1 • СЕКТОР С-4 ] / ХОД ПРОТИВНИКА)
-    const isEnemyPhase = Boolean(uiState?.aiRunning || state.activeTeam !== 'player');
+    const isEnemyPhase = state.activeTeam !== (state.playerTeam || 'player');
     const gsElForBanner = this._el('game-screen');
     const isGameScreenOpen = Boolean(gsElForBanner && !gsElForBanner.classList.contains('hidden'));
     const isBannerBlockedByFlyover = Boolean(
@@ -6138,11 +6142,11 @@ export class UIManager {
     );
     if (canShowTurnBanner) {
       const turnNum = Math.max(1, Number(state.turn) || 1);
-      const maxTurns = Number(state.scenario?.maxTurns || state.maxTurns || 12);
-      const tbKey = `${state.scenarioId || ''}|${turnNum}|${isEnemyPhase ? 'enemy' : 'player'}`;
+      const maxTurns = vcMaxTurns;
+      const tbKey = state.scenarioId + '|' + (isEnemyPhase ? 'enemy' : turnNum);
       if (tbKey !== this._lastTurnBannerKey) {
         this._lastTurnBannerKey = tbKey;
-        this.showTurnPhaseBanner({ isEnemy: isEnemyPhase, turn: turnNum, maxTurns, lang });
+        if (!uiState?.hydratingBattle) this.showTurnPhaseBanner({ isEnemy: isEnemyPhase, turn: turnNum, maxTurns, lang });
       }
     }
 
@@ -6434,7 +6438,7 @@ export class UIManager {
         const supCandF = isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u) ? 1 : 0;
         const aSt = computeCardAmmoState(u);
         const deadKind = (!u.alive || cHp <= 0) ? (u._expendedBySelfFpv ? 1 : (def?.category === 'drone' ? 2 : 3)) : 0;
-        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${u.ap}/${mAp}:${getAvailableMoveAp(u)}/${u.maxMoveAp}:${getAvailableCombatAp(u)}:${getRemainingMoveApBudget(u)}:${entF}:${doneF}:${supCandF}:${aSt.label}:${deadKind}`;
+        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${u.ap}/${mAp}:${getAvailableMoveAp(u)}/${u.maxMoveAp}:${getAvailableCombatAp(u)}:${getRemainingMoveApBudget(u)}:${entF}:${doneF}:${supCandF}:${aSt.label}:${deadKind}:${uiState.unitVeterancy?.get(u.uid)?.rank || 0}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
         this._lastHud6aBlSig = blSig;
@@ -6484,16 +6488,10 @@ export class UIManager {
           const visCardHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
           const cHp = Math.max(0, Math.round(Number.isFinite(visCardHp) ? visCardHp : (u.hp ?? 0)));
           const hpPct = Math.max(0, Math.min(100, Math.round((cHp / mHp) * 100)));
-          const isDeadCard = Boolean(!u.alive || cHp <= 0);
+          const isDeadCard = cHp <= 0 || (!u.alive && !Number.isFinite(visCardHp));
           const isDroneCard = Boolean(def?.category === 'drone' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'uav' || u.typeId === 'rec' || u.typeId === 'bmb');
           const deadStatusKey = isDeadCard ? (u._expendedBySelfFpv ? 'expended' : (isDroneCard ? 'shot_down' : 'lost')) : '';
-          const deadStampTxt = deadStatusKey === 'expended'
-            ? (lang === 'en' ? 'LAUNCH' : 'ПУСК')
-            : deadStatusKey === 'shot_down'
-              ? (lang === 'en' ? 'DOWN' : 'СБИТ')
-              : deadStatusKey === 'lost'
-                ? (lang === 'en' ? 'LOST' : 'ПОТЕРЯН')
-                : '';
+          const deadStampTxt = isDeadCard ? t(lang,'hud6a.roster_lost') : '';
           const isSel = !isDeadCard && u.uid === selUid;
           const effHpPct = isDeadCard ? 0 : hpPct;
           const isWounded = !isDeadCard && effHpPct < 80;
@@ -6607,7 +6605,9 @@ export class UIManager {
           if (btn.getAttribute('aria-label') !== wantPlaque) btn.setAttribute('aria-label', wantPlaque);
           if (btn.getAttribute('title') !== wantTitle) btn.setAttribute('title', wantTitle);
           if (plaqueEl.getAttribute('data-role') !== wantPlaque) plaqueEl.setAttribute('data-role', wantPlaque);
-          if (csEl.textContent !== callsignText) csEl.textContent = callsignText;
+          const rank = uiState.unitVeterancy?.get(u.uid)?.rank || 0;
+          const cardLabel = !isDeadCard && rank ? callsignText+' '+ '★'.repeat(rank) : callsignText;
+          if (csEl.textContent !== cardLabel) csEl.textContent = cardLabel;
           const wantAmmoCls = ammoSt.spent
             ? `hud6a-sq-ammo-badge${ammoSt.empty ? ' is-empty' : ' is-spent'}`
             : 'hud6a-sq-ammo-badge hidden';
@@ -6773,6 +6773,8 @@ export class UIManager {
     // Queue 13: Sync battlefield hover tactical inspection dossier card (strict class weapons, 0 AK fallback on armor/support/HQ, 0 idle writes)
     this.syncHud6aUnitHoverCard(state, uiState, this._lastRenderer3d || null);
 
+    const dock=this._el('hud6a-bc');
+    if (dock && dock.inert !== autoOn) dock.inert=autoOn;
     // 4. Bottom-Center Frameless Tactics directly left of Squad Strip: F Defend & Tab Next (dirty-signature guarded)
     const isDefOn = Boolean(sel && (uiState?.heldUnitIds?.has?.(sel.uid) || (sel.entrenched && (sel.ap || 0) <= 0)));
     const canDefendNow = Boolean(
@@ -6802,7 +6804,7 @@ export class UIManager {
     const selMaxHp = sel ? Math.max(1, Math.round(sel.maxHp || selDefUc?.hp || 100)) : 100;
     const showOrderBlock = Boolean(sel && sel.alive && sel.team === 'player');
     const tactSig = `${lang}|${sel ? sel.uid : -1}|${isDefOn ? 1 : 0}|${canDefendNow ? 1 : 0}|${showOrderBlock ? 1 : 0}|${selRoleText}|${selApText}|${selCurHp}/${selMaxHp}`;
-    if (tactSig !== this._lastHud6aTactSig) {
+    if (!autoOn && tactSig !== this._lastHud6aTactSig) {
       this._lastHud6aTactSig = tactSig;
       const ordersGroupEl = this._el('hud6a-orders-group');
       if (ordersGroupEl) ordersGroupEl.classList.toggle('hidden', !showOrderBlock);
@@ -6856,6 +6858,8 @@ export class UIManager {
     // 5. Bottom-Center: strictly 3 compact 1px weapon cards (1 Rifle, 2 Grenade, 3 RPG)
     // Stage 5.3 Node 1B: Evaluate valid live targets per weapon slot strictly via src/core/combat.js
     // (respecting AP cost 2/2/3, range 3/2/3, and LOS) + dirty-flag guarded DOM writes (0 idle churn!).
+    const isAiTurnLocked = Boolean(!state.over && (uiState?.aiRunning || isEnemyPhase));
+    if (!autoOn) {
     const rawActiveW = uiState?.assaultWeaponMode === 'grenade'
       ? 'grenade'
       : uiState?.assaultWeaponMode === 'rpg'
@@ -6890,15 +6894,15 @@ export class UIManager {
     const primaryWpn = primaryProfileFor(sel);
     const isSupportDockUnit = Boolean(sel && (sel.typeId === 'ew' || sel.typeId === 'rer_station' || sel.typeId === 'supply_truck'));
     const ammoStr = sel && sel.typeId === 'supply_truck'
-      ? `${Math.max(0, sel.resupplyCharges ?? 0)}/${Math.max(1, getUnitType('supply_truck')?.resupplyCharges ?? 3)}`
+      ? `${Math.max(0, Math.floor(sel.resupplyCharges) || 0)}/${Math.max(1, getUnitType('supply_truck')?.resupplyCharges ?? 3)}`
       : (sel && sel.ammo != null
-        ? `${Math.max(0, sel.ammo)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
+        ? `${Math.max(0, Math.floor(sel.ammo) || 0)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
         : '∞');
     const grenadeAmmoStr = sel && sel.maxGrenadeAmmo != null
-      ? `${Math.max(0, sel.grenadeAmmo ?? 0)}/${Math.max(1, sel.maxGrenadeAmmo)}`
+      ? `${Math.max(0, Math.floor(sel.grenadeAmmo) || 0)}/${Math.max(1, sel.maxGrenadeAmmo)}`
       : ammoStr;
     const rpgAmmoStr = sel && sel.maxRpgAmmo != null
-      ? `${Math.max(0, sel.rpgAmmo ?? 0)}/${Math.max(1, sel.maxRpgAmmo)}`
+      ? `${Math.max(0, Math.floor(sel.rpgAmmo) || 0)}/${Math.max(1, sel.maxRpgAmmo)}`
       : ammoStr;
     const weaponDefs = [
       { id: 'mg', lbl: primaryWpn.lbl, tip: primaryWpn.tip, profileKey: primaryWpn.key, ammoText: ammoStr },
@@ -6946,13 +6950,7 @@ export class UIManager {
           const eu = getUnitAt(state, tg.x, tg.y);
           if (eu && eu.alive && (eu.hp || 0) > 0 && eu.team !== 'player') {
             // Stage 2.15a Node 2: Strictly exclude fogged enemies and unrevealed building ambushes from "ЦЕЛЬ N" count!
-            const fogTile = state.fog?.player?.[eu.y]?.[eu.x];
-            const isHiddenAmbushOrFog = !eu.spotted && (
-              fogTile === 1 ||
-              eu.concealedFor?.player === true ||
-              (eu.ambushMode && !eu.ambushRevealed)
-            );
-            if (isHiddenAmbushOrFog) continue;
+            if (!visibleToPlayer(state,eu)) continue;
             if (!countedUids.has(eu.uid)) {
               countedUids.add(eu.uid);
               tgtCount++;
@@ -6969,13 +6967,7 @@ export class UIManager {
             if (countedUids.has(eu.uid)) continue;
             const dMan = Math.abs(eu.x - sel.x) + Math.abs(eu.y - sel.y);
             if (dMan < 1 || dMan > maxR) continue;
-            const fogTile = state.fog?.player?.[eu.y]?.[eu.x];
-            const isRevealedAmbush = Boolean(
-              (eu.ambushMode && eu.ambushRevealed) ||
-              eu.spotted ||
-              (fogTile === 0 && eu.concealedFor?.player !== true)
-            );
-            if (!isRevealedAmbush) continue;
+            if (!visibleToPlayer(state,eu)) continue;
             const eTile = state.grid?.[eu.y]?.[eu.x];
             if (eTile && (eTile.type === 'building' || eTile.type === 'urban_block' || eTile.type === 'bunker')) {
               countedUids.add(eu.uid);
@@ -7004,7 +6996,6 @@ export class UIManager {
     const totalReadyTargets = slotChecks.reduce((acc, sc) => acc + sc.tgtCount, 0);
     const isEwSelectedUnit = Boolean(sel && (sel.typeId === 'ew' || sel.typeId === 'rer_station'));
     const selCanAttack = Boolean(sel && !isEwSelectedUnit && ((getUnitType(sel.typeId)?.damage || 0) > 0 || isSupportDockUnit));
-    const isAiTurnLocked = Boolean(!state.over && (uiState?.aiRunning || state.activeTeam !== 'player'));
     const showWeaponDock = Boolean(
       !isEwSelectedUnit &&
       selCanAttack &&
@@ -7022,7 +7013,8 @@ export class UIManager {
         Math.abs(a.x - sel.x) + Math.abs(a.y - sel.y) === 1) ? 'field_stabilize' : '');
     const canTreat = Boolean(medicalOrder && showOrderBlock && !sel.critWounded && getAvailableCombatAp(sel) >= 1 &&
       !isAiTurnLocked && !uiState?.autoBattleActive && !state.over);
-    weaponsSig += `|med:${medicalOrder}:${canTreat}`;
+    const dressings = Math.max(0, Math.floor(sel?.bandageCharges ?? 1) || 0);
+    weaponsSig += `|med:${medicalOrder}:${canTreat}:${dressings}`;
     weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}|supp:${selSuppressedSig ? 1 : 0}:${selApPenSig}|wsel:${uiState?.weaponSelectActive ? 1 : 0}`;
 
     if (weaponsSig !== this._lastHud6aWeaponsSig) {
@@ -7037,8 +7029,10 @@ export class UIManager {
         medkit.classList.toggle('hidden', !['ass','inf','mor','eng','par'].includes(sel?.typeId));
         medkit.disabled = !canTreat;
         medkit.dataset.action = medicalOrder;
+        medkit.dataset.charges = String(dressings);
+        medkit.setAttribute('aria-disabled', String(!canTreat));
         setEquipment(medkit, 'ifak', 'H', t(lang, 'hud6a.medkit_tip'));
-        this._el('hud6a-medkit-lbl').textContent = t(lang, 'hud6a.medkit');
+        this._el('hud6a-medkit-lbl').textContent = t(lang, 'hud6a.medkit') + ' · ' + dressings;
       }
       const weaponsWrap = this._el('hud6a-weapons');
       if (weaponsWrap) {
@@ -7065,7 +7059,8 @@ export class UIManager {
         );
         const hideNonAssSlot = !isAssUnit && wd.id !== 'mg';
         card.classList.toggle('hidden', hideNonAssSlot);
-        const isCardDisabled = Boolean(hideNonAssSlot || isRadioJammedFpvCard || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
+        const depleted = Boolean(sel && /^0\//.test(wd.ammoText));
+        const isCardDisabled = Boolean(hideNonAssSlot || depleted || isRadioJammedFpvCard || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
         const isAct = activeW === wd.id && !isCardDisabled && !isEwPassiveCard;
         const isManualAreaWeapon = Boolean(
           wd.id === 'grenade' ||
@@ -7097,8 +7092,8 @@ export class UIManager {
         card.classList.toggle('is-manual-aim', isExplicitManualAim);
         card.classList.toggle('is-target-ready', isReadyTarget);
         card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
-        card.disabled = hideNonAssSlot;
-        card.tabIndex = hideNonAssSlot ? -1 : 0;
+        card.disabled = hideNonAssSlot || depleted;
+        card.tabIndex = card.disabled ? -1 : 0;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
         card.dataset.weaponKind = isManualAreaWeapon ? 'area' : (isSupportDockUnit ? 'support' : 'direct');
@@ -7136,7 +7131,7 @@ export class UIManager {
         setEquipment(card,sprite,isEwPassiveCard ? t(lang,'hud.gear.passive') : isEwCard ? apTip : ammoVal,tip.join(' • '));
       }
     }
-
+    }
     // 6. Bottom-Right: Prominent brick-red End Turn control with 1px white border, key badge & honest all-units-done CSS pulse (0 idle DOM churn!)
     // Stage 2.13a Node 2: Unified check across ALL alive allied mobile units (INCLUDING EW/РЭБ and UAV/FPV).
     // End Turn NEVER turns red or pulses while EW, UAV, or any other allied unit still has available AP/actions!
@@ -7160,7 +7155,7 @@ export class UIManager {
       const isDisabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
       const isTurnReady = !isDisabled && mobileCount > 0 && unexhaustedCount === 0;
       const curTurn = Math.max(1, Number(state.turn || 1));
-      const maxTurns = Math.max(curTurn, Number(state.scenario?.turnLimit || state.turnLimit || 12));
+      const maxTurns = Math.max(curTurn, vcMaxTurns ?? state.scenario?.turnLimit ?? state.turnLimit ?? curTurn);
       const isCompactVw = typeof window !== 'undefined' && window.innerWidth <= 1440;
       const endSig = `${lang}|${isDisabled ? 1 : 0}|${isTurnReady ? 1 : 0}|${curTurn}|${maxTurns}|${totalReadyApSum}|${isCompactVw ? 1 : 0}`;
       if (endSig !== this._lastHud6aEndSig) {
@@ -7211,15 +7206,17 @@ export class UIManager {
           autoTurn.setAttribute('aria-pressed', String(Boolean(uiState.autoSingleTurn)));
           doctrine.textContent = t(lang,'commander.' + (state.autoDoctrine || 'balanced'));
           doctrine.title = t(lang,'commander.doctrine_tip');
-          tempo.textContent = uiState.autoBattleSpeed === 2 ? '2×' : '1×';
+          tempo.textContent = `${uiState.autoBattleSpeed || 1}×`;
           tempo.title = t(lang,'commander.tempo_tip');
-          report.hidden = !abOn || isAiTurnLocked || !uiState.autoBattleStatus;
-          report.textContent = report.hidden ? '' : uiState.autoBattleStatus;
+          report.hidden = !abOn;
+          report.textContent = abOn && !isAiTurnLocked ? uiState.autoBattleStatus : '';
         }
         const turnStatus = this._el('hud6a-turn-status');
         if (turnStatus) turnStatus.textContent = isAiTurnLocked
           ? t(lang, '_tacticalHud.watchAi')
-          : t(lang, 'hud6a.turn_banner_title', { turn: state.turn });
+          : uiState.directBattle && vcMaxTurns != null
+            ? t(lang, 'hud6a.round_limit_fmt', { turn: state.turn, max: vcMaxTurns })
+            : t(lang, 'hud6a.turn_banner_title', { turn: state.turn });
         const language = this._el('hud6a-lang');
         if (language) {
           language.textContent = lang.toUpperCase();
@@ -8437,9 +8434,7 @@ export class UIManager {
     const unit =
       rawUnit &&
       rawUnit.alive &&
-      (rawUnit.team === 'player' ||
-        rawUnit.spotted ||
-        (!fogged && rawUnit.concealedFor?.player !== true))
+      visibleToPlayer(state,rawUnit)
         ? rawUnit
         : null;
 
@@ -9358,7 +9353,7 @@ export class UIManager {
     let spottedCount = 0;
     for (const u of aliveE) {
       if (u.embarkedInId != null) continue;
-      const fogged = !u.spotted && (state.fog?.player?.[u.y]?.[u.x] === 1 || u.concealedFor?.player === true);
+      const fogged = !visibleToPlayer(state,u);
       if (fogged) continue;
       const def = getUnitType(u.typeId);
       if (!def) continue;
@@ -12518,6 +12513,8 @@ export class UIManager {
       el.addEventListener('mouseup', (e) => e.stopPropagation());
       el.addEventListener('pointerdown', (e) => e.stopPropagation());
       el.addEventListener('pointerup', (e) => e.stopPropagation());
+      el.addEventListener('click', (e) => e.stopPropagation());
+      el.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
     };
     stopBubble(this._el('hud6a-tc'));
     stopBubble(this._el('hud6a-tr'));
@@ -12527,6 +12524,8 @@ export class UIManager {
     stopBubble(this._el('hud6a-bc'));
     stopBubble(this._el('hud6a-squad-strip'));
     stopBubble(this._el('hud6a-br'));
+    stopBubble(this._el('hud6a-cam-mode-btn'));
+    stopBubble(this._el('hud6a-end-turn'));
 
     // Stage 2.25 (?v=225a): Block camera pan when interacting with minimap header or status controls
     stopBubble(this._el('hud6a-ai-bar'));
@@ -12898,7 +12897,7 @@ export class UIManager {
     this._el('hud6a-auto-turn')?.addEventListener('click', () => this.handlers.onAutoTurn?.());
     this._el('hud6a-doctrine')?.addEventListener('click', () => this.handlers.onCycleAutoBattleDoctrine?.());
     this._el('hud6a-tempo')?.addEventListener('click', () =>
-      this.handlers.onSetAutoBattleSpeed?.(this._lastUiState?.autoBattleSpeed === 2 ? 1 : 2));
+      this.handlers.onSetAutoBattleSpeed?.(({1:2,2:4,4:1})[this._lastUiState?.autoBattleSpeed] || 1));
 
     // Bottom-Right: End Turn
     this._el('hud6a-end-turn')?.addEventListener('click', (e) => {

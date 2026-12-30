@@ -171,14 +171,37 @@ export function runCoreGuardSubprocess() {
 
 // v1.2 Bakhmut layout, centered HQ (8, 13), symmetric mortars (5, 13)/(11, 13), deterministic 3-tier AI flanking/armor rules, passability matrix & combined-arms balance. Normalize Windows checkouts before checking the approved snapshot.
 const APPROVED_CORE_HASHES = Object.freeze({
-  'src/core/ai.js': '170d0849e2d6d4f1aed674c51ce9f8388bbdd2d5607bfcd8222f3974b95c182e',
-  'src/core/combat.js': '80a0b8eef7d01ea951a3bc56d1cdd995084ff541c0a39dabd34091dc491328a1',
+  'src/core/ai.js': 'e362c56ff4708208171c946e30d74ef8d6b83ba319dd270fde487e20e094f72c',
+  'src/core/combat.js': 'e5ffa021c84bfa16f5b102956e9e27109da23814a6cdfdec43e6c631e963e5f1',
   'src/core/config.js': '12c83f51b88d0335f5c099ba1753b304a6540ce0927b8e727ad758b5fb51082d',
-  'src/core/map.js': 'b6c9097f9b71bb7209259e45b192c39e9bc61a8a3c179b633a4303a624babe4b',
+  'src/core/map.js': '10b9ee641d8e23e5416007008931bee1fa6cbc78d454af7c9b4dc09418cf0083',
   'src/core/state.js': '9c8daf53c9dab7e68bcee97f68c22ee2308bbf0dfa835fb138bf506cc43da4a4',
-  'src/core/units.js': '1e4444342a985ff4cce14bb1b9e851d43b94bdea73f7f463a0470ea4f536982a'
+  'src/core/units.js': '76bc600373e34bf397930b1d2fdce0c6372e900bfb2c6577b12b5437fded0d33'
 });
 export const APPROVED_CORE_DIFF_FILES = Object.freeze(Object.keys(APPROVED_CORE_HASHES));
+
+// Pin source at Git's LF line endings, and hash the original WebP byte for byte.
+export const FROZEN_3D_FILES = Object.freeze({
+  'src/view/engine3d/terrain3dMeshes.js': '3be098e97aa4efc998a5c7fd8ad8de13a60e3e02784e0846142ab8a6457af6d7',
+  'src/view/engine3d/textures3d.js': '80929344d04bea2c58fddc95231194bfd08f2345e7e3fa70b26fd9c602a6bd82',
+  'src/view/engine3d/meshBuilder.js': 'f9b55396196f233fad50432ca8f401877f9974039f4008cd9d2fa96e5069f4c9',
+  'src/view/engine3d/shaders3d.js': '93ee28f705040094a146c4d1b962e08376e9ec849753b996a86fed81d2074c5b',
+  'assets/hud/menu_splash_bakhmut.webp': '96ad42272b4a43a81f383aad2a879c5c399bbb3e8295056af4bd9f09c2be8695'
+});
+
+export function checkFrozen3D() {
+  const changed = [];
+  for (const [file, expected] of Object.entries(FROZEN_3D_FILES)) {
+    try {
+      const data = readFileSync(join(ROOT, file));
+      const source = file.endsWith('.js') ? data.toString('utf8').replace(/\r\n/g, '\n') : data;
+      if (createHash('sha256').update(source).digest('hex') !== expected) changed.push(file);
+    } catch {
+      changed.push(file);
+    }
+  }
+  return changed;
+}
 
 export function checkCoreDiffLock(baseRef = '6b75b56') {
   const approvedSet = new Set();
@@ -261,6 +284,15 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
       rule: 'shader-sampler-step1-cap',
       detail: `shaders3d.js declares ${shaders3dBudget.maxSamplersPerProgram}/15 samplers (must be <= 14/15)`
     });
+  }
+
+  const frozenDiff = checkFrozen3D();
+  console.log(`[guard] FROZEN_3D_DIFF_COUNT=${frozenDiff.length}`);
+  if (frozenDiff.length && !process.argv.includes('--allow-frozen-3d')) {
+    res.ok = false;
+    for (const file of frozenDiff) {
+      res.violations.push({file, line: 1, rule: 'frozen-3d', detail: 'Missing file or SHA-256 mismatch'});
+    }
   }
 
   const coreDiffLock = checkCoreDiffLock();

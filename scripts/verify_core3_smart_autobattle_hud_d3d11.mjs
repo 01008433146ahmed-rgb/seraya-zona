@@ -35,11 +35,16 @@ await withBattle('dist', async (page, refs) => {
       for (const dy of [-1,1]) {
         const copy = cloneState(S);
         const tank = copy.units.find(u=>u.team==='player' && u.typeId==='tnk');
+        // Both quarter turns start facing east. The gearbox reads the simulation
+        // heading, and the march inherits the last rendered hull from the prior trial.
+        tank.facingYaw=0;
         const result=moveUnit(copy,tank,tank.x,tank.y+dy);
         if (!result.ok) throw Error('Tank route '+JSON.stringify(result));
+        if (result.reverseGear) throw Error('Expected a forward quarter turn');
         L.state=copy;
-        R.setUnitOrientation(tank.uid,0,0);
         await frame(); await frame();
+        R.setUnitOrientation(tank.uid,0,0);
+        R._unitLastHullYaw.set(tank.uid,0);
         R.startUnitMarch3D(tank,result.path,'tracked',copy);
         const rec=R._unitMarches.get(tank.uid);
         const duration=rec.durationMs;
@@ -163,7 +168,8 @@ await withBattle('dist', async (page, refs) => {
   assert.equal(result.totalRegisteredStaticBatches,64);
   assert.equal(result.fusedVboStats.leaked,0);
   assert.ok(result.staticDrawCount>=63 && result.staticDrawCount<=64);
-  assert.match(await page.textContent(card),/ХОД 3\/3 • БОЙ 2/);
+  assert.match(await page.textContent(card),/ХОД 3\/3/);
+  assert.doesNotMatch(await page.textContent(card),/БОЙ/);
   const ew = await page.evaluate(()=>S.units.find(u=>u.typeId==='ew' && u.team==='player'));
   if (ew.alive && !ew.ewActive && ew.combatApSpent===0) {
     await page.click('#hud6a-squad-strip [data-uid="'+ew.uid+'"]');

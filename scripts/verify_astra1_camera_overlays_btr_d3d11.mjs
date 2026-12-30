@@ -190,9 +190,16 @@ async function tiles() {
   L.toggleGlobalBuildingCutaway(true);
   await frames(38);
   camera(21,22.8,14,0.97);
+  // Exercise an entrance even when the current three-step move list ends
+  // outside the door. Only the visual fixture gets the extra plate.
+  const moves=S.highlights.move;
+  S.highlights.move=[...moves,{x:11,y:9,cost:1}];
+  R._flatLinesForceRefresh=true;
   await frames(8);
   const start = eye(), ys = new Set(), staticWrites = [];
   let maxQuadCornerDeltaY=0, verticalStepSkirtVerts=0, floatingEntranceTilesCount=0, plates=0, framesChecked=0;
+  let drapedQuads=0, maxDrapeError=0, streetPlates=0;
+  const surfaceY=(x,z)=>Math.max(R._sampleGroundY(x,z)>.077 ? .134 : -Infinity, R.sampleStreetSurfaceY(x,z));
   const buffers = new Map([...R.cache._map].map(([k,v])=>[v.buf,k]));
   const data=gl.bufferData, sub=gl.bufferSubData;
   const inspectWrite = (target, usage) => {
@@ -216,22 +223,35 @@ async function tiles() {
           const y=a[i+1];
           let delta=0;
           for(let j=i;j<i+66;j+=11) delta=Math.max(delta,Math.abs(a[j+1]-y));
-          maxQuadCornerDeltaY=Math.max(maxQuadCornerDeltaY,delta);
-          if(delta>1e-5 && (a[i]===a[i+11] || a[i+2]===a[i+13])) verticalStepSkirtVerts+=6;
+          const dx=Math.abs(a[i+22]-a[i]), dz=Math.abs(a[i+24]-a[i+2]);
+          // A sloped 5x5 patch still has area in XZ. A vertical skirt does not.
+          if(delta>1e-5 && (dx<1e-5 || dz<1e-5)) verticalStepSkirtVerts+=6;
+          if(key==='terrain:grid' && dx<=size/5 && dz<=size/5) {
+            drapedQuads++;
+            for(let j=i;j<i+66;j+=11) {
+              const x=a[j], z=a[j+2];
+              maxDrapeError=Math.max(maxDrapeError,Math.abs(a[j+1]-surfaceY(x,z)-.018));
+            }
+          } else maxQuadCornerDeltaY=Math.max(maxQuadCornerDeltaY,delta);
           if(key==='terrain:grid') {
             plates++;
-            ys.add(+y.toFixed(4));
+            if (dx>size/5 || dz>size/5) ys.add(+y.toFixed(4));
             const x=Math.floor((a[i]+a[i+22])/2/size), z=Math.floor((a[i+2]+a[i+24])/2/size);
             const entry=R.getBuildingCutRec(x,z);
             if(entry?.floorBounds && Math.abs(y-0.466)>1e-5) floatingEntranceTilesCount++;
+            if(!entry && dx>size/5 && dz>size/5) {
+              const surface=surfaceY((a[i]+a[i+22])/2,(a[i+2]+a[i+24])/2);
+              if(surface<.077) streetPlates++;
+              maxDrapeError=Math.max(maxDrapeError,Math.abs(y-surface-.018));
+            }
           }
         }
       }
       if(R._lastActiveUnitWhiteFrame.active && R._lastCircularHoverReticle3DActive) framesChecked++;
     }
-  } finally { gl.bufferData=data;gl.bufferSubData=sub; }
+  } finally { gl.bufferData=data;gl.bufferSubData=sub;S.highlights.move=moves;R._flatLinesForceRefresh=true; }
   return {maxQuadCornerDeltaY,verticalStepSkirtVerts,floatingEntranceTilesCount,plates,framesChecked,
-    heights:[...ys],hoverEyeDrift,hoverStaticWrites:staticWrites.length,staticWrites:[...new Set(staticWrites)]};
+    heights:[...ys],streetPlates,drapedQuads,maxDrapeError,hoverEyeDrift,hoverStaticWrites:staticWrites.length,staticWrites:[...new Set(staticWrites)]};
 }
 
 async function aim(page, name) {
@@ -240,11 +260,16 @@ async function aim(page, name) {
     const mortar=name==='МН-1', grenade=name==='ШТ-2';
     // Original deployment has no valid targets within these weapons' ranges.
     // Move one enemy infantryman on the test board, retaining real combat validation.
-    const enemy=S.units.find(u=>u.team==='enemy' && u.typeId==='inf');
+    const enemy=S.units.find(u=>u.team==='enemy' && u.typeId==='inf' && u.alive && u.embarkedInId==null);
     enemy.x=grenade?11:mortar?3:15;
     enemy.y=grenade||mortar?10:11;
-    enemy.spotted=true;
     S.fog.player[enemy.y][enemy.x]=0;
+    // A stale spotted flag alone no longer grants visibility. Use the real
+    // turn-local satellite scan when the sentry is concealed.
+    const {visibleToPlayer}=await import('./src/view/visibility.js');
+    if (!visibleToPlayer(S,enemy)) L.triggerSectorSatellitePulse();
+    if (!visibleToPlayer(S,enemy)) throw Error('Test sentry still hidden by FoW');
+    window.aimSentry=enemy;
     select(name);
     await frames(36);
     camera(grenade?21:mortar?9:31,22.8,14.8,0.90);
@@ -259,7 +284,7 @@ async function aim(page, name) {
     backdrop:getComputedStyle(b,'::before').backdropFilter}));
   const facts=await page.evaluate(async name=>{
     await frames(24);
-    const enemy=S.units.find(u=>u.team==='enemy' && u.typeId==='inf');
+    const enemy=window.aimSentry;
     hover(enemy.x,enemy.y);
     await frames(3);
     const ground=R._lastGroundOverlayVertsSnapshot, range=R._lastFpvRangeZoneTelemetry;
@@ -369,7 +394,9 @@ export async function verifyAstra(browser) {
     assert.ok(report.turret.cached && report.turret.samples>2 && report.turret.turn>0.9);
     assert.equal(report.turret.fusedVboStats.leaked,0);
     const g=report.tiles;
-    assert.ok(g.plates>0 && g.framesChecked>0 && [0.016,0.150,0.466].every(y=>g.heights.includes(y)));
+    // Street height varies with the surface map. Kerbs and floors stay level.
+    assert.ok(g.plates>0 && g.framesChecked>0 && g.streetPlates>0 && [0.152,0.466].every(y=>g.heights.includes(y)), JSON.stringify(g));
+    assert.ok(g.drapedQuads>0 && g.maxDrapeError<1e-4);
     assert.ok(g.maxQuadCornerDeltaY<1e-4);
     for (const k of ['verticalStepSkirtVerts','floatingEntranceTilesCount','hoverStaticWrites','hoverEyeDrift']) assert.equal(g[k],0,k);
     for(const a of [report.mortar,report.uav,report.grenade]) {

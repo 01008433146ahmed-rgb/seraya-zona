@@ -11,6 +11,7 @@ import {
   TERRAIN,
   UNIT_TYPES,
   HQ_SUPPORT,
+  SCENARIO_MAP,
   ETALON_SEEDS,
   getUnitDrillPips,
   getUtilityAp, getAvailableMoveAp, getAvailableCombatAp, spendCombatAp, finishActivation,
@@ -36,6 +37,7 @@ import {
   initSecondaryObjective,
   evaluateSecondaryObjective
 } from './core/state.js';
+import { revealSector, visibleToPlayer } from './view/visibility.js';
 import { MapEngine } from './core/map.js';
 import { UnitManager, unitNeedsAmmoResupply } from './core/units.js';
 import { CombatSystem } from './core/combat.js';
@@ -121,6 +123,8 @@ import {
   AUTO_BATTLE_STEP_WATCHDOG_MS,
   AUTO_BATTLE_SPEEDS,
   getAutoBattleStepTimings,
+  computeAutoBattlePostStrikeHoldMs,
+  planAutoBattleCameraFrame,
   AUTO_BATTLE_DOCTRINES,
   getAutoBattleDoctrine,
   evaluateBestAutoMove,
@@ -616,12 +620,68 @@ export class GameLoop {
       window.__gzSound = soundEngine;
     }
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
-    this.ui.showTitle();
+    const direct = this._readBattleUrl();
+    if (direct) {
+      // Renderer, localization and the saved profile are ready. Measure the
+      // synchronous replay and first full render independently of WebGL boot.
+      performance.mark('battle-engine-ready');
+      this.startMatch(direct);
+    } else {
+      this.ui.showTitle();
+      soundEngine.setMusicState?.('menu');
+    }
     this.ui.completeBootLoadingScreen?.();
-    soundEngine.setMusicState?.('menu');
     this._startRenderLoop();
     // RC3 VK Play: resend VKWebAppInit postMessage once scene/menu is mounted inside iframe
     vkPlayBridge.notifySceneReady();
+  }
+
+  _readBattleUrl() {
+    const q = new URLSearchParams(window.location.search);
+    const scenarioId = q.get('scenario');
+    if (q.get('skipIntro') !== '1' || !q.has('autoTurns') ||
+        !Object.hasOwn(SCENARIO_MAP, scenarioId)) return null;
+    const integer = (name, lo, hi, fallback) => {
+      const raw = q.get(name);
+      if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) return fallback;
+      return Math.max(lo, Math.min(hi, Number(raw)));
+    };
+    return {
+      scenarioId, directBattle: true, skipFlyover: true, skipOpsBrief: true, skipSeamless: true,
+      rngSeed: integer('seed', -2147483648, 4294967295, 1) >>> 0,
+      autoTurns: integer('autoTurns', 0, 18, 0),
+      maxTurns: integer('maxTurns', 12, 24, null),
+      autoBattleDoctrine: q.get('autoBattle') === '1' ? 'balanced' : null,
+      speed: q.get('speed') === '2' ? 2 : 1
+    };
+  }
+
+  _advanceBattleRounds(s, { autoTurns, maxTurns }) {
+    if (maxTurns != null) {
+      s.scenario = { ...s.scenario, victoryCondition: { ...s.scenario.victoryCondition, maxTurns } };
+    }
+    // createScenarioBattle has already run the first player upkeep.
+    for (let round = 0; round < autoTurns && !s.over; round++) {
+      for (const team of ['player', 'enemy']) {
+        const player = team === 'player';
+        const plan = { difficulty: player ? 'hard' : s.aiDifficulty,
+          doctrine: player ? s.autoDoctrine || 'balanced' : 'balanced', allowSatellite: player };
+        while (!s.over) {
+          const order = AIController.planNextTeamAction(s, team, plan);
+          if (!order || !AIController.applyTeamAction(s, team, order)) break;
+        }
+        if (s.over) break;
+        UnitManager.endTeamTurn(s, team);
+        CombatSystem.checkVictory(s);
+        if (s.over) break;
+        if (!player) s.turn++;
+        s.activeTeam = player ? 'enemy' : 'player';
+        setPhase(s, 0);
+        UnitManager.startTeamTurn(s, s.activeTeam);
+        CombatSystem.checkVictory(s);
+        if (s.over) break;
+      }
+    }
   }
 
   _tilePan(gx, gy) {
@@ -673,13 +733,13 @@ export class GameLoop {
     // Single Source of Truth battle creation — 100% identical to scripts/sim_core_batch.mjs!
     const resolvedCombatDiff = launchConfig.combatDifficulty || this.ui?.briefCombatDifficulty || 'standard';
     const resolvedSecObj = launchConfig.secondaryObjectiveId ?? this.ui?.briefSecondaryObjective ?? null;
-    const savedVeterans = isMainPlayableLaunch && !launchConfig?.autoBattleDoctrine
+    const savedVeterans = isMainPlayableLaunch && !launchConfig.directBattle && !launchConfig?.autoBattleDoctrine
       ? loadVeteranRoster().veterans
       : [];
     const isPolygonLaunch = launchConfig.scenarioId === BAKHMUT_POLYGON_ID;
     this.state = UnitManager.createScenarioBattle({
       scenarioId: isPolygonLaunch ? 'bakhmut' : launchConfig.scenarioId,
-      operationDifficulty: launchConfig.operationDifficulty || 'advantage',
+      operationDifficulty: launchConfig.directBattle ? undefined : launchConfig.operationDifficulty || 'advantage',
       combatDifficulty: resolvedCombatDiff,
       secondaryObjectiveId: resolvedSecObj,
       veteranRoster: savedVeterans,
@@ -700,6 +760,8 @@ export class GameLoop {
     if (isPolygonLaunch) {
       applyBakhmutPolygonLayout(this.state);
     }
+    const initialSceneSeed = this.state.rngSeed;
+    if (launchConfig.directBattle) this._advanceBattleRounds(this.state, launchConfig);
     this._assignDemoSquadCallsigns(this.state);
     this._lastSectorClearTurn = -1;
     this._lastRadioEvents = [];
@@ -762,7 +824,8 @@ export class GameLoop {
     this.ui?.updateHoverWarning?.(0, 0, '');
     this.ui.hideCombatPreview?.();
 
-    this.uiState.graphicsMode = this._savedGfxMode || '3d';
+    this.uiState.visualHpOverrides?.clear();
+    this.uiState.graphicsMode = launchConfig.directBattle ? '3d' : this._savedGfxMode || '3d';
     this.uiState.cameraMode = 'optic';
     this.uiState.guideOnDemand = false;
     this.uiState.cinemaDemoActive = isDemoLaunch;
@@ -882,7 +945,8 @@ export class GameLoop {
       cam.centerOnTile(cx, cy, 0.3, true);
       cam.snapToGoal(this.renderer.viewW || 866, this.renderer.viewH || 676);
     }
-    this._initTurn1Onboarding(launchConfig);
+    if (!launchConfig.directBattle) this._initTurn1Onboarding(launchConfig);
+    this.uiState.directBattle = this.uiState.hydratingBattle = Boolean(launchConfig.directBattle);
     this._recomputeHighlights();
     if (launchConfig?.initialCutaway === true) {
       this.toggleGlobalBuildingCutaway(true);
@@ -892,7 +956,10 @@ export class GameLoop {
     }
     this.ui.updateHud(this.state, this.uiState);
     if (this.uiState.graphicsMode === '3d') {
-      this.renderer?.renderer3d?._ensureTerrainBuffers?.(this.state);
+      const scene = this.renderer?.renderer3d;
+      if (scene) scene._initialSceneSeed = initialSceneSeed;
+      scene?._ensureTerrainBuffers?.(this.state);
+      if (launchConfig.autoTurns > 0) scene?.hydrateBattle?.(this.state);
     }
     const matchWeather = this.state.weather || 'clear';
     const matchSess = this._matchSession;
@@ -981,13 +1048,13 @@ export class GameLoop {
     // Ensure Turn 1 HUD banner [ ХОД 1 • СЕКТОР С-4 ] triggers immediately when flyover is bypassed
     this.ui.updateHud(this.state, this.uiState);
 
-    if (this.state.scenarioId !== 'training_ground' && !wantAutoBattle) {
+    if (this.state.scenarioId !== 'training_ground' && !wantAutoBattle && !launchConfig.directBattle) {
       this.ui.announcePhase(this.state);
     }
-    if (!wantAutoBattle && !wantOpsBrief) soundEngine.playAdvisorPtt();
+    if (!wantAutoBattle && !wantOpsBrief && !launchConfig.directBattle) soundEngine.playAdvisorPtt();
     if (wantOpsBrief) {
       this._pendingMatchStartRadio = true;
-    } else {
+    } else if (!launchConfig.directBattle) {
       this._playMatchStartRadio();
     }
     // Focus camera squarely on the starting Turn 1 squad (except tutorials, Steppe Breakthrough,
@@ -999,7 +1066,8 @@ export class GameLoop {
       this.state.operationDifficulty === 'minority';
     if (keepFullArmyOverview && this.uiState.graphicsMode === '3d') {
       this.renderer?.alignCamera3DToFullOverview?.(this.state, true);
-      this.renderer?.renderer3d?.applyScenarioInitialOverviewPose?.(this.state, true);
+      if (launchConfig.directBattle) this.renderer.renderer3d?.clearOverviewFollowUnit?.();
+      else this.renderer?.renderer3d?.applyScenarioInitialOverviewPose?.(this.state, true);
     } else if (startLead && !this.state.scenario?.isTutorial) {
       this.panToUnitWithRadius(startLead, [], true);
     }
@@ -1013,7 +1081,11 @@ export class GameLoop {
     } else {
       this.ui.hideOpsBriefing?.();
     }
+    if (launchConfig.directBattle) performance.mark('battle-hydrated');
+    this.uiState.hydratingBattle = false;
+    if (this.state.over) return this._finishMatch();
     if (wantAutoBattle) {
+      if (launchConfig.directBattle) this.setAutoBattleSpeed(launchConfig.speed);
       this._beginAutoBattleLoop();
     }
   }
@@ -2879,6 +2951,7 @@ export class GameLoop {
   }
 
   _autosaveActiveMatch() {
+    if (this.lastLaunchConfig?.directBattle) return;
     if (!this.state || this.state.over || this._demoMode) return;
     try {
       saveActiveMatch(serializeState(this.state), {
@@ -4339,13 +4412,12 @@ export class GameLoop {
         : rec.rank === 2
           ? 'vet.perk_agility'
           : 'vet.perk_resilience';
-      const badgePrefix = rec.rank === 3 ? t(lang, 'vet.badge_guard') : (rec.rank === 2 ? '★★' : '★');
       const ux = u.x;
       const uy = u.y;
       presentPromotion = () => {
         soundEngine.playSupply(this._tilePan(ux, uy));
         soundEngine.playRadioClick();
-        this.renderer?.spawnFloatingText?.(ux, uy, `${badgePrefix} ${rankLabel}`, '#facc15', 0, 2300);
+        this.ui.invalidateHud6aCache?.();
         this._emitStreetTacticalRadio('radio.rank_up', { unit: unitName, rank: rankLabel }, 2600);
         this._pushCombatLog({
           x: ux,
@@ -7693,8 +7765,9 @@ export class GameLoop {
     this._clearUndo?.('undo.blocked_intel');
     soundEngine.playSatelliteRadarScan?.({ pan: 0 });
     this.playTacticalRadio?.('tact1_satellite');
-    this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(centerX, centerY, satRad, 1100);
-    this.ui?.triggerMinimapSatelliteScan?.(950);
+    revealSector(s);
+    this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(centerX, centerY, satRad, 520);
+    this.ui?.triggerMinimapSatelliteScan?.(520);
     this._handleNewlyRevealedEnemies?.(beforeVisibleIds, null, { noCamera: true });
     this._recomputeHighlights();
     this.ui?.invalidateHud6aCache?.();
@@ -7988,7 +8061,7 @@ export class GameLoop {
 
     // Step 5: Immediate Field Bandage & 1-click/target Field Stabilize
     if (actionId === 'field_bandage') {
-      const bRes = UnitManager.executeFieldBandage(this.state, su);
+      const bRes = CombatSystem.useMedkit(this.state, su);
       if (bRes?.ok) {
         const langB = this.state.lang || this.ui?.lang || 'ru';
         this._clearUndo('undo.blocked_intel');
@@ -8272,6 +8345,13 @@ export class GameLoop {
   /**
    * Stage 2.36 (?v=236a): Unified VisualActionBarrier check & rAF waiter (real-time 1.0x pacing).
    */
+  async _waitForTurnBanner(session) {
+    while (this.uiState.turnBannerVisible && this.inGame && this._matchSession === session) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    return this._matchSession === session && this.inGame;
+  }
+
   isVisualBusy() {
     return Boolean(this.renderer?.isVisualBusy?.() || this.renderer?.renderer3d?.isVisualBusy?.());
   }
@@ -8562,6 +8642,8 @@ export class GameLoop {
 
       const wasReserveTriggered = Boolean(this.state.reserveTriggered);
       UnitManager.startTeamTurn(this.state, 'enemy');
+      this.ui.updateHud(this.state,this.uiState);
+      if (!await this._waitForTurnBanner(session)) return;
       this._applyVeterancyUrbanStealth(this.state);
       if (this.state.lastTurnDamageEvents?.length) {
         const turnDmgEvs = this.state.lastTurnDamageEvents.filter(
@@ -8645,24 +8727,12 @@ export class GameLoop {
           const fxPre = act.toX ?? act.fromX;
           const fyPre = act.toY ?? act.fromY;
           const actUnitPre = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
-          const mvPathPre = (act.type === 'move' && Array.isArray(act.path) && act.path.length >= 2)
-            ? act.path
-            : (act.type === 'move' && act.fromX != null && act.toX != null ? [{ x: act.fromX, y: act.fromY }, { x: act.toX, y: act.toY }] : null);
-          const fogPPre = this.state.fog?.player;
-          const startTileVisible = Boolean(
-            act.fromX != null && act.fromY != null && fogPPre?.[act.fromY]?.[act.fromX] === 0 && (!actUnitPre || actUnitPre.spotted || actUnitPre.concealedFor?.player !== true)
-          );
-          const endTileVisible = Boolean(
-            actUnitPre?.team === 'player' ||
-            (fxPre != null && fyPre != null && fogPPre?.[fyPre]?.[fxPre] === 0 && (!actUnitPre || actUnitPre.spotted || actUnitPre.concealedFor?.player !== true))
-          );
-          const anyPathTileVisible = Boolean(
-            mvPathPre && mvPathPre.some((pt) => pt && fogPPre?.[pt.y]?.[pt.x] === 0 && (!actUnitPre || actUnitPre.spotted || actUnitPre.concealedFor?.player !== true))
-          );
+          const mvPathPre = act.type === 'move' && act.fromX != null && act.toX != null
+            ? (act.path?.length >= 2 ? act.path : [{x:act.fromX,y:act.fromY},{x:act.toX,y:act.toY}]) : null;
+          const sourceVisible = visibleToPlayer(this.state,actUnitPre,act.fromX,act.fromY);
+          const destinationVisible = act.type === 'move' && visibleToPlayer(this.state,actUnitPre,fxPre,fyPre);
           const isPreVisibleToPlayer = Boolean(
-            endTileVisible ||
-            startTileVisible ||
-            anyPathTileVisible ||
+            sourceVisible || destinationVisible ||
             (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) ||
             (act.type === 'fire' && act.toX != null && act.toY != null && getUnitAt(this.state, act.toX, act.toY)?.team === 'player') ||
             act.type === 'hq'
@@ -8717,11 +8787,8 @@ export class GameLoop {
               const fx = act.toX ?? act.fromX;
               const fy = act.toY ?? act.fromY;
               const actUnit = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
-              const mvPathCheck = (act.type === 'move' && Array.isArray(act.path) && act.path.length >= 2) ? act.path : null;
               isVisibleToPlayer = Boolean(
-                actUnit?.team === 'player' ||
-                (fx != null && fy != null && !this.state.fog?.player?.[fy]?.[fx] && (!actUnit || actUnit.spotted || actUnit.concealedFor?.player !== true)) ||
-                (mvPathCheck && mvPathCheck.some((pt) => pt && !this.state.fog?.player?.[pt.y]?.[pt.x] && (!actUnit || actUnit.spotted || actUnit.concealedFor?.player !== true))) ||
+                sourceVisible || destinationVisible ||
                 (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) ||
                 (act.type === 'fire' && act.toX != null && act.toY != null && getUnitAt(this.state, act.toX, act.toY)?.team === 'player') ||
                 act.type === 'hq'
@@ -8835,15 +8902,11 @@ export class GameLoop {
                 if (this._lastEnemyTurnTelemetry) {
                   this._lastEnemyTurnTelemetry.currentAiPhase = act.aiPhase ?? (act.type === 'fire' || act.type === 'hq' ? 1 : 2);
                 }
-                if (isVisibleToPlayer && fx !== undefined && fy !== undefined) {
+                if (isVisibleToPlayer && fx != null && fy != null &&
+                    (act.type !== 'move' || (sourceVisible && destinationVisible))) {
                   // Stage 2.23k Node 3: Strict split between narrow combat strike centering (`[0.38..0.62] x [0.36..0.62]`)
                   // and wide calm maneuver hold (`[0.24..0.76] x [0.24..0.74]`) with 0 per-step camera drift!
-                  const shooterTileVis = Boolean(
-                    actUnit &&
-                    act.fromX != null &&
-                    act.fromY != null &&
-                    (actUnit.spotted || (!this.state.fog?.player?.[act.fromY]?.[act.fromX] && actUnit.concealedFor?.player !== true))
-                  );
+                  const shooterTileVis = sourceVisible;
                   const projectNorm = (tx, ty) => {
                     const r3dC = this.renderer?.renderer3d;
                     if (!r3dC?.projectTileToScreen || tx == null || ty == null) return null;
@@ -8905,9 +8968,39 @@ export class GameLoop {
                     );
                   }
                   if (needsPan && !this.isSquadCamActive()) {
+                    let aiStrikeDist = null;
+                    let aiStrikeBias = 0.035;
+                    if (act.type === 'fire' || act.type === 'hq') {
+                      const r3dAi = this.renderer?.renderer3d;
+                      const zBoundsAi = r3dAi?.getOverviewZoomBounds?.(this.state);
+                      const aiCamPlan = planAutoBattleCameraFrame(this.state, {
+                        type: act.type,
+                        supportId: act.supportId,
+                        unitId: actUnit?.uid,
+                        fromX: shooterTileVis ? act.fromX : null,
+                        fromY: shooterTileVis ? act.fromY : null,
+                        toX: act.toX ?? fx,
+                        toY: act.toY ?? fy
+                      }, {
+                        speed: this._autoBattleActive ? this._autoBattle.speed : (this.uiState.animSpeed || 1),
+                        curDist: Number(cam3dBeforeTurn?.goalDistance) || 22.4,
+                        minDist: zBoundsAi?.minDist || 21.6,
+                        maxDist: zBoundsAi?.maxDist || 30.8,
+                        projectNorm
+                      });
+                      if (!aiCamPlan.skipCamera) {
+                        camX = aiCamPlan.focusGx;
+                        camY = aiCamPlan.focusGy;
+                        aiStrikeDist = aiCamPlan.dist;
+                        aiStrikeBias = aiCamPlan.screenUpBias;
+                      }
+                    }
                     if (cam3dBeforeTurn) {
                       const curD = Number(cam3dBeforeTurn.goalDistance) || 22.4;
-                      cam3dBeforeTurn.goalDistance = curD < 21.5 ? 22.4 : Math.max(21.5, Math.min(23.5, curD));
+                      cam3dBeforeTurn.goalDistance = Number.isFinite(aiStrikeDist)
+                        ? aiStrikeDist
+                        : (curD < 21.5 ? 22.4 : Math.max(21.5, Math.min(24.5, curD)));
+                      cam3dBeforeTurn.userCameraDistance = cam3dBeforeTurn.goalDistance;
                       cam3dBeforeTurn.goalYaw = 0;
                     }
                     if (act.type === 'move' && actUnit && act.fromX != null && act.toX != null && !act._marchAlreadyStarted) {
@@ -8917,13 +9010,14 @@ export class GameLoop {
                       const mvDefEarly = getUnitType(actUnit.typeId);
                       this.renderer?.startUnitMarch?.(actUnit, mvPathEarly, mvDefEarly?.chassis || 'foot', this.state, {
                         moveCamMode: 'hq',
+                        reverseGear: Boolean(act.reverseGear || actUnit.reverseGear),
                         threatMap: this.uiState.threatMap
                       });
                       act._marchAlreadyStarted = true;
                     }
                     if (this.uiState?.graphicsMode === '3d') {
                       const glideDurMs = (act.type === 'fire' || act.type === 'hq') ? 280 : 300;
-                      this._focusOverviewOnTileOptical(this.state, camX, camY, false, 0.45, 0.045, glideDurMs);
+                      this._focusOverviewOnTileOptical(this.state, camX, camY, false, 0.45, aiStrikeBias, glideDurMs);
                     } else {
                       const glideDur = act.type === 'fire' || act.type === 'hq' ? 280 : 300;
                       this.renderer?.glideTo(this.state, camX, camY, glideDur);
@@ -9067,8 +9161,7 @@ export class GameLoop {
             const cVisible = Boolean(
               cStep.toX != null &&
               cStep.toY != null &&
-              this.state.fog?.player?.[cStep.toY]?.[cStep.toX] === 0 &&
-              (!cStep.unit || cStep.unit.spotted || cStep.unit.concealedFor?.player !== true)
+              visibleToPlayer(this.state,cStep.unit,cStep.toX,cStep.toY)
             );
             if (cVisible) {
               visibleActionCount++;
@@ -9457,10 +9550,7 @@ export class GameLoop {
       if (!target) target = fallbackTarget;
       if (!target) continue;
 
-      const isVisible =
-        target.team === 'player' ||
-        target.spotted ||
-        !this.state.fog?.player?.[target.y]?.[target.x];
+      const isVisible = visibleToPlayer(this.state,target);
       const tileAtTarget = getTile(this.state, ev.x ?? target.x, ev.y ?? target.y);
       const prevRec = damageTracker.getRecord(target);
       const sectorsBefore = prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0];
@@ -9733,8 +9823,7 @@ export class GameLoop {
           deferDamageToContact: true,
           onProjectileContact: onClassContact
         }) || { impactDelayMs: 320 };
-        // Idempotent safety fallback if WebGL tab pauses mid-flight
-        this.renderer?.scheduleMatchAudio?.(Math.max(220, (aiTiming.impactDelayMs || 320) + 160), onClassContact);
+        if (!aiTiming.impactDelayMs) onClassContact();
       } else {
         // Small-arms (`inf`, `ass`, `for`, `eng`, `par`, `tec`, `aa`): Beat 2 already fired directional window/stance
         // muzzle flash, tracer burst & concrete/asphalt spall via `spawnIncomingFireFx3D`; play shot SFX now and
@@ -9801,6 +9890,9 @@ export class GameLoop {
 
   _playStepEffects(act, opts = null) {
     if (!act) return;
+    if (act.type === 'fire' && !opts?.skipHiddenVisuals) {
+      this.renderer?.renderer3d?.openCombatCutaways?.(this.state, getUnitById(this.state, act.unitId), act.toX, act.toY);
+    }
     const deferVisualFire = Boolean(opts?.deferVisualFireToDirector);
     if (act.type === 'swap' && !opts?.skipHiddenVisuals) {
       for (const [uid,path] of [[act.unitId,act.pathA],[act.targetId,act.pathB]]) {
@@ -9818,6 +9910,7 @@ export class GameLoop {
         if (!act._marchAlreadyStarted) {
           this.renderer?.startUnitMarch(mvUnit, path, mvDef?.chassis || 'foot', this.state, {
             moveCamMode: 'hq',
+            reverseGear: Boolean(act.reverseGear || mvUnit.reverseGear),
             threatMap: this.uiState.threatMap
           });
         }
@@ -9828,7 +9921,7 @@ export class GameLoop {
         // Clarify AI / rear supply truck maneuvers with an explicit tactical badge above the vehicle
         if (mvUnit.typeId === 'supply_truck') {
           const fog = this.state.fog?.player;
-          const visible = mvUnit.team === 'player' || mvUnit.spotted || fog?.[mvUnit.y]?.[mvUnit.x] === 0;
+          const visible = visibleToPlayer(this.state,mvUnit);
           if (visible) {
             this.renderer?.spawnFloatingText?.(
               mvUnit.x,
@@ -10293,6 +10386,12 @@ export class GameLoop {
 
   confirmCombat(order = null) {
     if (!this.state || !this.state.pendingCombat) return;
+    if (this.uiState.turnBannerVisible) {
+      const pending = this.state.pendingCombat;
+      return this._waitForTurnBanner(this._matchSession).then(ok => {
+        if (ok && this.state?.pendingCombat === pending) return this.confirmCombat(order);
+      });
+    }
     this._clearUndo('undo.blocked_intel');
     this.ui.hideClickFeedback?.();
     const pending = this.state.pendingCombat;
@@ -10331,7 +10430,7 @@ export class GameLoop {
         const mHp = eu.maxHp || getUnitType(eu.typeId)?.hp || 100;
         return (eu.hp ?? mHp) >= mHp;
       }
-      return Boolean(MapEngine.isOverwatchUnitReady?.(this.state, eu));
+      return visibleToPlayer(this.state, eu) && Boolean(MapEngine.isOverwatchUnitReady?.(this.state, eu));
     };
     const preHoldEntries = [];
     if (defenderBefore && defenderBefore.uid != null && (defenderBefore.hp ?? 0) > 0) {
@@ -10339,6 +10438,7 @@ export class GameLoop {
         uid: defenderBefore.uid,
         hp: defenderBefore.hp,
         team: defenderBefore.team,
+        wasVisible: visibleToPlayer(this.state, defenderBefore),
         wasAmbushReady: isPreShotAmbushReady(defenderBefore)
       });
     }
@@ -10350,6 +10450,7 @@ export class GameLoop {
           uid: as.uid,
           hp: as.hp,
           team: liveAreaU?.team || as.team || null,
+          wasVisible: liveAreaU && visibleToPlayer(this.state, liveAreaU),
           wasAmbushReady: isPreShotAmbushReady(liveAreaU)
         });
       }
@@ -10388,6 +10489,7 @@ export class GameLoop {
       attacker._expendedBySelfFpv = true;
     }
     if (res?.ok) {
+      this.renderer?.renderer3d?.openCombatCutaways?.(this.state, attacker, pending.tx, pending.ty);
       this._advanceOnboarding('attack_or_hq');
       this._processCombatAchievements(attacker, res);
       // Keep squad & camera anchored in place after grenade throw or short-range RPG-7 (no secondary camera jump!)
@@ -10415,7 +10517,7 @@ export class GameLoop {
     const artBoost = applyArtifactAttackPostResolve(this.state, attacker, pending.tx, pending.ty, res);
     const atkPan = this._tilePan(attacker.x, attacker.y);
     const hitPan = this._tilePan(pending.tx, pending.ty);
-    const use3dPip1 = this._isMain3dPipEnabled() && this._isUnitEligibleFor3dPip(attacker);
+    const use3dPip1 = !isSyncedOrdnance3D && this._isMain3dPipEnabled() && this._isUnitEligibleFor3dPip(attacker);
     const sprite1 = def?.spriteType || attacker.typeId;
     if (!use3dPip1 && def?.category === 'drone' && sprite1 !== 'fpv' && sprite1 !== 'fpv_fiber' && sprite1 !== 'bmb') {
       soundEngine.playDrone(def.controlLink === 'fiber_optic', atkPan);
@@ -10497,7 +10599,8 @@ export class GameLoop {
         this.uiState.visualHpOverrides.set(he.uid, {
           hp: he.hp,
           holdPreImpact: true,
-          holdAmbushReady: Boolean(he.wasAmbushReady)
+          holdAmbushReady: Boolean(he.wasAmbushReady),
+          wasVisible: he.wasVisible
         });
       }
     } else if (res?.ok && !res?.jammed && preHoldEntries.length > 0) {
@@ -10580,7 +10683,8 @@ export class GameLoop {
           ? 'manpads'
           : (activeAssaultWeapon === 'rpg' && isAirTarget ? 'manpads' : activeAssaultWeapon);
         let appliedBonusDmg = 0;
-        if (activeAssaultWeapon && assaultProfile && assaultProfile.bonusDmg > 0 && defenderBefore && defenderBefore.alive && (defenderBefore.hp || 0) > 0) {
+        // applyTeamAction already resolved the weapon profile for commander orders.
+        if (!order && activeAssaultWeapon && assaultProfile && assaultProfile.bonusDmg > 0 && defenderBefore && defenderBefore.alive && (defenderBefore.hp || 0) > 0) {
           appliedBonusDmg = assaultProfile.bonusDmg;
           defenderBefore.hp = Math.max(0, defenderBefore.hp - appliedBonusDmg);
           if (defenderBefore.hp <= 0) {
@@ -10714,8 +10818,7 @@ export class GameLoop {
         if (isContactBoundOrdnance && onOrdnanceContact) {
           lastImpactDelayMs = Math.max(lastImpactDelayMs, dedicatedImpactMs);
           this.renderer?.suppressAimLines?.(Math.max(420, dedicatedImpactMs + 140));
-          // Safety fallback if WebGL tab pauses or 3D mode toggles mid-flight (idempotent via contactApplied)
-          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs + 140, onOrdnanceContact);
+          if (!assFxMeta) onOrdnanceContact();
         } else if (fxMode === 'grenade') {
           handledWeaponAudio = true;
           soundEngine.playGrenadeThrow?.(atkPan);
@@ -10837,7 +10940,8 @@ export class GameLoop {
           });
         }
         // Idempotent safety fallback if tab backgrounded
-        this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs + 150, onMortarContact);
+        // Never race a GPU contact callback with a wall-clock timer on a slow frame.
+        if (!res.events.some(ev=>ev.type==='projectile') || !combatTiming1.impactDelayMs) onMortarContact();
       }
       if (!syncedContactHandled) {
         if (inSquadCamShot && !res?.jammed && ((res?.damageDealt || res?.damage || 0) > 0 || (assaultProfile?.bonusDmg || 0) > 0 || (defenderBefore && !defenderBefore.alive))) {
@@ -11006,7 +11110,7 @@ export class GameLoop {
         this.renderer?.spawnSquadCallout?.(attacker.x, attacker.y, t(this.state?.lang || 'ru', 'callout.contact'), 'contact', 1400);
       }
     }
-    const pipSpec1 = this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore, {
+    const pipSpec1 = isSyncedOrdnance3D ? null : this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore, {
       onFire: use3dPip1
         ? () => {
             if (this._matchSession === matchSessionAtShot && this.state) {
@@ -11065,6 +11169,9 @@ export class GameLoop {
     }
     this._purgeDeadUnitSelectionAndHover();
     setActionMode(this.state, 'normal');
+    this.uiState.hoverWeaponPreview = null;
+    this.uiState.weaponExplicitSlot = null;
+    this.uiState.weaponExplicitUid = null;
     // Always cleanly disarm grenade/rpg/knife sub-modes after throwing/firing or when AP reaches 0
     if (attacker.typeId === 'ass' && (activeAssaultWeapon === 'grenade' || activeAssaultWeapon === 'knife' || (attacker.ap || 0) <= 0)) {
       this.uiState.assaultWeaponMode = 'mg';
@@ -11119,7 +11226,7 @@ export class GameLoop {
   }
 
   _processCombatAchievements(attacker, res) {
-    if (!attacker || !res || !res.ok || attacker.team !== 'player' || this._demoMode) return;
+    if (!attacker || !res || !res.ok || attacker.team !== 'player' || this._demoMode || this.lastLaunchConfig?.directBattle) return;
     if (this.state?.scenario?.isTutorial || this.state?.scenario?.isPuzzle || this.state?.scenarioId === 'training_ground') return;
     const isFpv = ['fpv', 'fpv_fiber', 'bmb', 'aid'].includes(attacker.typeId);
     if (!isFpv) return;
@@ -11168,6 +11275,9 @@ export class GameLoop {
     soundEngine.stopCamAudio();
     evaluateSecondaryObjective(this.state);
     let earnedStars = 0;
+    if (this.lastLaunchConfig?.directBattle) {
+      return this.ui.showGameOver(this.state, { turnHistory: this._turnHistory, combatLog: this.uiState.combatLog, earnedStars });
+    }
     if (this.state.winner === 'player') {
       soundEngine.playVictory();
       this.playTacticalRadio('bakhmut_victory');
@@ -11451,7 +11561,8 @@ export class GameLoop {
               (this._endTurnReconLockSeq || 0) !== satEndTurnSeq
             ) return;
             satRevealed = true;
-            this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(x, y, HQ_SUPPORT.hq_satellite?.radius || 4, 1100);
+            revealSector(s);
+            this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(x, y, HQ_SUPPORT.hq_satellite?.radius || 4, 520);
             if (afterFogSnap) this._restoreFogState(this.state, afterFogSnap);
             // Synchronize radio status ("Спутниковый снимок принят") with the exact instant enemy positions reveal!
             this.playTacticalRadio('tact1_satellite');
@@ -11749,7 +11860,7 @@ export class GameLoop {
         const targetEnemy =
           clickedUnit && clickedUnit.team === 'enemy' && clickedUnit.alive ? clickedUnit : null;
         const targetVisible = Boolean(
-          targetEnemy && (targetEnemy.spotted || (!fogged && targetEnemy.concealedFor?.player !== true))
+          targetEnemy && visibleToPlayer(s,targetEnemy)
         );
         const validHit = (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
 
@@ -12358,7 +12469,7 @@ export class GameLoop {
     const targetEnemy =
       clickedUnit && clickedUnit.team === 'enemy' && clickedUnit.alive ? clickedUnit : null;
     const targetVisible = Boolean(
-      targetEnemy && (targetEnemy.spotted || (!fogged && targetEnemy.concealedFor?.player !== true))
+      targetEnemy && visibleToPlayer(s,targetEnemy)
     );
 
     // 3.9. Unarmed Recon Drone (`rec` / `uav`) clicking a visible enemy: NEVER show combat range error!
@@ -12849,6 +12960,7 @@ export class GameLoop {
           }
           marchRes = this.renderer?.startUnitMarch(su, usedPath, suDef?.chassis || 'foot', s, {
             moveCamMode: this._cinemaDemo?.active ? (this.uiState.moveCamMode || 'mini_film') : 'hq',
+            reverseGear: Boolean(moveRes.reverseGear || su.reverseGear),
             threatMap: this.uiState.threatMap,
             isPickupMove: hasPickupOnPath,
             cinemaDemoActive: Boolean(this._cinemaDemo?.active)
@@ -12989,7 +13101,7 @@ export class GameLoop {
                 for (const eu of s.units || []) {
                   if (!eu || !eu.alive || eu.team === 'player' || eu.embarkedInId != null) continue;
                   if (beforeVisibleList.includes(eu.uid)) continue;
-                  const vis = eu.spotted || (fogGrid?.[eu.y]?.[eu.x] === 0 && eu.concealedFor?.player !== true);
+                  const vis = visibleToPlayer(s,eu);
                   if (!vis) continue;
                   const d = Math.hypot(eu.x - su.x, eu.y - su.y);
                   if (d > losScanRadius || d >= bestThreatDist) continue;
@@ -14381,7 +14493,7 @@ export class GameLoop {
       hu.alive &&
       (hu.hp || 0) > 0 &&
       hu.team !== 'player' &&
-      (hu.spotted || (!s.fog?.player?.[hu.y]?.[hu.x] && !hu.concealedFor?.player));
+      visibleToPlayer(s,hu);
     this.uiState.hoveredEnemy = isVisibleEnemy ? hu : null;
     this.uiState.reconHoverTiles = null;
     this.uiState.reconHoverInfo = null;
@@ -17353,6 +17465,8 @@ export class GameLoop {
       rpgShotsCount: 0,
       grenadeThrowsCount: 0,
       stalledFullTurnsCount: 0,
+      skippedColdRearMoves: 0,
+      strikeTargetScreenSamples: [],
       prematureTurnFlipCount: 0,
       turnFlipAudits: [],
       supportStrikeEvents: [],
@@ -17520,7 +17634,7 @@ export class GameLoop {
     this._autoBattleInspection = new Map();
     this._autoBattleTelemetry = this._createFreshAutoBattleTelemetry();
     this._autoBattleTelemetry.autobattleMode = desiredMode;
-    this.ui.hideAllTransientOverlays?.();
+    this.ui.hideAllTransientOverlays?.(true);
     if (desiredMode === 'overview' && (this.isSquadCamActive() || this.renderer?.renderer3d?.isSquadCamEngaged?.())) {
       this.exitSquadCam(false, { silent: true });
     }
@@ -17560,10 +17674,48 @@ export class GameLoop {
   }
 
   _commanderTempo() {
-    return this._autoBattle.speed === 2 ? 1.8 : 1;
+    const spd = Number(this._autoBattle.speed) || 1;
+    return spd >= 4 ? 3.2 : spd >= 2 ? 1.8 : spd <= 0.5 ? 0.55 : 1;
   }
 
-  _playCommanderOrder(s, order) {
+  _projectAutoBattleTileNorm(s, gx, gy) {
+    const r3d = this.renderer?.renderer3d;
+    if (!r3d?.projectTileToScreen || !Number.isFinite(gx) || !Number.isFinite(gy)) return null;
+    const sp = r3d.projectTileToScreen(s, gx, gy, 0.35);
+    if (!sp || !sp.visible) return null;
+    const vw = r3d.viewW || 1920;
+    const vh = r3d.viewH || 1080;
+    return { xn: sp.x / vw, yn: sp.y / vh, px: sp.x, py: sp.y };
+  }
+
+  _applyAutoBattleCameraPlan(s, order, camPlan) {
+    const r3d = this.renderer?.renderer3d;
+    if (!camPlan || camPlan.skipCamera) {
+      r3d?.clearOverviewFollowUnit?.();
+      if (this._autoBattleTelemetry && camPlan?.reason === 'cold_1tile_shift') {
+        this._autoBattleTelemetry.skippedColdRearMoves = (this._autoBattleTelemetry.skippedColdRearMoves || 0) + 1;
+      }
+      return false;
+    }
+    if (r3d?.camera && Number.isFinite(camPlan.dist)) {
+      r3d.camera.userCameraDistance = camPlan.dist;
+      r3d.camera.goalDistance = camPlan.dist;
+    }
+    const followUid = camPlan.isStrike ? -1 : (order?.unitId ?? -1);
+    this._focusOverviewOnTileOptical(
+      s,
+      camPlan.focusGx,
+      camPlan.focusGy,
+      false,
+      0.45,
+      camPlan.screenUpBias ?? 0.02,
+      360,
+      followUid
+    );
+    return true;
+  }
+
+  _playCommanderOrder(s, order, camPlan = null) {
     const u = getUnitById(s,order.unitId);
     const target = getUnitById(s,order.targetId);
     const verb = order.ability || (order.type === 'attack' && target?.typeId === 'ew' ? 'strike' :
@@ -17576,9 +17728,18 @@ export class GameLoop {
     this._syncAutoBattleUiState();
     if (u) {
       this.selectUnitById(u.uid,{fromAutoBattle:true,noCamera:true});
-      const strike = order.type === 'attack';
-      this._focusOverviewOnTileOptical(s,strike ? order.toX : u.x,strike ? order.toY : u.y,
-        false,0.45,0.092,460,strike ? -1 : u.uid);
+      if (!camPlan) {
+        const r3d = this.renderer?.renderer3d;
+        const zb = r3d?.getOverviewZoomBounds?.(s);
+        const planNow = planAutoBattleCameraFrame(s, order, {
+          speed: this._autoBattle.speed,
+          curDist: r3d?.camera?.goalDistance || r3d?.camera?.distance || 22.4,
+          minDist: zb?.minDist || 21.6,
+          maxDist: zb?.maxDist || 30.8,
+          projectNorm: (gx, gy) => this._projectAutoBattleTileNorm(s, gx, gy)
+        });
+        this._applyAutoBattleCameraPlan(s, order, planNow);
+      }
     }
     if (order.type === 'satellite') return this.triggerSectorSatellitePulse(order);
     if (order.type === 'attack') {
@@ -17617,8 +17778,9 @@ export class GameLoop {
     const valid = () => this._isAutoBattleRunValid(runId,session) && this.state === s;
     try {
       while (valid()) {
+        if (!await this._waitForTurnBanner(session) || !valid()) break;
         const pace = this._commanderTempo();
-        await this._waitForAutoBattleVisualSettle(runId,session,{postQuietMs:110/pace});
+        await this._waitForAutoBattleVisualSettle(runId,session,{postQuietMs:Math.max(55, Math.round(110/pace))});
         if (!valid()) break;
         if (this.isVisualBusy() || this.renderer?.renderer3d?.isSquadCamEngaged?.() ||
             this.aiRunning || this._endTurnInFlight || this._autoBattle.paused || s.activeTeam !== 'player') continue;
@@ -17630,14 +17792,69 @@ export class GameLoop {
           if (this._autoBattle.singleTurn) break;
           continue;
         }
-        const stamp = {turn:s.turn,type:order.type,unitId:order.unitId,started:performance.now()};
+        const r3d = this.renderer?.renderer3d;
+        const zb = r3d?.getOverviewZoomBounds?.(s);
+        const camPlan = planAutoBattleCameraFrame(s, order, {
+          speed: this._autoBattle.speed,
+          curDist: r3d?.camera?.goalDistance || r3d?.camera?.distance || 22.4,
+          minDist: zb?.minDist || 21.6,
+          maxDist: zb?.maxDist || 30.8,
+          projectNorm: (gx, gy) => this._projectAutoBattleTileNorm(s, gx, gy)
+        });
+        const panned = this._applyAutoBattleCameraPlan(s, order, camPlan);
+        if (panned && camPlan.isStrike) {
+          const settleDeadline = performance.now() + Math.max(220, Math.round(720 / pace));
+          while (valid() && performance.now() < settleDeadline) {
+            const pt = this._projectAutoBattleTileNorm(s, camPlan.targetGx, camPlan.targetGy);
+            if (pt && pt.xn >= 0.24 && pt.xn <= 0.76 && pt.yn >= 0.25 && pt.yn <= 0.73) break;
+            await new Promise((res) => requestAnimationFrame(res));
+          }
+          if (!valid()) break;
+        }
+        const stamp = {
+          turn:s.turn,
+          type:order.type,
+          unitId:order.unitId,
+          camSkipped:Boolean(camPlan.skipCamera),
+          camReason:camPlan.reason,
+          started:performance.now()
+        };
         this._autoBattleTelemetry.orders.push(stamp);
-        if (!this._playCommanderOrder(s,order)) break;
+        if (!this._playCommanderOrder(s,order,camPlan)) break;
         this._cancelAutoCycleTimer();
         if (s.over) { if (this._autoBattleActive && !this._pendingVictoryAfterFpv) this._finishMatch(); break; }
-        const hold = order.type === 'satellite' ? 1110 : order.type === 'attack' ? 480 : 170/pace;
-        await this._waitForAutoBattleVisualSettle(runId,session,{postQuietMs:85/pace,minElapsedMs:hold});
+        const postHoldMs = order.type === 'satellite'
+          ? 520
+          : camPlan.isStrike
+            ? camPlan.postExplosionHoldMs
+            : Math.max(70, Math.round(140 / pace));
+        const minHoldMs = order.type === 'satellite'
+          ? 520
+          : camPlan.isStrike
+            ? camPlan.postExplosionHoldMs
+            : Math.max(90, Math.round(170 / pace));
+        await this._waitForAutoBattleVisualSettle(runId,session,{
+          postQuietMs: postHoldMs,
+          minElapsedMs: minHoldMs
+        });
+        if (camPlan.isStrike && this._autoBattleTelemetry) {
+          const ptAfter = this._projectAutoBattleTileNorm(s, camPlan.targetGx, camPlan.targetGy);
+          if (ptAfter) {
+            this._autoBattleTelemetry.strikeTargetScreenSamples.push({
+              turn: s.turn,
+              unitId: order.unitId ?? null,
+              targetId: order.targetId ?? null,
+              toX: camPlan.targetGx,
+              toY: camPlan.targetGy,
+              xNorm: +ptAfter.xn.toFixed(4),
+              yNorm: +ptAfter.yn.toFixed(4),
+              yPx: Math.round(ptAfter.py),
+              postHoldMs
+            });
+          }
+        }
         stamp.finished = performance.now();
+        stamp.postHoldMs = postHoldMs;
       }
     } finally {
       if (runId === this._autoBattleRunId && this.state === s) {
@@ -18165,6 +18382,7 @@ export class GameLoop {
         : (decision.path || [startPos, { x: u.x, y: u.y }]);
       this.renderer?.startUnitMarch?.(u, usedPath, uDef?.chassis || 'foot', s, {
         moveCamMode: 'hq',
+        reverseGear: Boolean(moveRes.reverseGear || u.reverseGear),
         cinemaDemoActive: false
       });
       if (uDef && (uDef.chassis === 'tracked' || uDef.chassis === 'wheeled')) {

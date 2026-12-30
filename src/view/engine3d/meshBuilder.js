@@ -4215,15 +4215,16 @@ export class UnitRig3D {
           }
         }
       } else if (n.animRole === 'turret') {
-        ry += anim.turretYaw || 0;
+        // Local forward is +X. Only the authored rest rotation precedes world aim.
+        ry += Number.isFinite(anim.turretYaw) ? anim.turretYaw : 0;
         if (anim.turretPopped) {
           ty += 0.28;
           rx += 0.32;
           rz += 0.26;
         }
       } else if (n.animRole === 'barrel') {
-        rz += anim.barrelPitch || 0;
-        tx -= anim.recoil || 0;
+        rz += Number.isFinite(anim.barrelPitch) ? anim.barrelPitch : 0;
+        tx -= Number.isFinite(anim.recoil) ? Math.max(0,anim.recoil) : 0;
       } else if (n.animRole === 'wheel_axle') {
         rz -= anim.wheelSpinRad || 0;
       } else if (n.animRole === 'track_scroll') {
