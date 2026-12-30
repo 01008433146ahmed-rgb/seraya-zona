@@ -237,14 +237,17 @@ try {
   // Wait for Turn 1 banner & any initial radio banner to settle so top screen is clear
   await wait(2200);
 
-  // 3. Verify Top-Left СПУТНИК button, EN/RU zero-clipping parity, & Redesigned Green-Smoky СЕКТОР С-4 Minimap
+  // 3. Verify Bottom HQ СПУТНИК CAD Card, EN/RU zero-clipping parity, & Headerless Baked Aerial Drone Minimap
   const satAndMinimapBefore = await page.evaluate(() => {
-    const satBtn = document.querySelector('#hud6a-ai-bar #hud6a-btn-satellite');
+    const satBtn = document.querySelector('#hud6a-hq #hud6a-btn-satellite');
     const satLbl = document.getElementById('hud6a-btn-satellite-lbl')?.textContent?.trim() || '';
+    const satSub = document.getElementById('hud6a-btn-satellite-sub')?.textContent?.trim() || '';
+    const hasSatCadSvg = Boolean(satBtn?.querySelector('svg.hud6a-sat-cad-svg'));
     const mm = document.getElementById('hud6a-minimap');
-    const mmHdrTxt = document.getElementById('hud6a-mm-scan-lbl')?.textContent?.trim() || '';
+    const mmHeaderAbsent = !document.getElementById('hud6a-mm-hdr') && !document.getElementById('hud6a-mm-scan-lbl');
     const mmCs = getComputedStyle(mm);
-    const mmBrackets = +parseFloat(getComputedStyle(mm, '::after').opacity).toFixed(2);
+    const endTurnEl = document.getElementById('hud6a-end-turn');
+    const mmBrackets = +parseFloat(getComputedStyle(endTurnEl, '::after').opacity).toFixed(2);
     const cv = document.getElementById('hud6a-minimap-cv');
     const ctx = cv.getContext('2d');
     const img = ctx.getImageData(0, 0, cv.width, cv.height).data;
@@ -255,19 +258,20 @@ try {
     let legacyBlueCount = 0;
     for (let i = 0; i < img.length; i += 4) {
       const r = img[i], g = img[i + 1], b = img[i + 2];
-      if (r >= 14 && r <= 28 && g >= 18 && g <= 34 && b >= 18 && b <= 36 && b <= r + 11) darkGraphiteCount++;
-      if (g >= 42 && g <= 68 && r >= 30 && r <= 56 && b >= 36 && b <= 58 && g >= b) oliveBldgCount++;
-      if (r >= 200 && g >= 120 && b <= 90) amberFireCount++;
-      if (g >= 145 && r >= 55 && r <= 110 && b >= 80 && b <= 130 && g > r + 40) greenAllyCount++;
-      if (b > r + 26 && b > g + 18 && b > 60) legacyBlueCount++;
+      if (r >= 6 && r <= 44 && g >= 7 && g <= 48 && b >= 6 && b <= 42 && b <= r + 8) darkGraphiteCount++;
+      if (r >= 58 && r <= 122 && g >= 60 && g <= 124 && b >= 52 && b <= 114 && Math.abs(r - g) <= 10 && b <= r + 4) oliveBldgCount++;
+      if (r >= 175 && g >= 105 && b <= 95 && r > b + 80) amberFireCount++;
+      if (g >= 135 && r >= 110 && r <= 190 && b >= 70 && b <= 140 && g > b + 28) greenAllyCount++;
+      if (b > r + 12 && b > 32) legacyBlueCount++;
     }
     const labels = document.querySelectorAll('#hud6a-squad-strip .hud6a-bp-cs,#hud6a-bc .hud6a-tile-lbl,#hud6a-br .hud6a-end-lbl,#hud6a-ai-bar button');
     const clippedRu = [...labels].filter((l) => l.offsetWidth && (l.scrollWidth > l.clientWidth + 1 || l.scrollHeight > l.clientHeight + 1)).map((l) => l.textContent.trim());
     return {
-      satInTopBar: Boolean(satBtn && satBtn.offsetWidth > 0),
+      satInHqBar: Boolean(satBtn && satBtn.offsetWidth > 0 && hasSatCadSvg),
       satLbl,
+      satSub,
       satReady: satBtn?.classList.contains('is-ready') || false,
-      mmHdrTxt,
+      mmHeaderAbsent,
       mmBgColor: mmCs.backgroundColor,
       mmBrackets,
       darkGraphiteCount,
@@ -279,19 +283,20 @@ try {
     };
   });
   console.log('satAndMinimapBefore:', satAndMinimapBefore);
-  assert.equal(satAndMinimapBefore.satInTopBar, true);
+  assert.equal(satAndMinimapBefore.satInHqBar, true);
   assert.equal(satAndMinimapBefore.satLbl, 'СПУТНИК');
+  assert.equal(satAndMinimapBefore.satSub, 'ГОТОВ');
   assert.equal(satAndMinimapBefore.satReady, true);
-  assert.equal(satAndMinimapBefore.mmHdrTxt, 'СЕКТОР С-4');
-  assert.equal(satAndMinimapBefore.mmBrackets, 1);
-  assert.ok(satAndMinimapBefore.darkGraphiteCount > 4000, 'Minimap dark graphite street background missing');
-  assert.ok(satAndMinimapBefore.oliveBldgCount > 1500, 'Minimap olive-grey buildings missing');
+  assert.equal(satAndMinimapBefore.mmHeaderAbsent, true);
+  assert.ok(satAndMinimapBefore.mmBrackets >= 0.8);
+  assert.ok(satAndMinimapBefore.darkGraphiteCount > 4000, 'Minimap dark asphalt/shadow background missing');
+  assert.ok(satAndMinimapBefore.oliveBldgCount > 1500, 'Minimap ash-concrete roofs missing');
   assert.ok(satAndMinimapBefore.amberFireCount >= 4, 'Minimap amber active fire dots missing');
-  assert.ok(satAndMinimapBefore.greenAllyCount >= 20, 'Minimap #4ea868 green friendly markers missing');
-  assert.equal(satAndMinimapBefore.legacyBlueCount, 0, `Legacy blue pixels found on minimap: ${satAndMinimapBefore.legacyBlueCount}`);
+  assert.ok(satAndMinimapBefore.greenAllyCount >= 12, 'Minimap light-olive friendly markers missing');
+  assert.equal(satAndMinimapBefore.legacyBlueCount, 0, `Blue/cyan pixels found on minimap: ${satAndMinimapBefore.legacyBlueCount}`);
   assert.deepEqual(satAndMinimapBefore.clippedRu, []);
 
-  // Quick EN check for SATELLITE & SECTOR S-4 & zero clipping
+  // Quick EN check for SATELLITE / READY & zero clipping
   await page.click('#hud6a-lang');
   await wait(150);
   const enCheck = await page.evaluate(() => {
@@ -299,13 +304,13 @@ try {
     const clippedEn = [...labels].filter((l) => l.offsetWidth && (l.scrollWidth > l.clientWidth + 1 || l.scrollHeight > l.clientHeight + 1)).map((l) => l.textContent.trim());
     return {
       satLblEn: document.getElementById('hud6a-btn-satellite-lbl')?.textContent?.trim() || '',
-      mmHdrEn: document.getElementById('hud6a-mm-scan-lbl')?.textContent?.trim() || '',
+      satSubEn: document.getElementById('hud6a-btn-satellite-sub')?.textContent?.trim() || '',
       clippedEn
     };
   });
   console.log('enCheck:', enCheck);
   assert.equal(enCheck.satLblEn, 'SATELLITE');
-  assert.equal(enCheck.mmHdrEn, 'SECTOR S-4');
+  assert.equal(enCheck.satSubEn, 'READY');
   assert.deepEqual(enCheck.clippedEn, []);
   await page.click('#hud6a-lang');
   await wait(150);
@@ -313,7 +318,7 @@ try {
   // Test minimap click-to-pan camera, then re-align to Overview
   const mmBox = await page.locator('#hud6a-minimap-cv').boundingBox();
   const zBeforePan = await page.evaluate(() => __gzLoop.renderer.renderer3d.camera.goalZ);
-  await page.mouse.click(mmBox.x + mmBox.width * 0.5, mmBox.y + mmBox.height * 0.32);
+  await page.mouse.click(mmBox.x + mmBox.width * 0.5, mmBox.y + mmBox.height * 0.24);
   await wait(220);
   const zAfterPan = await page.evaluate(() => __gzLoop.renderer.renderer3d.camera.goalZ);
   assert.ok(Math.abs(zAfterPan - zBeforePan) > 2.5, `Minimap click must pan camera (before=${zBeforePan}, after=${zAfterPan})`);
@@ -322,13 +327,14 @@ try {
   });
   await wait(120);
 
-  // Trigger СПУТНИК sector pulse from top-left bar!
-  await page.click('#hud6a-ai-bar #hud6a-btn-satellite');
+  // Trigger СПУТНИК sector pulse from bottom HQ Support bar!
+  await page.click('#hud6a-hq #hud6a-btn-satellite');
   await wait(160);
   const satAfterClick = await page.evaluate(() => {
     const hqSt = __gzLoop.state.hqSupport?.player?.hq_satellite || {};
     return {
       satLbl: document.getElementById('hud6a-btn-satellite-lbl')?.textContent?.trim() || '',
+      satSub: document.getElementById('hud6a-btn-satellite-sub')?.textContent?.trim() || '',
       cooldownLeft: hqSt.cooldownLeft,
       charges: hqSt.charges,
       scanActive: (__gzLoop.ui._minimapSatScanStartMs || 0) > 0,
@@ -338,7 +344,8 @@ try {
   });
   console.log('satAfterClick:', satAfterClick);
   assert.equal(satAfterClick.cooldownLeft, 2);
-  assert.equal(satAfterClick.satLbl, 'СПУТНИК · КД 2');
+  assert.equal(satAfterClick.satLbl, 'СПУТНИК');
+  assert.equal(satAfterClick.satSub, 'КД 2');
   assert.equal(satAfterClick.scanActive, true);
   assert.equal(satAfterClick.toastVisible, true);
   assert.match(satAfterClick.toastText, /СПУТНИК/);

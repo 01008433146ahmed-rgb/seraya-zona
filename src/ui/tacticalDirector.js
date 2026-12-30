@@ -2941,6 +2941,25 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
  * and returns visible enemies reachable from `origin` so the renderer can draw live sightlines
  * and "Can hit from here!" badges before the player commits the move.
  */
+// A HUD query must not set detectedByPlayer on simulation zones. During a
+// synced strike the last powered dome remains visible until projectile contact.
+export function radioLinkBlocked(state, unit, ui, x = unit.x, y = unit.y) {
+  if (unit.typeId !== 'fpv' || unit.fiberOptic || unit.ewImmune) return false;
+  const inside = z => Math.min(Math.abs(z.x-unit.x)+Math.abs(z.y-unit.y),
+    Math.abs(z.x-x)+Math.abs(z.y-y)) <= Math.max(1, z.radius || 4);
+  for (const z of state.ewZones || []) {
+    if (z.team === unit.team || z.active === false || z.turnsLeft <= 0 || !inside(z)) continue;
+    const owner = state.units.find(u => u.uid === (z.unitUid ?? z.unitId));
+    if (!owner || owner.alive) return true;
+  }
+  if (ui?.visualHpOverrides?.size) {
+    for (const h of ui.visualHpOverrides.values()) {
+      if (h.holdPreImpact && h.ewZone && h.ewZone.team !== unit.team && inside(h.ewZone)) return true;
+    }
+  }
+  return false;
+}
+
 export function computeAttackRangeGrid(state, unit, fromPos = null, opts = null) {
   if (!state || !unit || !unit.alive || unit.team !== 'player' || state.over) return null;
   if (fromPos && (unit.acted || unit.attacked)) return null;
@@ -2959,6 +2978,8 @@ export function computeAttackRangeGrid(state, unit, fromPos = null, opts = null)
   const ox = fromPos && Number.isFinite(fromPos.x) ? fromPos.x : unit.x;
   const oy = fromPos && Number.isFinite(fromPos.y) ? fromPos.y : unit.y;
   const isPreview = Boolean(fromPos && (ox !== unit.x || oy !== unit.y));
+  const radio = unit.typeId === 'fpv' && (isPreview ? { ...unit, x: ox, y: oy } : unit);
+  if (radio && radioLinkBlocked(state, radio, opts?.ui)) return null;
 
   const W = state.width || 16;
   const H = state.height || 12;
@@ -2972,6 +2993,7 @@ export function computeAttackRangeGrid(state, unit, fromPos = null, opts = null)
 
   for (let gy = y0; gy <= y1; gy++) {
     for (let gx = x0; gx <= x1; gx++) {
+      if (radio && radioLinkBlocked(state, radio, opts?.ui, gx, gy)) continue;
       const d = Math.abs(gx - ox) + Math.abs(gy - oy);
       if (d >= minRange && d <= maxRange) {
         tiles.push({ x: gx, y: gy, dist: d });

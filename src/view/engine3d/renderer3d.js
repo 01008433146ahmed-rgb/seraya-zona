@@ -11,7 +11,7 @@ import { getRemainingMoveApBudget, hasLos, isOverwatchUnitReady } from '../../co
 import { canExecutePlayerAttack, getEffectiveAttackRange } from '../../core/combat.js';
 import { GAME_CONSTANTS, UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot, radioLinkBlocked } from '../../ui/tacticalDirector.js';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -1139,6 +1139,7 @@ export class Renderer3D {
       deadGoldenMarkerCount: 0
     };
     // Stage 4A + 4B: Pre-allocated zero-GC pooled fiber-optic tether ribbons (idle hover tether, active FPV flight thread, post-impact settle & 2 knife-severed ends via pushPooledRibbon!)
+    this._flightThreads = [];
     this._fpvFiberRibbonPool = Array.from({ length: 48 }, () => ({
       billboard: false,
       x0: 0, y0: 0, z0: 0,
@@ -9453,6 +9454,7 @@ export class Renderer3D {
       overRoofRoute,
       isArmorTarget,
       isBuildingTarget: Boolean(bTgt),
+      fiberClearance: opts?.isFiber ? this._getFiberClearance(state) : null,
       cruiseStartY,
       cruiseMidY,
       gorkaPeakY,
@@ -9527,6 +9529,9 @@ export class Renderer3D {
             if (wy < rY) wy = rY;
           }
         }
+      }
+      if (spec.fiberClearance && tu > 0.02 && tu < 0.985) {
+        wy = Math.max(wy, this._fiberHeight(spec, wx, wz) + 0.38);
       }
       return [wx, wy, wz];
     };
@@ -9673,7 +9678,8 @@ export class Renderer3D {
             }
           }
         }
-        stSlot.ptsX[k] = px;
+      if (sp?.fiberClearance) localFloor = Math.max(localFloor, this._fiberHeight(sp, px, pz));
+      stSlot.ptsX[k] = px;
         stSlot.ptsY[k] = Math.max(localFloor + 0.05, py);
         stSlot.ptsZ[k] = pz;
         stSlot.floorY[k] = localFloor + 0.04;
@@ -9952,6 +9958,7 @@ export class Renderer3D {
         spawnShockRing: Boolean(spec.ring),
         contactSync: true,
         arta152Impact: true,
+        salvoX: tx, salvoY: ty,
         impactTriggered: false,
         onContact: (i === 0 && typeof opts?.onFirstImpact === 'function') ? opts.onFirstImpact : null,
         trailAccum: 0,
@@ -30666,11 +30673,14 @@ export class Renderer3D {
     let hash = 17;
     if (!isDemoClean && !isHqMode && uiState.showEwOverlay !== false) {
       for (const u of state.units) {
-        if (!u.alive || u.hp <= 0 || !u.ewActive || u.typeId !== 'ew') continue;
-        if (u.team !== 'player' && !visibleToPlayer(state, u)) continue;
+        if (u.typeId !== 'ew') continue;
+        const hold = uiState.visualHpOverrides?.get(u.uid);
+        const held = hold?.holdPreImpact && hold.wasVisible && hold.hp > 0;
+        if (!held && (!u.alive || u.hp <= 0 || (u.team !== 'player' && !visibleToPlayer(state, u)))) continue;
+        if (!u.ewActive && !(held && hold.ewZone)) continue;
         const z = zones?.find(z => z.active && (z.unitUid ?? z.unitId) === u.uid);
-        const r = z?.radius || UNIT_TYPES.ew.ewRadius || 3;
-        fields.push({ x: u.x, y: u.y, r });
+        const r = z?.radius || hold?.ewZone?.radius || UNIT_TYPES.ew.ewRadius || 3;
+        fields.push({ x: u.x, y: u.y, r, uid: u.uid, team: u.team });
         hash = Math.imul(hash ^ (u.x * 65536 + u.y * 256 + r), 16777619);
       }
     }
@@ -31250,11 +31260,16 @@ export class Renderer3D {
         camFwdZ = fz / fLen;
       }
     }
-    let telegraphSig = 0;
+    const salvo = !isDemoClean && !isHqMode && this._fx3d.find(f => f.arta152Impact && f.salvoX != null);
+    let telegraphSig = salvo ? 1 + salvo.salvoX + salvo.salvoY * state.width : 0;
     const pendTgs = !isDemoClean && Array.isArray(state.pendingTelegraphs) ? state.pendingTelegraphs : null;
     if (pendTgs && pendTgs.length > 0) {
       for (let ti = 0; ti < pendTgs.length; ti++) {
         const tg = pendTgs[ti];
+        if (tg?.impactTiles) {
+          telegraphSig = Math.imul(telegraphSig ^ (tg.impactTurn || tg.resolvesOnTurn || 0), 16777619);
+          for (const p of tg.impactTiles) telegraphSig = Math.imul(telegraphSig ^ (p.x + p.y * state.width), 16777619);
+        }
         if (tg) telegraphSig = Math.imul(telegraphSig ^ (((tg.tx & 0x3f) << 16) | ((tg.ty & 0x3f) << 10) | ((tg.sourceUid & 0xff) << 2) | 1), 16777619);
       }
     }
@@ -31862,7 +31877,11 @@ export class Renderer3D {
       const yUse = state.scenarioId === 'bakhmut' ? Y_GRID_FLAT_EARLY : yFlat;
       const halfW = isOuter ? 0.030 : 0.020;
       const ext = isOuter ? 0.028 : 0.0;
-      emitFlatGroundQuadEarly(groundBatch, x0, z0, x1, z1, yUse, halfW, col, alpha, ext);
+      if (state.scenarioId === 'bakhmut') {
+        emitDrapedGridQuad(groundBatch, x0, z0, x1, z1, halfW, col, alpha, ext);
+      } else {
+        emitFlatGroundQuadEarly(groundBatch, x0, z0, x1, z1, yUse, halfW, col, alpha, ext);
+      }
       this._splashAaRibbonSegmentsCount++;
     };
     const emitAaSplashZone = (tilesList, cxTile, cyTile, colCenter, colOuter, colInner, showCrosshair = true, isTelegraph = false) => {
@@ -32437,6 +32456,15 @@ export class Renderer3D {
     // 0c. Stage 2.18c Node 2.3: Enemy Artillery Telegraphs (`state.pendingTelegraphs`) moved to dedicated
     //     independent VBO `ov:artyTelegraphs` (`_ensureArtyTelegraphsBuffer`) so switching to МН-1/МН-2/0-AP
     //     or exiting SquadCam NEVER clears the crimson dashed hazard perimeter!
+    this._hasDrapedWarning = Boolean(salvo);
+    if (salvo) {
+      const tiles = this._scratchSplashTiles;
+      tiles.length = 0;
+      for (let y = salvo.salvoY-1; y <= salvo.salvoY+1; y++) {
+        for (let x = salvo.salvoX-1; x <= salvo.salvoX+1; x++) if (isInBounds(state,x,y)) tiles.push({x,y});
+      }
+      emitAaSplashZone(tiles, salvo.salvoX, salvo.salvoY, [1,0.34,0.14], [0.96,0.62,0.16], [0.92,0.56,0.14]);
+    }
     let tgMortarZones = 0;
     let tgMortarTiles = 0;
     let tgArmorLanes = 0;
@@ -32450,6 +32478,14 @@ export class Renderer3D {
         const tg = pendTgs[ti];
         if (!tg || !Array.isArray(tg.impactTiles) || tg.impactTiles.length === 0) continue;
         if (Number.isFinite(tg.impactTurn) && tg.impactTurn < curTurnTelegraph) continue;
+        if (Number.isFinite(tg.resolvesOnTurn) && tg.resolvesOnTurn < curTurnTelegraph) continue;
+        if (state.scenarioId === 'bakhmut' && !tg.hidden && !inSqCamOv) {
+          const danger = [0.99, 0.22, 0.14];
+          const before = this._splashAaRibbonSegmentsCount;
+          emitAaSplashZone(tg.impactTiles, tg.tx, tg.ty, danger, danger, danger, true, true);
+          redHazardTelegraphEdges += this._splashAaRibbonSegmentsCount - before;
+          this._hasDrapedWarning = true;
+        }
         tgMortarZones++;
         tgMortarTiles += tg.impactTiles.length;
       }
@@ -33990,6 +34026,7 @@ export class Renderer3D {
     if (
       armedWpnSlotOv &&
       !isHqMode &&
+      !(sel && radioLinkBlocked(state, sel, uiState)) &&
       !uiState.cinemaDemoActive &&
       !uiState.isPanorama &&
       state.activeTeam === 'player' &&
@@ -34030,6 +34067,7 @@ export class Renderer3D {
           for (let gx = 0; gx < state.width; gx++) {
             const dMan = Math.abs(gx - sel.x) + Math.abs(gy - sel.y);
             if (dMan > maxR) continue;
+            if (radioLinkBlocked(state, sel, uiState, gx, gy)) continue;
             rangeTiles.push({ x: gx, y: gy });
             if (cleanAim || dMan < minR) continue;
             const tlT = state.grid?.[gy]?.[gx]?.type;
@@ -34965,7 +35003,7 @@ export class Renderer3D {
             }
           }
         }
-      } else if (actMode === 'hq_artillery') {
+      } else if (actMode === 'hq_artillery' && !this._splashAaRibbonSegmentsCount) {
         const artyTiles = this._scratchSplashTiles;
         artyTiles.length = 0;
         for (let gy = Math.max(0, hov.y - 1); gy <= Math.min(state.height - 1, hov.y + 1); gy++) {
@@ -34974,7 +35012,7 @@ export class Renderer3D {
           }
         }
         emitAaSplashZone(artyTiles, hov.x, hov.y, [1.0, 0.34, 0.14], [0.96, 0.62, 0.16], [0.92, 0.56, 0.14], true);
-      } else if (actMode === 'hq_missile') {
+      } else if (actMode === 'hq_missile' && !this._splashAaRibbonSegmentsCount) {
         emitAaSplashZone([{ x: hov.x, y: hov.y }], hov.x, hov.y, [1.0, 0.28, 0.18], [1.0, 0.36, 0.20], null, true);
       }
     }
@@ -36152,7 +36190,15 @@ export class Renderer3D {
     }
 
     // 2. Sync Static Batched Terrain & Tactical Overlays (isolated overlay guards so 3D scene & ambush VBOs NEVER stall!)
-    this._ensureTerrainBuffers(state);
+    // HQ resolution can already have converted a room into rubble. Its old
+    // cut mesh is still needed for the occupants up to the contact callback.
+    let holdTerrain = false;
+    if (uiState.visualHpOverrides?.size && this._terrainSig) {
+      for (const h of uiState.visualHpOverrides.values()) {
+        if (h.holdPreImpact && h.holdTerrain) { holdTerrain = true; break; }
+      }
+    }
+    if (!holdTerrain) this._ensureTerrainBuffers(state);
     try {
       this._ensureOverlayBuffer(state, uiState);
       this._ensureArtyTelegraphsBuffer(state, uiState);
@@ -41646,9 +41692,9 @@ export class Renderer3D {
           slot.x1 = nxP; slot.y1 = nyP; slot.z1 = nzP;
           slot.width = 0.011;
           slot.width1 = 0.011;
-          slot.r = 0.56;
-          slot.g = 0.58;
-          slot.b = 0.61;
+          slot.r = 0.86;
+          slot.g = 0.76;
+          slot.b = 0.56;
           slot.a = 0.76 * unitSatAlpha;
           slot.additive = false;
           this.vfx.pushPooledRibbon(slot);
@@ -44355,6 +44401,7 @@ export class Renderer3D {
         gl.drawArrays(gl.TRIANGLES, 0, ovArtyTelegraphsFill.count);
       }
       const hasPersistentZoneGroundOv = Boolean(
+        this._hasDrapedWarning ||
         this._lastActiveUnitWhiteFrame?.active || this._lastFpvRangeZoneTelemetry?.active ||
         (this._lastSpottedEnemyBracketsCount || 0) > 0 ||
         (this._lastEwDomeSegments || 0) > 0 ||
@@ -44427,6 +44474,9 @@ export class Renderer3D {
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
     }
+    // Smoke and EW glass have already blended. Keep opaque depth testing and
+    // never write filament depth into a later transparent pass.
+    if (this._flightThreads.length) this._drawFlightThreads(Ov);
 
     // Stage 2.12zh Node 2.2: In Overview (`!isSquadCamCutActive`), `ov:movePerim` renders right after `solidTerrain`
     // (preserving 2.12e-fix2 100% unbroken 1:1 grid). In SquadCam (`isSquadCamCutActive`), `movePerim` geometry is fused
@@ -45652,7 +45702,107 @@ export class Renderer3D {
     return fx.origin;
   }
 
+  // A small height field for narrow utility meshes that the tile heights miss.
+  // Rebuild lazily after a terrain replacement. Never touch the static buffers.
+  _getFiberClearance(state) {
+    const prev = this._fiberClearance;
+    if (prev && prev.buildings === this._buildings && prev.poles === this._rawStreetPolesArr &&
+        prev.wires === this._rawStreetWiresArr && prev.drops === this._rawBldgWiresArr) return prev;
+    const scale = 12;
+    const width = Math.ceil(state.width * TILE_WORLD_SIZE * scale);
+    const height = Math.ceil(state.height * TILE_WORLD_SIZE * scale);
+    const top = new Float32Array(width * height);
+    const mark = (x0, z0, x1, z1, y) => {
+      const left = Math.max(0, Math.floor((x0 - 0.09) * scale));
+      const right = Math.min(width - 1, Math.floor((x1 + 0.09) * scale));
+      const back = Math.min(height - 1, Math.floor((z1 + 0.09) * scale));
+      for (let iz = Math.max(0, Math.floor((z0 - 0.09) * scale)); iz <= back; iz++) {
+        for (let ix = left; ix <= right; ix++) {
+          const i = iz * width + ix;
+          if (y > top[i]) top[i] = y;
+        }
+      }
+    };
+    for (const b of this._buildings) {
+      if (b.isOutskirts) continue;
+      const x = b.wx + (b.facadeSpec?.cxOff || 0), z = b.wz + (b.facadeSpec?.czOff || 0);
+      const w = Math.max(0.98, (b.facadeSpec?.w || 0) / 2);
+      const d = Math.max(0.98, (b.facadeSpec?.d || 0) / 2);
+      mark(x - w, z - d, x + w, z + d, (b.wy || 0) + b.fullHeight);
+    }
+    const stride = VERTEX_FLOATS;
+    for (const a of [this._rawStreetPolesArr, this._rawStreetWiresArr, this._rawBldgWiresArr]) {
+      if (!a) continue;
+      for (let i = 0; i + 3 * stride <= a.length; i += 3 * stride) {
+        const j = i + stride, k = j + stride;
+        const y = Math.max(a[i+1], a[j+1], a[k+1]);
+        if (y <= 0.1) continue;
+        mark(Math.min(a[i], a[j], a[k]), Math.min(a[i+2], a[j+2], a[k+2]),
+          Math.max(a[i], a[j], a[k]), Math.max(a[i+2], a[j+2], a[k+2]), y);
+      }
+    }
+    return this._fiberClearance = { width, height, scale, top, buildings: this._buildings,
+      poles: this._rawStreetPolesArr, wires: this._rawStreetWiresArr, drops: this._rawBldgWiresArr };
+  }
+
+  _fiberHeight(spec, x, z) {
+    const grid = spec.fiberClearance;
+    const ix = Math.floor(x * grid.scale), iz = Math.floor(z * grid.scale);
+    const ground = this._sampleGroundY(x, z);
+    if (spec.isBuildingTarget && Math.abs(x - spec.impWx) < 0.96 && Math.abs(z - spec.impWz) < 0.96) return ground;
+    return Math.max(ground, grid.top[iz * grid.width + ix] || 0);
+  }
+
+  _traceFlightFiber(spec, progress, sx, sy, sz, tx, ty, tz) {
+    const n = Math.min(144, Math.max(28, Math.ceil(Math.hypot(tx - sx, tz - sz) * 10)));
+    const points = spec.threadPoints ||= new Float32Array(145 * 3);
+    points[0] = sx; points[1] = sy; points[2] = sz;
+    for (let k = 1; k <= n; k++) {
+      const u = k / n, i = k * 3;
+      const p = this._evalFpvStrikeAt(spec, u * progress);
+      const t = 1 - (1 - u) ** 3;
+      const x = points[i] = k === n ? tx : lerp(sx, p[0], t);
+      const z = points[i+2] = k === n ? tz : lerp(sz, p[2], t);
+      points[i+1] = k === n ? ty : lerp(sy, p[1], t) - Math.sin(u * Math.PI) * 0.24 * progress;
+      // Bound both endpoints of each chord, including sub-cell pole/wire crossings.
+      const dx = x - points[i-3], dz = z - points[i-1];
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.04));
+      let floor = -Infinity;
+      for (let j = 0; j <= steps; j++) {
+        floor = Math.max(floor, this._fiberHeight(spec, x - dx*j/steps, z - dz*j/steps) + 0.12);
+      }
+      if (k > 1) points[i-2] = Math.max(points[i-2], floor);
+      if (k < n) points[i+1] = Math.max(points[i+1], floor);
+    }
+    this._flightThreads.push({ points, n });
+    return true;
+  }
+
+  _drawFlightThreads(shader) {
+    const gl = this.gl, eye = this.camera.eyePos, mesh = new MeshBuilder3D();
+    const color = [1, 0.86, 0.54];
+    for (const { points: p, n } of this._flightThreads) {
+      let lastLeft, lastRight;
+      for (let i = 0; i <= 3*n; i += 3) {
+        const a = Math.max(0, i-3), b = Math.min(3*n, i+3);
+        const dx = p[b]-p[a], dy = p[b+1]-p[a+1], dz = p[b+2]-p[a+2];
+        const x = p[i], y = p[i+1], z = p[i+2];
+        const ex = eye[0]-x, ey = eye[1]-y, ez = eye[2]-z;
+        const rx = dy*ez-dz*ey, ry = dz*ex-dx*ez, rz = dx*ey-dy*ex;
+        const w = clamp(Math.hypot(ex,ey,ez) * 0.00074, 0.009, 0.035) / (Math.hypot(rx,ry,rz) || 1);
+        const left = [x-rx*w, y-ry*w, z-rz*w], right = [x+rx*w, y+ry*w, z+rz*w];
+        if (i) mesh.addQuadAlpha(lastLeft, left, right, lastRight, color, 0.94, 0.94, 0.94, 0.94, 0);
+        lastLeft = left; lastRight = right;
+      }
+    }
+    const data = mesh.build();
+    const buf = this._uploadDynamicCacheSubData('ov:flightFiber', data, data.length);
+    this._bindPbrAttribs(shader, buf);
+    gl.drawArrays(gl.TRIANGLES, 0, buf.count);
+  }
+
   _renderFx3D(state, dtMs, timeSec, P, mvp) {
+    this._flightThreads.length = 0;
     this._activeFpvFlights.length = 0;
     const s4b = this._stage4BTelemetry;
     s4b.grenadeArcActive = false;
@@ -45965,56 +46115,9 @@ export class Renderer3D {
             const tailX = fpx - noseVx * 0.215 * dScale;
             const tailY = fpy - noseVy * 0.215 * dScale + 0.02;
             const tailZ = fpz - noseVz * 0.215 * dScale;
-            const segs = 14;
-            const bldgsF = this._buildings;
-            let linkedSegs = 0;
-            let prevFX = spX, prevFY = spY, prevFZ = spZ;
-            for (let k = 1; k <= segs; k++) {
-              if (this._fpvFiberRibbonCursor >= this._fpvFiberRibbonPool.length) break;
-              const u = k / segs;
-              let curFX, curFY, curFZ;
-              if (k === segs) {
-                curFX = tailX; curFY = tailY; curFZ = tailZ;
-              } else {
-                const fp = this._evalFpvStrikeAt(spF, uF * u);
-                const startBlend = Math.pow(1 - u, 3.0);
-                const sag = Math.sin(u * Math.PI) * 0.18 * uF;
-                curFX = fp[0] * (1 - startBlend) + spX * startBlend;
-                curFZ = fp[2] * (1 - startBlend) + spZ * startBlend;
-                let rawFY = fp[1] * (1 - startBlend) + spY * startBlend - sag;
-                let minFloorY = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(curFX, curFZ) : y0Ground) + 0.06;
-                if (Array.isArray(bldgsF)) {
-                  for (let bi = 0; bi < bldgsF.length; bi++) {
-                    const b = bldgsF[bi];
-                    if (!b || b.isOutskirts || (b.gx === spF.tGx && b.gy === spF.tGy && u > 0.88)) continue;
-                    const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
-                    const bCz = b.wz + (b.facadeSpec?.czOff || 0);
-                    const bHw = Math.max(0.98, (b.facadeSpec?.w || 1.96) * 0.5) + 0.06;
-                    const bHd = Math.max(0.98, (b.facadeSpec?.d || 1.96) * 0.5) + 0.06;
-                    if (Math.abs(curFX - bCx) <= bHw && Math.abs(curFZ - bCz) <= bHd) {
-                      const bTop = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4) + 0.18;
-                      if (bTop > minFloorY) minFloorY = bTop;
-                    }
-                  }
-                }
-                curFY = Math.max(minFloorY, rawFY);
-              }
-              const shimmer = 0.5 + 0.5 * Math.sin(timeSec * 7.5 + k * 1.35);
-              const slot = this._fpvFiberRibbonPool[this._fpvFiberRibbonCursor++];
-              slot.x0 = prevFX; slot.y0 = prevFY; slot.z0 = prevFZ;
-              slot.x1 = curFX; slot.y1 = curFY; slot.z1 = curFZ;
-              slot.width = 0.013;
-              slot.width1 = 0.011;
-              slot.r = 0.72 + shimmer * 0.14;
-              slot.g = 0.80 + shimmer * 0.12;
-              slot.b = 0.86 + shimmer * 0.10;
-              slot.a = 0.30 + shimmer * 0.16;
-              this.vfx.pushPooledRibbon(slot);
-              prevFX = curFX; prevFY = curFY; prevFZ = curFZ;
-              linkedSegs++;
-            }
+            const linked = this._traceFlightFiber(spF, uF, spX, spY, spZ, tailX, tailY, tailZ);
             s4b.fpvFlightActive = true;
-            if (linkedSegs >= segs) {
+            if (linked) {
               s4b.fpvFiberRibbonLinked = true;
               if (this._lastFpvStrikeTelemetry) this._lastFpvStrikeTelemetry.fiberRibbonFrames++;
             }
@@ -47393,7 +47496,7 @@ export class Renderer3D {
           rSlot.x1 = x1; rSlot.y1 = y1; rSlot.z1 = z1;
           rSlot.width = 0.012;
           rSlot.width1 = 0.010;
-          rSlot.r = 0.74; rSlot.g = 0.82; rSlot.b = 0.88;
+          rSlot.r = 0.88; rSlot.g = 0.78; rSlot.b = 0.56;
           rSlot.a = alpha;
           this.vfx.pushPooledRibbon(rSlot);
         }

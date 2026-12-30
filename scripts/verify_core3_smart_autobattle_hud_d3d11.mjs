@@ -7,17 +7,20 @@ await withBattle('dist', async (page, refs) => {
       const el = document.querySelector('#hud6a-ai-bar');
       const r = el.getBoundingClientRect();
       const nodes = [el,...el.querySelectorAll('button,span')].filter(n=>n.clientWidth);
+      const mmRect = document.getElementById('hud6a-minimap').getBoundingClientRect();
+      const sqRect = document.getElementById('hud6a-cam-mode-btn').getBoundingClientRect();
       return {
         labels:el.innerText.replace(/\s+/g,' '),
         height:r.height,
         gap:document.getElementById('hud6a-squad-strip').getBoundingClientRect().top-r.bottom,
-        free:document.getElementById('hud6a-minimap').getBoundingClientRect().left-r.right,
+        free:window.innerWidth-r.right,
+        mmInBottomRight: mmRect.left > window.innerWidth * 0.70 && mmRect.top > window.innerHeight * 0.45 && mmRect.bottom <= sqRect.top + 2,
         clippedTexts:nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.id),
         backdropFilterUsed:nodes.some(n=>getComputedStyle(n).backdropFilter!=='none')
       };
     });
     console.log(audit);
-    assert.ok(audit.height<=36 && audit.gap>=6 && audit.free>=120);
+    assert.ok(audit.height<=36 && audit.gap>=6 && audit.free>=120 && audit.mmInBottomRight);
     assert.deepEqual(audit.clippedTexts,[]);
     assert.equal(audit.backdropFilterUsed,false);
     return audit.labels;

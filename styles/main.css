@@ -22439,3 +22439,442 @@ button, select {
   #hud-6a #hud6a-auto-status { position: absolute; left: 182px; top: 42px; background: var(--smoke); }
   #hud-6a #hud6a-ai-bar :is(button,#hud6a-turn-status) { padding: 0 7px; font-size: 10px; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   RELEASE COMBAT HUD & AERIAL DRONE MINIMAP CONSOLE (ZERO backdrop-filter!)
+   1) Transparent Left Roster Header: [ ≡   ХОД X / Y ] above ПЕХОТА
+   2) Open-by-default #dev-top-bar right of roster header (toggleable via F3)
+   3) 9-Slot Bottom Belt (#hud6a-bc) with CAD Blueprint СПУТНИК in HQ Support
+   4) Monolithic Bottom-Right Console (216px): Headerless Aerial Map +
+      [ ↶ Q | Angular Tactical Eye V | E ↷ ] (32px) + Clean КОНЕЦ ХОДА (38px)
+   ═══════════════════════════════════════════════════════════════════════════ */
+#hud-6a #hud6a-roster-hdr {
+  position: absolute;
+  left: 8px;
+  top: 11px;
+  width: 166px;
+  height: 29px;
+  z-index: 43;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  pointer-events: auto;
+}
+#hud-6a #hud6a-roster-hdr::before,
+#hud-6a #hud6a-roster-hdr::after {
+  content: none !important;
+  display: none !important;
+}
+#hud-6a #hud6a-roster-hdr #hud6a-btn-menu.hud6a-roster-menu-btn {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #f2f6fa !important;
+  cursor: pointer;
+  opacity: 0.92;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+#hud-6a #hud6a-roster-hdr #hud6a-btn-menu.hud6a-roster-menu-btn:hover {
+  opacity: 1;
+  background: transparent !important;
+}
+#hud-6a #hud6a-roster-hdr .hud6a-roster-menu-svg {
+  width: 17px !important;
+  height: 17px !important;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2.5px rgba(0, 0, 0, 0.90));
+}
+#hud-6a #hud6a-roster-hdr #hud6a-turn-status.hud6a-roster-turn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: flex-end;
+  height: auto !important;
+  padding: 0 1px 0 0 !important;
+  margin: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  font: 700 11.5px/1 Arial, sans-serif !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase;
+  color: #eef3f8 !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88) !important;
+  white-space: nowrap;
+  user-select: none;
+}
+#hud-6a #hud6a-roster-hdr #hud6a-turn-status::before {
+  content: none !important;
+  display: none !important;
+}
+
+/* Open-by-default Developer Top Toolbar right of roster header */
+#hud-6a #dev-top-bar {
+  position: absolute;
+  left: 196px;
+  top: 10px;
+  z-index: 42;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  pointer-events: auto;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#hud-6a #dev-top-bar.hidden {
+  display: none !important;
+}
+#hud-6a #dev-top-bar #hud6a-ai-bar {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  height: 32px;
+  padding: 0 6px;
+  gap: 0;
+  background: rgba(10, 12, 14, 0.92) !important;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#hud-6a #dev-top-bar #hud6a-ai-bar #hud6a-ai-mode-btn {
+  margin-left: 0 !important;
+}
+#hud-6a #dev-top-bar #hud6a-ai-bar #hud6a-ai-mode-btn::before {
+  content: none !important;
+  display: none !important;
+}
+
+/* Unified Deep Charcoal-Black 9-Slot Bottom Belt (#hud6a-bc) & CAD Satellite Card */
+#hud-6a #hud6a-bc {
+  bottom: 12px;
+  z-index: 43;
+}
+#hud-6a #hud6a-bc #hud6a-base-row button.hud6a-sq-action:not(.hidden) {
+  background: rgba(10, 12, 14, 0.92) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#hud-6a #hud6a-bc #hud6a-base-row button.hud6a-sq-action:is(:hover, .is-active, .is-manual-aim):not(.hidden) {
+  background: linear-gradient(160deg, rgba(196, 214, 230, 0.14), transparent 68%), rgba(14, 18, 22, 0.96) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+}
+#hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-art.hud6a-tile-art-svg {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
+#hud-6a #hud6a-bc .hud6a-sat-cad-svg {
+  width: 48px;
+  height: 48px;
+  display: block;
+  pointer-events: none;
+}
+
+/* Monolithic Right-Bottom Console (216px, #0A0C0E, 0 grey backplates, 0 gaps) */
+#hud-6a #hud6a-br {
+  position: absolute !important;
+  top: auto !important;
+  left: auto !important;
+  right: 12px !important;
+  bottom: 12px !important;
+  width: 216px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-end !important;
+  gap: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  background: rgba(10, 12, 14, 0.92) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  pointer-events: auto !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  z-index: 44;
+}
+#hud-6a #hud6a-br #hud6a-minimap {
+  position: relative !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  width: 100% !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: #0a0c0e !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+  pointer-events: auto !important;
+}
+#hud-6a #hud6a-br #hud6a-minimap::before,
+#hud-6a #hud6a-br #hud6a-minimap::after {
+  content: none !important;
+  display: none !important;
+}
+#hud-6a #hud6a-br #hud6a-minimap-cv {
+  display: block !important;
+  width: 100% !important;
+  height: 176px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: #1c1d1c !important;
+  cursor: crosshair;
+}
+
+/* Flush Camera Row: [ ↶ Q (52px) | Angular Eye V (flex:1) | E ↷ (52px) ] */
+#hud-6a #hud6a-br #hud6a-cam-dock.hud6a-cam-row {
+  position: relative !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: stretch !important;
+  width: 100% !important;
+  height: 32px !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  background: #0a0c0e !important;
+  border: none !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+#hud-6a #hud6a-br #hud6a-cam-dock .hud6a-cam-cell {
+  position: relative;
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  background: #0a0c0e !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #cfd8e0 !important;
+  font: 700 11px/1 Consolas, 'JetBrains Mono', monospace !important;
+  letter-spacing: 0.05em;
+  text-shadow: none;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+#hud-6a #hud6a-br #hud6a-cam-dock .hud6a-cam-cell:hover:not(:disabled):not(.is-disabled) {
+  background: rgba(34, 42, 50, 0.92) !important;
+  color: #f4f8fc !important;
+}
+#hud-6a #hud6a-br #hud6a-cam-dock .hud6a-cam-rot {
+  flex: 0 0 52px !important;
+  width: 52px !important;
+  min-width: 52px !important;
+}
+#hud-6a #hud6a-br #hud6a-cam-dock .hud6a-rot-glyph {
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.88;
+}
+#hud-6a #hud6a-br #hud6a-cam-dock #hud6a-cam-mode-btn.hud6a-cam-eye-btn {
+  flex: 1 1 auto !important;
+  width: auto !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.12) !important;
+  gap: 7px !important;
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn::before,
+#hud-6a #hud6a-br #hud6a-cam-mode-btn::after {
+  content: none !important;
+  display: none !important;
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn svg.hud6a-eye-svg {
+  display: block !important;
+  width: 20px !important;
+  height: 13px !important;
+  color: #c8d3dc;
+  flex-shrink: 0;
+  transition: transform 140ms ease, opacity 140ms ease, color 140ms ease;
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn .hud6a-eye-lids,
+#hud-6a #hud6a-br #hud6a-cam-mode-btn .hud6a-eye-iris,
+#hud-6a #hud6a-br #hud6a-cam-mode-btn .hud6a-eye-pupil {
+  transform-origin: 12px 7px;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn .hud6a-eye-iris {
+  opacity: 0.82;
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn .hud6a-eye-pupil {
+  opacity: 0.86;
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn:hover:not(:disabled):not(.is-disabled) .hud6a-eye-lids {
+  transform: scaleY(0.76);
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn:hover:not(:disabled):not(.is-disabled) .hud6a-eye-iris,
+#hud-6a #hud6a-br #hud6a-cam-mode-btn:hover:not(:disabled):not(.is-disabled) .hud6a-eye-pupil {
+  opacity: 1;
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn.is-active {
+  background: rgba(24, 32, 40, 0.96) !important;
+  color: #ffe39e !important;
+  box-shadow: none !important;
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn.is-active svg.hud6a-eye-svg {
+  color: #f4f8fc;
+  transform: scale(1.06);
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn.is-active .hud6a-eye-iris {
+  stroke: #f2c46d;
+  opacity: 1;
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn.is-active .hud6a-eye-pupil {
+  fill: #ffe39e;
+  opacity: 1;
+  transform: scale(1.35);
+}
+#hud-6a #hud6a-br #hud6a-cam-mode-btn.is-disabled {
+  opacity: 0.44;
+  cursor: default;
+}
+
+/* Flush End Turn Button at Console Base (38px, #0A0C0E, [ ], no >>, no 8/20) */
+#hud-6a #hud6a-br #hud6a-end-turn {
+  position: relative !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  max-height: 38px !important;
+  margin: 0 !important;
+  padding: 0 10px !important;
+  box-sizing: border-box !important;
+  background: #0a0c0e !important;
+  border: none !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #e8eef4 !important;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#hud-6a #hud6a-br #hud6a-end-turn::before {
+  content: none !important;
+  display: none !important;
+}
+#hud-6a #hud6a-br #hud6a-end-turn::after {
+  content: "" !important;
+  display: block !important;
+  position: absolute !important;
+  inset: 3px !important;
+  pointer-events: none !important;
+  background: var(--corners), var(--corners) !important;
+  background-size: 7px 1px, 7px 1px, 7px 1px, 7px 1px, 1px 7px, 1px 7px, 1px 7px, 1px 7px !important;
+  background-repeat: no-repeat !important;
+  opacity: 0.85 !important;
+}
+#hud-6a #hud6a-br #hud6a-end-turn:hover:not(:disabled) {
+  background: rgba(28, 35, 42, 0.96) !important;
+  color: #ffffff !important;
+}
+#hud-6a #hud6a-br #hud6a-end-turn.is-turn-ready:not(:disabled) {
+  background: linear-gradient(180deg, rgba(196, 138, 42, 0.24), rgba(132, 88, 22, 0.30)), #0a0c0e !important;
+  color: #ffe39e !important;
+}
+#hud-6a #hud6a-br #hud6a-end-turn .hud6a-end-lbl {
+  font: 700 12px/1 Arial, sans-serif !important;
+  letter-spacing: 0.09em !important;
+  text-transform: uppercase;
+  text-align: center;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+#hud-6a #hud6a-br #hud6a-end-turn #hud6a-end-turn-meta,
+#hud-6a #hud6a-br #hud6a-end-turn .hud6a-end-meta,
+#hud-6a #hud6a-br #hud6a-end-turn .hud6a-end-right {
+  display: none !important;
+}
+
+/* 1280x720 (Windows 150% DPI) 9-Slot Horizontal & Vertical Clearance */
+@media (max-width: 1360px) {
+  #hud-6a #hud6a-roster-hdr {
+    left: 8px;
+    width: 158px;
+  }
+  #hud-6a #hud6a-squad-strip {
+    left: 8px;
+    width: 158px;
+  }
+  #hud-6a #dev-top-bar {
+    left: 188px;
+  }
+  #hud-6a #hud6a-bc #hud6a-base-row,
+  #hud-6a #hud6a-base-row :is(.hud6a-tile-row, .hud6a-weapons, .hud6a-tile-group):not(.hidden) {
+    gap: 5px;
+  }
+  #hud-6a #hud6a-base-row #hud6a-orders-group:not(.hidden) {
+    padding-right: 10px;
+    margin-right: 5px;
+  }
+  #hud-6a #hud6a-bc #hud6a-base-row button.hud6a-sq-action:not(.hidden) {
+    flex: 0 0 58px !important;
+    width: 58px !important;
+    height: 80px !important;
+    padding: 4px 0 3px !important;
+  }
+  #hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-art {
+    width: 45px;
+    height: 45px;
+  }
+  #hud-6a #hud6a-bc .hud6a-sat-cad-svg {
+    width: 43px;
+    height: 43px;
+  }
+}
+@media (max-height: 800px) {
+  #hud-6a #hud6a-br #hud6a-minimap-cv {
+    height: 156px !important;
+  }
+}

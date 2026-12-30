@@ -1140,7 +1140,7 @@ try {
   assert.equal(report.url.turn, 8);
   assert.equal(report.url.seed, 104239033);
   assert.equal(report.url.coreConvergenceExact, true);
-  assert.match(report.hydration.hudTurnText, /РАУНД\s+8\s*\/\s*20/);
+  assert.match(report.hydration.hudTurnText, /ХОД\s+8\s*\/\s*20/);
   assert.equal(report.hydration.hudHasNaN, false);
   assert.equal(report.hydration.wreck67?.turretOff, true);
   assert.equal(report.hydration.wreck67?.renderedTurretOff, true);

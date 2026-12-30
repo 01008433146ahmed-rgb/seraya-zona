@@ -103,6 +103,7 @@ import {
   isSecondEchelonUnit,
   computeAttackTargetCallouts,
   computeAttackRangeGrid,
+  radioLinkBlocked,
   classifyFpvTargetProfile,
   pickFirstTurnSquad,
   pickNextPrioritySquad,
@@ -1336,6 +1337,9 @@ export class GameLoop {
       x: u.x,
       y: u.y,
       yaw: liveOri?.hullYaw ?? u.facingYaw ?? fallbackYaw,
+      hp: u.hp,
+      wasVisible: u.team === 'player' || visibleToPlayer(this.state, u),
+      ewZone: u.ewActive && this.state.ewZones?.find(z => z.active && z.unitUid === u.uid),
       sectors: prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0],
       isGarrisonTile: Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins'))
     };
@@ -3646,10 +3650,18 @@ export class GameLoop {
    * Triggers ~220ms 3D equipment-swap animation & procedural weapon-swap SFX (0 GC, 0 anchor drift).
    * Strictly presentation/controller layer (zero edits to src/core/).
    */
+  _rejectJammedRadio(u, x = null, y = null) {
+    const s = this.state;
+    if (u?.team !== 'player' || !u.alive || !radioLinkBlocked(s, u, this.uiState, x ?? u.x, y ?? u.y)) return false;
+    this.ui.showClickFeedback(null, null, t(s.lang, 'fail.ew_jammed'), t(s.lang, 'hud6a.radio_jammed_hint'), 'warn', 2200);
+    return true;
+  }
+
   setAssaultWeaponMode(mode, opts = {}) {
     const valid = mode === 'grenade' || mode === 'rpg' || mode === 'knife' ? mode : 'mg';
     const su = this.state ? getSelectedUnit(this.state) : null;
     if (this.state && su && su.alive && su.team === 'player' && !opts?.force) {
+      if (!opts.silent && !opts.clearExplicit && this._rejectJammedRadio(su)) return this.uiState.assaultWeaponMode || 'mg';
       if ((valid === 'grenade' || valid === 'rpg') && su.typeId !== 'ass') {
         return this.uiState.assaultWeaponMode || 'mg';
       }
@@ -6534,7 +6546,7 @@ export class GameLoop {
     if (!this._isMain3dPipEnabled() || !attacker || attacker.team !== 'player') {
       return false;
     }
-    if (!this._shouldTriggerDemo3dShot(attacker)) {
+    if (!hooks?.syncedFlight && !this._shouldTriggerDemo3dShot(attacker)) {
       return false;
     }
     const lang = this.state?.lang || 'ru';
@@ -6570,11 +6582,12 @@ export class GameLoop {
       jammed: Boolean(res?.jammed),
       damageDealt: primaryDmg,
       entrenched: isEntrenched,
-      durationSec: (attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber') ? 1.72 : undefined,
+      durationSec: hooks?.durationSec ?? ((attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber') ? 1.72 : undefined),
       onFire: typeof hooks?.onFire === 'function' ? hooks.onFire : null,
       onImpact: (meta) => {
         if (typeof hooks?.onImpact === 'function') hooks.onImpact(meta);
         // Stage 2.21b Node 1.2: Guarantee Demo3D FPV PiP auto-closes cleanly 980ms after impact (never lingers into Enemy Turn!)
+        if (hooks?.syncedFlight) return;
         if (this._demo3dAutoCloseTimer) clearTimeout(this._demo3dAutoCloseTimer);
         this._demo3dAutoCloseTimer = setTimeout(() => {
           this._demo3dAutoCloseTimer = null;
@@ -7767,6 +7780,14 @@ export class GameLoop {
     this.playTacticalRadio?.('tact1_satellite');
     revealSector(s);
     this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(centerX, centerY, satRad, 520);
+    for (const u of s.units) {
+      if (u.team === 'enemy' && u.alive && visibleToPlayer(s, u) && !beforeVisibleIds.includes(u.uid)) {
+        this.renderer?.renderer3d?.openBuildingCutAtTile(s, u.x, u.y, 2400);
+      }
+    }
+    this._triggerDemo3dReconPip('sat_recon', {
+      tx: centerX, ty: centerY, detectedTargets: this._collectDemo3dReconTargets(s, centerX, centerY, satRad, res)
+    });
     this.ui?.triggerMinimapSatelliteScan?.(520);
     this._handleNewlyRevealedEnemies?.(beforeVisibleIds, null, { noCamera: true });
     this._recomputeHighlights();
@@ -10437,6 +10458,7 @@ export class GameLoop {
       preHoldEntries.push({
         uid: defenderBefore.uid,
         hp: defenderBefore.hp,
+        ewZone: defenderBefore.ewActive && this.state.ewZones?.find(z => z.active && z.unitUid === defenderBefore.uid),
         team: defenderBefore.team,
         wasVisible: visibleToPlayer(this.state, defenderBefore),
         wasAmbushReady: isPreShotAmbushReady(defenderBefore)
@@ -10598,6 +10620,7 @@ export class GameLoop {
         const he = preHoldEntries[hi];
         this.uiState.visualHpOverrides.set(he.uid, {
           hp: he.hp,
+            ewZone: he.ewZone,
           holdPreImpact: true,
           holdAmbushReady: Boolean(he.wasAmbushReady),
           wasVisible: he.wasVisible
@@ -10917,13 +10940,21 @@ export class GameLoop {
         };
         syncedContactHandled = true;
         handledWeaponAudio = true;
+        const fpvOptic = isFpvStrike && attacker.team === 'player' && this._isMain3dPipEnabled();
+        // Minimum optic run is 2.5 seconds. The dive reaches its target at 86.8%.
         combatTiming1 = this.renderer?.spawnCombatEvents(res.events, this.state.lang, {
+          fpvFlightMs: fpvOptic ? 2170 : undefined,
           immediate: Boolean(inSquadCamShot || attacker.team === 'player'),
           targetIsAir: isAirTarget,
           onProjectileContact: onMortarContact,
           deferDamageToContact: true
         }) || combatTiming1;
         dedicatedImpactMs = Math.max(160, Math.round(combatTiming1.impactDelayMs || 520));
+        if (fpvOptic) {
+          // The scene projectile owns contact. The isolated optic can never apply damage.
+          this._maybeTriggerDemo3dPip(attacker, defenderBefore?.typeId, pending.tx, pending.ty, res,
+            defenderBefore, { syncedFlight: true, durationSec: 2.5 });
+        }
         lastImpactDelayMs = Math.max(lastImpactDelayMs, dedicatedImpactMs);
         this.renderer?.suppressAimLines?.(Math.max(520, dedicatedImpactMs + 220));
         if (!use3dPip1) {
@@ -11651,7 +11682,7 @@ export class GameLoop {
           // Stage 2.15b Node 1.2 + 2.16a Node 2.4: Lock camera focus on HQ strike epicenter through flight,
           // all 5 artillery bursts / missile detonation, and +650ms post-impact (`artyCameraSnapBackFramesDuringStrike === 0`),
           // then smoothly return Overview camera (preserving current zoom!) back to active squad with AP > 0!
-          const prevSelUidForHq = s.selectedUnitId;
+          const prevSelUidForHq = this._prevSelectedUnitIdBeforeHq ?? s.selectedUnitId;
           this._cancelHqReturnTimer();
           this._cancelAutoCycleTimer();
           this.ui?.updateHoverWarning?.(0, 0, '');
@@ -11660,6 +11691,26 @@ export class GameLoop {
           this._ensureTileFramedForHqImpact(s, x, y);
           const hqPan = this._tilePan(x, y);
           const hqSession = this._matchSession;
+          // Core resolves immediately. Keep each visible victim in the regular rig pass
+          // until the first world-space contact, including survivors in adjacent rooms.
+          const holds = this.uiState.visualHpOverrides ||= new Map();
+          const victims = hqAreaSnaps.filter(snap => snap.wasVisible &&
+            (getUnitById(s, snap.uid)?.hp ?? 0) < snap.hp);
+          for (const snap of victims) {
+            snap.hold = { hp: snap.hp, wasVisible: true, holdPreImpact: true, ewZone: snap.ewZone,
+              holdTerrain: res.terrainChanges?.some(change => change.degraded) };
+            holds.set(snap.uid, snap.hold);
+            this.renderer.renderer3d?.openBuildingCutAtTile(s, snap.x, snap.y, 5200);
+          }
+          const revealImpact = () => {
+            for (const snap of victims) {
+              if (holds.get(snap.uid) === snap.hold) holds.delete(snap.uid);
+            }
+            this._triggerTerrainCollapses(res?.terrainChanges);
+            this._purgeDeadUnitSelectionAndHover();
+            this.ui.invalidateHud6aCache?.();
+            this.ui.updateHud(s, this.uiState);
+          };
           const hqDefStub = mode === 'hq_artillery'
             ? { id: 'mrl', aoe: 1, warhead: 'he_area', spriteType: 'mrl' }
             : { id: 'crm', aoe: 0, warhead: 'he_area', spriteType: 'crm' };
@@ -11673,31 +11724,28 @@ export class GameLoop {
             this._hqStrikeCamLock = { x, y, untilMs: impNowMs + salvoSpanMs + 650 };
             this._ensureTileFramedForHqImpact(this.state, x, y);
             this._scheduleHqReturnToPrevUnit(prevSelUidForHq, salvoSpanMs + 700, { allowDuringLockWait: true });
-            this._flushDemo3dPreStrikeGhosts();
-            this._purgeDeadUnitSelectionAndHover();
+            for (const snap of victims) this.renderer.renderer3d?.openBuildingCutAtTile(s, snap.x, snap.y, salvoSpanMs + 1400);
             // Stage 2.19a Node 2.2: Glide main Overview camera to HQ artillery / cruise missile strike epicenter
           if (!this.renderer?.renderer3d?.isSquadCamActive?.()) {
             this._focusOverviewOnTileOptical?.(this.state, x, y, false, 0.45, 0.08);
           }
           if (mode === 'hq_artillery') {
-              const salvoMeta = this.renderer?.triggerHqArtillerySalvo?.(x, y, { count: 3, firstDelayMs });
-              const firstImpactMs = salvoMeta?.firstImpactMs ?? (firstDelayMs + 340);
-              this.renderer?.scheduleMatchAudio?.(firstImpactMs, () => {
+              const onFirstImpact = () => {
                 if (this._matchSession !== hqSession || !this.state) return;
-                this._triggerTerrainCollapses(res?.terrainChanges);
-              });
+                revealImpact();
+                if (res.events?.length) {
+                  this._enrichDamageEvents(res.events, null, clickedUnit, { warhead: 'he_area', attackerSprite: 'mrl' });
+                  this.renderer.spawnCombatEvents(res.events, lang, { hqArtillerySalvo: true, immediate: true, firstDelayMs: 0 });
+                }
+              };
+              const salvoMeta = this.renderer?.triggerHqArtillerySalvo?.(x, y, { count: 3, firstDelayMs, onFirstImpact });
+              const firstImpactMs = salvoMeta?.firstImpactMs ?? (firstDelayMs + 340);
+              if (!salvoMeta) this.renderer?.scheduleMatchAudio?.(firstImpactMs, onFirstImpact);
               soundEngine.playHqArtillerySalvo({
                 pan: hqPan,
                 count: 3,
                 firstImpactDelaySec: firstImpactMs * 0.001
               });
-              if (res.events?.length) {
-                this._enrichDamageEvents(res.events, null, clickedUnit, {
-                  warhead: 'he_area',
-                  attackerSprite: 'mrl'
-                });
-                this.renderer?.spawnCombatEvents(res.events, lang, { hqArtillerySalvo: true, firstDelayMs: firstImpactMs });
-              }
               if (hqSpotBonus > 0 && hqSpotPos) {
                 this.renderer?.spawnFloatingText?.(
                   hqSpotPos.x,
@@ -11718,8 +11766,7 @@ export class GameLoop {
               const onCruiseContact = () => {
                 if (cmContactApplied || this._matchSession !== hqSession || !this.state) return;
                 cmContactApplied = true;
-                this._triggerTerrainCollapses(res?.terrainChanges);
-                this._purgeDeadUnitSelectionAndHover();
+                revealImpact();
                 if (res.events?.length) {
                   this._enrichDamageEvents(res.events, null, clickedUnit, {
                     warhead: 'he_area',
@@ -11744,7 +11791,7 @@ export class GameLoop {
                 onImpact: onCruiseContact
               });
               const cmImpactMs = cmMeta?.impactDelayMs ?? (firstDelayMs + 1120);
-              this.renderer?.scheduleMatchAudio?.(cmImpactMs + 140, onCruiseContact);
+              if (!this.renderer?.renderer3d?.available) this.renderer?.scheduleMatchAudio?.(cmImpactMs, onCruiseContact);
             }
             if (useHq3dPip && mode !== 'hq_artillery' && mode !== 'hq_missile') {
               this._playDemo3dImpactAudio(hqDefStub, res, hqPan, meta);
@@ -11762,9 +11809,6 @@ export class GameLoop {
             this.playTacticalRadio('tact2_hq_missile', { team: 'player', targetUnit: clickedUnit, ttlMs: 1100 });
           }
           if (useHq3dPip) {
-            if (hqAreaSnaps.length) {
-              this._registerAreaPreStrikeGhosts(hqAreaSnaps, res, 3200);
-            }
             deferredHqPip = this._triggerDemo3dHqStrikePip(mode, x, y, res, clickedUnit, {
               onFire: () => {
                 if (this._matchSession !== hqSession || !this.state) return;
@@ -11786,9 +11830,6 @@ export class GameLoop {
             });
           }
           if (!deferredHqPip) {
-            if (hqAreaSnaps.length) {
-              this._registerAreaPreStrikeGhosts(hqAreaSnaps, res, mode === 'hq_artillery' ? 120 : 580);
-            }
             if (mode === 'hq_missile') {
               soundEngine.playHqCruiseStrike({ pan: hqPan });
             }
@@ -11853,6 +11894,8 @@ export class GameLoop {
     }
 
     // 2. Unit Special Target Modes
+    if ((!clickedUnit || clickedUnit.team === 'enemy') &&
+        (mode === 'normal' || mode === 'fpv_launch' || mode === 'fire_mode') && this._rejectJammedRadio(su, x, y)) return;
     if (su && su.alive && mode !== 'normal') {
       if (mode === 'fpv_launch' || mode === 'fire_mode') {
         const isFpvSquad = su.typeId === 'fpv' || su.typeId === 'fpv_fiber';
@@ -13523,11 +13566,13 @@ export class GameLoop {
 
   _refreshMovementHighlights(s, su) {
     const { moves, swaps } = UnitManager.getMovementOptions(s, su);
-    const { annotated } = annotateReachableMoves(s, su, moves, {
+    const reachable = (m) => !radioLinkBlocked(s, su, this.uiState, m.x, m.y);
+    const { annotated } = annotateReachableMoves(s, su, su.typeId === 'fpv' ? moves.filter(reachable) : moves, {
       smartHqAuto: this.uiState.smartHqAuto !== false
     });
-    s.highlights.swap = swaps.map(m => ({ x: m.x, y: m.y, unitId: m.swapUnitId }));
-    s.highlights.move = annotated.concat(swaps);
+    const allowedSwaps = su.typeId === 'fpv' ? swaps.filter(reachable) : swaps;
+    s.highlights.swap = allowedSwaps.map(m => ({ x: m.x, y: m.y, unitId: m.swapUnitId }));
+    s.highlights.move = annotated.concat(allowedSwaps);
     const costs = {};
     for (const m of s.highlights.move) costs[`${m.x},${m.y}`] = m.cost;
     this.uiState.moveCostMap = costs;
@@ -13657,13 +13702,20 @@ export class GameLoop {
     }
     const def = getUnitType(su.typeId);
 
+    if (su.typeId === 'fpv' ? radioLinkBlocked(s, su, this.uiState) : CombatSystem.isUnitJammedByEnemyEw(s, su).jammed) {
+      s.highlights.fpvRange = [];
+      this.uiState.moveCostMap = {};
+      this._computeGuideStep();
+      return;
+    }
+    const hasLink = ({ x, y }) => !radioLinkBlocked(s, su, this.uiState, x, y);
     if (mode === 'fpv_launch' || mode === 'fire_mode') {
       const { minRange, maxRange } = CombatSystem.getEffectiveAttackRange(s, su);
       s.highlights.fpvRange = [];
       for (let y = 0; y < s.height; y++) {
         for (let x = 0; x < s.width; x++) {
           const d = Math.abs(su.x - x) + Math.abs(su.y - y);
-          if (d >= minRange && d <= maxRange) {
+          if (d >= minRange && d <= maxRange && hasLink({ x, y })) {
             s.highlights.fpvRange.push({ x, y });
           }
         }
@@ -13674,15 +13726,15 @@ export class GameLoop {
         const { annotated: reachFpv } = annotateReachableMoves(s, su, rawReachFpv, {
           smartHqAuto: this.uiState.smartHqAuto !== false
         });
-        s.highlights.move = reachFpv;
+        s.highlights.move = reachFpv.filter(hasLink);
         const costMapFpv = {};
-        for (const item of reachFpv) {
+        for (const item of s.highlights.move) {
           costMapFpv[`${item.x},${item.y}`] = item.cost;
         }
         this.uiState.moveCostMap = costMapFpv;
       }
       const fireWpnOpts = su.typeId === 'ass' ? { weaponMode: this.uiState.assaultWeaponMode || 'mg' } : null;
-      const targets = CombatSystem.getValidAttackTargets(s, su, fireWpnOpts) || [];
+      const targets = (CombatSystem.getValidAttackTargets(s, su, fireWpnOpts) || []).filter(hasLink);
       s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
       this.uiState.targetCallouts = this._applyAssaultWeaponToCallouts(
         s,
@@ -13792,26 +13844,11 @@ export class GameLoop {
       return;
     }
 
-    // Stage 2.19b Node 1.2: If a radio-controlled UAV (БПЛА-1, !fiberOptic) is jammed inside an active enemy EW dome,
-    // strictly suppress fake white movement grid & 1 AP reticle (`highlights.move = []`, `highlights.attack = []`)!
-    // Fiber-optic UAV (БПЛА-2, fiberOptic === true) is 100% immune and keeps full move & strike freedom.
-    const ewJamSelf = CombatSystem.isUnitJammedByEnemyEw?.(s, su);
-    if (ewJamSelf?.jammed) {
-      s.highlights.move = [];
-      s.highlights.swap = [];
-      s.highlights.attack = [];
-      this.uiState.moveCostMap = {};
-      this.uiState.attackRangeGrid = null;
-      this.uiState.targetCallouts = { available: [], blocked: [], all: [] };
-      this._computeGuideStep();
-      return;
-    }
-
     // FREE TURN: simultaneously highlight reachable move tiles AND valid attack targets!
     this._refreshMovementHighlights(s, su);
 
     const freeWpnOpts = su.typeId === 'ass' ? { weaponMode: this.uiState.assaultWeaponMode || 'mg' } : null;
-    const targets = CombatSystem.getValidAttackTargets(s, su, freeWpnOpts) || [];
+    const targets = (CombatSystem.getValidAttackTargets(s, su, freeWpnOpts) || []).filter(hasLink);
     s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
     // Instant target acquisition callouts across ALL discovered enemies (available + EW/range blocked!)
     this.uiState.targetCallouts = this._applyAssaultWeaponToCallouts(
@@ -15706,6 +15743,18 @@ export class GameLoop {
     if (e.key === 'Escape' && this._cinemaDemo?.active) {
       e.preventDefault();
       this.returnToMenu();
+      return;
+    }
+    if (this.ui.isSettingsOpen?.()) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.ui.hideSettingsModal();
+      }
+      return;
+    }
+    if (e.code === 'F3' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      this.ui.toggleDevTopBar?.();
       return;
     }
     if (this.ui.isCheatSheetOpen?.()) {

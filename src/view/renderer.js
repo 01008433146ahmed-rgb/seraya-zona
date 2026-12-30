@@ -3955,7 +3955,7 @@ export class Renderer {
         let dur = isBomberDrop
           ? 1480
           : isFpvStrikeDrone
-            ? Math.round(clamp(380+tileDist*6,380,460))
+            ? (opts?.fpvFlightMs || Math.round(clamp(380+tileDist*6,380,460)))
             : isDrone
               ? 2450
               : isMortar
