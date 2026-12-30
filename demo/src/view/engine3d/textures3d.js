@@ -150,43 +150,77 @@ export function paintWornBoulevard3D(ctx,xMin,xMax,noise,roads) {
   ctx.restore();
 }
 
+// Draw in world metres so the same knockout works for rotated crossings and dashes.
+// Completely destroys road paint inside 1.08x ragged blast contour while leaving outer dashes to be dusted by ejecta rays.
+export function clipRoadPaint3D(ctx, craters, radiusAt = null) {
+  ctx.beginPath();
+  ctx.rect(-512, -512, 1024, 1024);
+  const N_SEG = 64;
+  for (const cr of craters) {
+    const { cx, cz, rad } = cr;
+    for (let s = 0; s <= N_SEG; s++) {
+      const a = (s / N_SEG) * Math.PI * 2;
+      const r = 1.08 * (radiusAt ? radiusAt(cr, a) : rad);
+      const px = cx + Math.cos(a) * r;
+      const pz = cz + Math.sin(a) * r;
+      if (s === 0) ctx.moveTo(px, pz);
+      else ctx.lineTo(px, pz);
+    }
+    ctx.closePath();
+  }
+  ctx.clip('evenodd');
+}
+
 export function paintImpactScars3D(ctx, craters, radiusAt, noise) {
+  // Rasterise at atlas resolution. Multiplication preserves the existing wear,
+  // joints and lane paint. No readback or overdraw of the exposed aggregate.
+  const tr = ctx.getTransform();
+  const mask = document.createElement('canvas');
+  const brush = mask.getContext('2d');
+  const smooth = (lo, hi, x) => {
+    const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
+    return t * t * (3 - 2 * t);
+  };
   ctx.save();
-  for (const [i,cr] of craters.entries()) {
-    const {cx,cz,rad}=cr;
-    const g=ctx.createRadialGradient(cx,cz,0,cx,cz,rad*1.6);
-    for (const [stop,tone] of [[0,'35,31,25,1'],[.30,'58,53,44,1'],[.49,'80,74,63,.98'],
-                             [.61,'54,49,41,.83'],[.76,'46,42,36,.51'],[1,'41,38,33,0']]) {
-      g.addColorStop(stop,'rgba('+tone+')');
-    }
-    ctx.fillStyle=g;
-    ctx.fillRect(cx-2*rad,cz-2*rad,4*rad,4*rad);
-    for(let j=0;j<12;j++){
-      const a=(j+noise(i,j,515))*.523599, r=radiusAt(cr,a);
-      const len=.24+.65*noise(i,j,501);
-      ctx.beginPath();
-      for(let k=0;k<7;k++) {
-        const d=.82*r+len*k/6, offset=(noise(j,k,511)-.5)*.11;
-        ctx.lineTo(cx+Math.cos(a)*d-Math.sin(a)*offset,cz+Math.sin(a)*d+Math.cos(a)*offset);
+  ctx.resetTransform();
+  ctx.globalCompositeOperation = 'multiply';
+  for (const [i, cr] of craters.entries()) {
+    const reach = 2.35 * Math.max(cr.rad, ...cr.polyRadii);
+    const x0 = Math.floor((cr.cx - reach) * tr.a + tr.e);
+    const z0 = Math.floor((cr.cz - reach) * tr.d + tr.f);
+    mask.width = Math.ceil(2 * reach * tr.a) + 2;
+    mask.height = Math.ceil(2 * reach * tr.d) + 2;
+    const img = brush.createImageData(mask.width, mask.height);
+    for (let j = 0; j < mask.height; j++) {
+      const dz = (z0 + j + 0.5 - tr.f) / tr.d - cr.cz;
+      for (let k = 0; k < mask.width; k++) {
+        const dx = (x0 + k + 0.5 - tr.e) / tr.a - cr.cx;
+        const a = Math.atan2(dz, dx);
+        const r = Math.hypot(dx, dz) / radiusAt(cr, a);
+        if (r < 1 || r >= 2.35) continue;
+        const phi = a - cr.blastDir + 0.08 * Math.sin(5 * r + i);
+        const plume = 0.5 + 0.30 * Math.cos(3 * phi) + 0.20 * Math.sin(7 * phi + i);
+        const grain = 0.96 + 0.08 * noise(k, j, 611 + i);
+        const fade = 0.74 * smooth(1.44 + 0.54 * plume, 2.35, r) + 0.26 * smooth(2.12, 2.35, r);
+        const opacity = smooth(1, 1.04, r) * (1 - fade);
+        const p = (j * mask.width + k) * 4;
+        img.data[p] = 132;
+        img.data[p + 1] = 113;
+        img.data[p + 2] = 94;
+        img.data[p + 3] = 255 * opacity * grain * (0.44 + 0.29 * plume);
       }
-      ctx.lineWidth=.017+.021*noise(i,j,513);
-      ctx.strokeStyle='rgba(23,22,20,.78)';
-      ctx.stroke();
     }
-    for(let k=0;k<330;k++){
-      const a=6.283*noise(i,k,527), r=radiusAt(cr,a)*(.28+1.14*noise(i,k,531));
-      const size=.012+.038*noise(i,k,543);
-      ctx.fillStyle=k%3 ? 'rgba(28,27,25,.53)' : 'rgba(156,152,143,.51)';
-      ctx.fillRect(cx+r*Math.cos(a),cz+r*Math.sin(a),size,size*.73);
-    }
+    brush.putImageData(img, 0, 0);
+    ctx.drawImage(mask, x0, z0);
   }
   ctx.restore();
 }
 
 // Crossings and stop lines are baked after the kerbs. Bars share the same
 // dimensions, paint and chips on the avenue and both angled approaches.
-export function paintJunctions3D(ctx, noise, roads) {
+export function paintJunctions3D(ctx, noise, roads, craters = [], radiusAt = null) {
   ctx.save();
+  clipRoadPaint3D(ctx, craters, radiusAt);
   const stripe = (x,z,w,h,i) => {
     ctx.fillStyle='rgba(158,146,125,.86)';
     ctx.fillRect(x,z,w,h);
@@ -203,7 +237,8 @@ export function paintJunctions3D(ctx, noise, roads) {
     for (let i=0;i<n;i++) stripe(x-w,z+(i-(n-1)*.5)*.624-.15,2*w,.30,10+i);
   };
   for (const x of roads.crossings) cross(x,23.26,8);
-  for (const x of roads.northCrossings) cross(x,northAxis,11);
+  // Keep the southernmost bar inside the 7.66 m kerb.
+  for (const x of roads.northCrossings) cross(x,northAxis+1.20,8);
   const mouth = (x,z,angle) => {
     ctx.save();
     ctx.translate(x,z);

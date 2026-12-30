@@ -14,17 +14,86 @@
 //      instant non-blocking cancel on ANY click or Space!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getTile, getElevation, isInBounds, getAliveUnits } from '../core/state.js?v=7e041e77d854';
-import { UNIT_TYPES } from '../core/config.js?v=7e041e77d854';
-import { computePassageTightness } from '../core/map.js?v=7e041e77d854';
-import { TILE_WORLD_SIZE, clamp, tileToWorld3D } from './engine3d/math3d.js?v=7e041e77d854';
-import { getBuildingGarrisonAnchor3D } from './engine3d/terrain3dMeshes.js?v=7e041e77d854';
+import { getTile, getElevation, isInBounds, getAliveUnits } from '../core/state.js?v=49d87ed6eef8';
+import { UNIT_TYPES } from '../core/config.js?v=49d87ed6eef8';
+import { getRoomInteriorBounds3D, ROOM_FLOOR_Y } from './engine3d/terrain3dMeshes.js?v=49d87ed6eef8';
+import { computePassageTightness, getCellPortal } from '../core/map.js?v=49d87ed6eef8';
+import { TILE_WORLD_SIZE, clamp, tileToWorld3D } from './engine3d/math3d.js?v=49d87ed6eef8';
+import { getBuildingGarrisonAnchor3D } from './engine3d/terrain3dMeshes.js?v=49d87ed6eef8';
 
 export const MOVE_CAM_MODES = ['mini_film', 'assault_only', 'hq'];
 
 const URBAN_WALL_TYPES = new Set(['building', 'urban_block']);
 const HEAVY_COVER_TYPES = new Set(['ruins', 'bunker']);
 const SOFT_COVER_TYPES = new Set(['crater', 'trench', 'forest']);
+
+// Fit the whole formation before assigning soldiers. A corner impact leaves
+// less than a quadrant of the real lip in the cell, so slide the arc's pivot
+// inwards and score its four contacts against the actual fractured contour.
+export function planCraterSquadSlots(cr, radiusAt) {
+  const cx = (cr.gx + 0.5) * TILE_WORLD_SIZE, cz = (cr.gy + 0.5) * TILE_WORLD_SIZE;
+  const dx = cx - cr.cx, dz = cz - cr.cz;
+  const heading = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dz, dx) : Math.PI / 2;
+  const trial = new Float64Array(8);
+  const best = new Float32Array(8);
+  let lowest = Infinity;
+  for (const span of [130, 145, 120, 150]) {
+    for (const turn of [0, -8, 8, -16, 16, -26, 26]) {
+      const yaw = heading + turn * Math.PI / 180;
+      const ux = Math.cos(yaw), uz = Math.sin(yaw);
+      for (const offset of [0.52, 0.40, 0.62, 0.72, 0.80, 0.26, 0.12, 0]) {
+        for (const radius of [0.74, 0.78, 0.83, 0.68, 0.89, 0.94, 1.04, 1.12]) {
+          let score = Math.abs(turn) * 0.001;
+          for (let j = 0; j < 4; j++) {
+            const angle = yaw + (j - 1.5) * span * Math.PI / 540;
+            const x = clamp(Math.cos(angle) * radius - ux * offset, -0.645, 0.645);
+            const z = clamp(Math.sin(angle) * radius - uz * offset, -0.645, 0.645);
+            const r = Math.hypot(dx + x, dz + z) / radiusAt(cr, Math.atan2(dz + z, dx + x));
+            score += (r - 0.94) ** 2 + 60 * Math.max(0, 0.70 - r, r - 1.10) ** 2;
+            for (let b = 0; b < 2 * j; b += 2) {
+              const d = Math.hypot(x - trial[b], z - trial[b + 1]);
+              if (d < 0.515) score = Infinity;
+              else score -= 0.075 * d;
+            }
+            trial[2 * j] = x;
+            trial[2 * j + 1] = z;
+          }
+          if (score >= lowest) continue;
+          lowest = score;
+          // Keep the first pair central when the squad loses a flanker.
+          for (let j = 0; j < 4; j++) {
+            const slot = [2, 0, 1, 3][j];
+            best[2 * slot] = cx + trial[2 * j];
+            best[2 * slot + 1] = cz + trial[2 * j + 1];
+          }
+        }
+      }
+    }
+  }
+  // Individual notches can put a contact just beyond the crest. Refine the
+  // flanks first, keeping every already accepted pair at least 51 cm apart.
+  for (const j of [4, 6, 0, 2]) {
+    const x0 = best[j], z0 = best[j + 1];
+    let cost = Infinity;
+    for (let ix = -5; ix <= 5; ix++) for (let iz = -5; iz <= 5; iz++) {
+      const x = x0 + ix * 0.02, z = z0 + iz * 0.02;
+      if (Math.max(Math.abs(x - cx), Math.abs(z - cz)) > 0.651) continue;
+      let nearest = Infinity;
+      for (let b = 0; b < 8; b += 2) {
+        if (j !== b) nearest = Math.min(nearest, Math.hypot(x - best[b], z - best[b + 1]));
+      }
+      if (nearest < 0.51) continue;
+      const r = Math.hypot(x - cr.cx, z - cr.cz) / radiusAt(cr, Math.atan2(z - cr.cz, x - cr.cx));
+      const penalty = (r - 0.94) ** 2 + 0.0007 * (ix * ix + iz * iz);
+      if (penalty < cost) {
+        best[j] = x;
+        best[j + 1] = z;
+        cost = penalty;
+      }
+    }
+  }
+  return best;
+}
 
 function shortestAngleDiff(target, current) {
   let d = target - current;
@@ -318,7 +387,12 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
   const destTile = state ? getTile(state, lastPt.x, lastPt.y) : null;
   const destType = destTile?.type || 'grass';
 
-  const isFoot = chassis === 'foot';
+  const isFoot = chassis === 'foot' || chassis === 'uav_crew';
+  const interiorFloorY = Number.isFinite(opts.interiorFloorY) ? opts.interiorFloorY : 0.414;
+  const sampleGY = typeof opts.sampleGroundY === 'function' ? opts.sampleGroundY : null;
+  const evalOutdoorGroundY = (wxSample, wzSample, fallbackWy) =>
+    sampleGY ? sampleGY(wxSample, wzSample) : fallbackWy;
+  const reverseGear = Boolean(opts.reverseGear || unit?.reverseGear);
   const isStrictCenterVehicle = Boolean(
     chassis === 'tracked' ||
     chassis === 'wheeled' ||
@@ -327,16 +401,29 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
   // ALL ground units (vehicles AND infantry/stormtroopers) follow strict tile-center waypoints along passable streets/courtyards
   // so Catmull-Rom corner-cutting or wall-hug offsets NEVER drag squads through building geometry!
   const isStrictCenterWaypoints = isStrictCenterVehicle || isFoot;
-  const isAssaultEntry = isFoot && (destType === 'building' || destType === 'urban_block');
+  // A move ending in another room must not trigger the exterior window dive.
+  const destRoom = isFoot && getRoomInteriorBounds3D(state,lastPt.x,lastPt.y);
+  const lastEdge = destRoom && getCellPortal(state,lastPt.x,lastPt.y,prevPt.x,prevPt.y);
+  const isAssaultEntry = isFoot && (destType === 'building' || destType === 'urban_block') &&
+    (!destRoom || (Boolean(lastEdge) && chassis !== 'uav_crew'));
   const isTrenchEntry = isFoot && (destType === 'trench' || destType === 'bunker');
   const startInBuilding = isFoot && firstTile && (firstTile.type === 'building' || firstTile.type === 'urban_block');
 
   const controlPoints = [];
+  const portalsUsed = [];
+  let vehicleBypassCount = 0;
   let maxCoverShift = 0;
   let isDangerRoute = false;
   let crossesExposedStreet = false;
   let cornerPieCount = 0;
   let primaryEnemy = null;
+
+  const isOpenLateralCell = (wxTest, wzTest) => {
+    const cgx = Math.floor(wxTest / TILE_WORLD_SIZE);
+    const cgy = Math.floor(wzTest / TILE_WORLD_SIZE);
+    const ct = state ? getTile(state, cgx, cgy) : null;
+    return Boolean(ct && !URBAN_WALL_TYPES.has(ct.type) && ct.type !== 'water');
+  };
 
   for (let i = 0; i < pts.length; i++) {
     const cur = pts[i];
@@ -355,19 +442,24 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     const isEnd = i === pts.length - 1;
     const tileHere = state ? getTile(state, cur.x, cur.y) : null;
     const tType = tileHere?.type || 'grass';
+    const room = isFoot && getRoomInteriorBounds3D(state,cur.x,cur.y);
+    const inBuildingRoom = Boolean(isFoot && tileHere && (tType === 'building' || tType === 'urban_block' || tileHere.buildingId));
 
     let ox = 0;
     let oz = 0;
     let coverKind = 'none';
     let coverScore = 0;
+    let allyBypassSide = 0;
 
-    if (isStart && startInBuilding) {
-      // Exiting a building: start smoothly inside the cutaway room near the doorway (0.16m instead of teleporting 0.82m outside!)
-      const edx = next.x - cur.x;
-      const edz = next.y - cur.y;
-      const eL = Math.hypot(edx, edz) || 1;
-      ox = (edx / eL) * 0.16;
-      oz = (edz / eL) * 0.16;
+    if (inBuildingRoom && !(isEnd && isAssaultEntry && !startInBuilding && pts.length === 2 && !getCellPortal(state, cur.x, cur.y, prev.x, prev.y))) {
+      ox = room ? room.cx-baseWx : 0;
+      oz = room ? room.cz-baseWz : 0;
+      coverKind = isStart ? 'door_exit' : (isEnd ? 'interior_room' : 'room_transit');
+      coverScore = 1.0;
+    } else if (isStart && startInBuilding) {
+      // Exiting a building: start inside the cutaway room before stepping through STREET_PORTALS
+      ox = 0;
+      oz = 0;
       coverKind = 'door_exit';
     } else if (isEnd && isAssaultEntry) {
       // Stopping at a building/ruin: spline ends right at the outer breach facade (stack-up point!)
@@ -381,28 +473,38 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       coverScore = 1.0;
     } else if (isStrictCenterWaypoints) {
       // Ground vehicles & infantry follow exact tile-center waypoints with ZERO lateral/diagonal corner-cutting through building AABBs!
-      // Stage 5.15 Node 2.3 + Step 2.1 Nodes 1 & 2: For foot squads, route plain ruins through the open East pocket
-      // (clearing NW high walls, North rebar slab, South-Center low transverse partition, and SW rubble) and skirt
-      // craters with +0.25m clearance beyond the ~0.55m visual rim (0.80m total).
       ox = 0;
       oz = 0;
       if (isFoot) {
-        if (tType === 'ruins' && !tileHere?.breachedWall) {
+        // Smooth +-0.52 m lateral spline separation when infantry or UAV crew transits past a friendly vehicle/wreck
+        if (!isStart && !isEnd && state && Array.isArray(state.units)) {
+          const vehOnTile = tileHere?.hasWreck || state.units.some((vu) => {
+            if (!vu || !vu.alive || vu.uid === unit?.uid || vu.embarkedInId != null) return false;
+            if (vu.x !== cur.x || vu.y !== cur.y) return false;
+            const vd = UNIT_TYPES[vu.typeId];
+            return Boolean(vd && (vd.chassis === 'tracked' || vd.chassis === 'wheeled'));
+          });
+          if (vehOnTile) {
+            const latX = -tanZ;
+            const latZ = tanX;
+            const okP = isOpenLateralCell(baseWx + latX * 0.62, baseWz + latZ * 0.62);
+            const okN = isOpenLateralCell(baseWx - latX * 0.62, baseWz - latZ * 0.62);
+            allyBypassSide = (okP && !okN) ? 1 : (okN && !okP) ? -1 : (((unit?.uid || cur.x + cur.y) & 1) === 0 ? 1 : -1);
+            ox += latX * allyBypassSide * 0.52;
+            oz += latZ * allyBypassSide * 0.52;
+            vehicleBypassCount++;
+          }
+        }
+        if (tType === 'ruins' && !tileHere?.breachedWall && !allyBypassSide) {
           // Open courtyard entry pocket is strictly on the East side (+X), clear of all 5 internal ruin obstacles
           ox += 0.44;
           oz += 0.02;
-        } else if (tType === 'crater') {
+        } else if (tType === 'crater' && !allyBypassSide) {
           // Crater pit visual rim ~0.55m + 0.25m margin = 0.80m: skirt laterally around open side
           const latX = -tanZ;
           const latZ = tanX;
-          const pGx = Math.floor((baseWx + latX * 0.78) / TILE_WORLD_SIZE);
-          const pGy = Math.floor((baseWz + latZ * 0.78) / TILE_WORLD_SIZE);
-          const nGx = Math.floor((baseWx - latX * 0.78) / TILE_WORLD_SIZE);
-          const nGy = Math.floor((baseWz - latZ * 0.78) / TILE_WORLD_SIZE);
-          const tP = state ? getTile(state, pGx, pGy) : null;
-          const tN = state ? getTile(state, nGx, nGy) : null;
-          const okP = Boolean(tP && !URBAN_WALL_TYPES.has(tP.type) && tP.type !== 'water');
-          const okN = Boolean(tN && !URBAN_WALL_TYPES.has(tN.type) && tN.type !== 'water');
+          const okP = isOpenLateralCell(baseWx + latX * 0.78, baseWz + latZ * 0.78);
+          const okN = isOpenLateralCell(baseWx - latX * 0.78, baseWz - latZ * 0.78);
           const side = (okP && !okN) ? 1 : (okN && !okP) ? -1 : (((cur.x + cur.y) & 1) === 0 ? 1 : -1);
           ox = clamp(ox + latX * 0.76 * side, -0.78, 0.78);
           oz = clamp(oz + latZ * 0.76 * side, -0.78, 0.78);
@@ -414,13 +516,16 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
             const cdx = (baseWx + ox) - sc.x;
             const cdz = (baseWz + oz) - sc.z;
             const cd = Math.hypot(cdx, cdz);
-            if (cd < 0.84) {
+            const skirtR = isEnd
+              ? clamp((sc.rad || 0.55) * 0.86, 0.44, 0.96)
+              : clamp((sc.rad || 0.55) * 0.96, 0.52, 1.10);
+            if (cd < skirtR) {
               const latX = -tanZ;
               const latZ = tanX;
               const side = (cdx * latX + cdz * latZ) >= 0 ? 1 : -1;
-              const push = (0.84 - cd) + 0.06;
-              ox = clamp(ox + latX * side * push, -0.76, 0.76);
-              oz = clamp(oz + latZ * side * push, -0.76, 0.76);
+              const push = (skirtR - cd) + 0.04;
+              ox = clamp(ox + latX * side * push, -0.82, 0.82);
+              oz = clamp(oz + latZ * side * push, -0.82, 0.82);
             }
           }
         }
@@ -473,24 +578,34 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     }
 
     const narrowFactor = isFoot
-      ? computePassageTightness(state, cur.x, cur.y, tanX, tanZ)
+      ? Math.max(allyBypassSide ? 0.88 : 0, computePassageTightness(state, cur.x, cur.y, tanX, tanZ))
       : 0;
 
+    const cpWx = baseWx + ox;
+    const cpWz = baseWz + oz;
+    const outdoorWy = evalOutdoorGroundY(cpWx, cpWz, baseWy);
     controlPoints.push({
       gx: cur.x,
       gy: cur.y,
       baseWx,
-      baseWy,
+      baseWy: outdoorWy,
       baseWz,
-      wx: baseWx + ox,
-      wy: (isStart && startInBuilding) ? (baseWy + 0.10) : baseWy,
-      wz: baseWz + oz,
+      wx: cpWx,
+      room,
+      wy: room ? ROOM_FLOOR_Y : inBuildingRoom ? (baseWy + interiorFloorY) : outdoorWy,
+      wz: cpWz,
       ox,
       oz,
       yaw: segYaw,
-      coverKind,
+      coverKind: allyBypassSide ? 'ally_vehicle_bypass' : coverKind,
       coverScore,
       narrowFactor,
+      allyBypassSide,
+      tanX,
+      tanZ,
+      portalFunnel: 0,
+      isPortal: false,
+      inBuildingRoom,
       inDanger: danger.inDanger,
       nearFog: danger.nearFog,
       isOpenStreet,
@@ -511,16 +626,17 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       const cTile = getTile(state, cgx, cgy);
       return Boolean(cTile && !URBAN_WALL_TYPES.has(cTile.type) && cTile.type !== 'water');
     };
-    const pushBypassPt = (refCp, candWx, candWz, nextCp, kind) => {
+    const pushBypassPt = (refCp, candWx, candWz, nextCp, kind, extra = null) => {
       refined.push({
         ...refCp,
         wx: candWx,
-        wy: (refCp.wy + nextCp.wy) * 0.5,
+        wy: extra?.wy !== undefined ? extra.wy : (refCp.wy + nextCp.wy) * 0.5,
         wz: candWz,
         ox: candWx - refCp.baseWx,
         oz: candWz - refCp.baseWz,
         yaw: Math.atan2(-(nextCp.wz - candWz), nextCp.wx - candWx),
-        coverKind: kind
+        coverKind: kind,
+        ...(extra || null)
       });
       bypassWaypointCount++;
     };
@@ -530,6 +646,164 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       const tA = getTile(state, a.gx, a.gy);
       const tB = getTile(state, b.gx, b.gy);
       let inserted = false;
+
+      // 0) Exact STREET_PORTALS doorway/porch-awning/breach routing across outside <-> building edges
+      const enterPortal = getCellPortal(state, b.gx, b.gy, a.gx, a.gy);
+      const exitPortal = !enterPortal ? getCellPortal(state, a.gx, a.gy, b.gx, b.gy) : null;
+      const dx = b.gx-a.gx, dz = b.gy-a.gy;
+      const door = a.room && b.room && a.room.doors[dx ? (dx>0 ? 'E' : 'W') : (dz>0 ? 'S' : 'N')];
+      if (door && !door.exterior && Math.abs(dx)+Math.abs(dz) === 1) {
+        pushBypassPt(a,door.wx,door.wz,b,'room_door',{
+          wy:ROOM_FLOOR_Y, room:null, roomDoor:true, narrowFactor:1, portalFunnel:1,
+          isPortal:true, portalDoorWx:door.wx, portalDoorWz:door.wz, portalNx:dx, portalNz:dz
+        });
+        inserted = true;
+      } else if (enterPortal) {
+        const doorWx = b.baseWx + enterPortal.ox;
+        const doorWz = b.baseWz + enterPortal.oz;
+        const appWx = doorWx + enterPortal.dx * 0.58;
+        const appWz = doorWz + enterPortal.dy * 0.58;
+        const inWx = doorWx - enterPortal.dx * 0.34;
+        const inWz = doorWz - enterPortal.dy * 0.34;
+        const roomY = b.room ? ROOM_FLOOR_Y : b.baseWy + interiorFloorY;
+        const isTerminalEntry = (i === controlPoints.length - 2) && isAssaultEntry;
+        if (isTerminalEntry) {
+          // Run straight onto the exact porch steps (appWx, appWz); breachU then steps once across (doorWx, doorWz) into the room!
+          b.wx = appWx;
+          b.wz = appWz;
+          b.wy = a.baseWy;
+          b.ox = appWx - b.baseWx;
+          b.oz = appWz - b.baseWz;
+          b.narrowFactor = 1.0;
+          b.portalFunnel = 0.94;
+          b.isPortal = true;
+          b.portalDoorWx = doorWx;
+          b.portalDoorWz = doorWz;
+          b.portalNx = enterPortal.dx;
+          b.portalNz = enterPortal.dy;
+        } else {
+          pushBypassPt(a, appWx, appWz, b, 'portal_approach', {
+            wy: a.baseWy,
+            narrowFactor: 1.0,
+            portalFunnel: 0.90,
+            isPortal: true,
+            portalDoorWx: doorWx,
+            portalDoorWz: doorWz,
+            portalNx: enterPortal.dx,
+            portalNz: enterPortal.dy
+          });
+          pushBypassPt(b, doorWx, doorWz, b, 'portal_threshold', {
+            wy: a.baseWy + interiorFloorY * 0.62,
+            narrowFactor: 1.0,
+            portalFunnel: 1.0,
+            isPortal: true,
+            portalDoorWx: doorWx,
+            portalDoorWz: doorWz,
+            portalNx: enterPortal.dx,
+            portalNz: enterPortal.dy
+          });
+          pushBypassPt(b, inWx, inWz, b, 'portal_vestibule', {
+            wy: roomY,
+            narrowFactor: 1.0,
+            portalFunnel: 0.92,
+            isPortal: true,
+            portalDoorWx: doorWx,
+            portalDoorWz: doorWz,
+            portalNx: enterPortal.dx,
+            portalNz: enterPortal.dy
+          });
+        }
+        portalsUsed.push({
+          kind: 'enter',
+          buildingId: tB?.buildingId || null,
+          gx: b.gx,
+          gy: b.gy,
+          outsideGx: a.gx,
+          outsideGy: a.gy,
+          ox: enterPortal.ox,
+          oz: enterPortal.oz,
+          doorWx,
+          doorWz
+        });
+        inserted = true;
+      } else if (exitPortal) {
+        const doorWx = a.baseWx + exitPortal.ox;
+        const doorWz = a.baseWz + exitPortal.oz;
+        const inWx = doorWx - exitPortal.dx * 0.34;
+        const inWz = doorWz - exitPortal.dy * 0.34;
+        const appWx = doorWx + exitPortal.dx * 0.58;
+        const appWz = doorWz + exitPortal.dy * 0.58;
+        const roomY = a.room ? ROOM_FLOOR_Y : a.baseWy + interiorFloorY;
+        pushBypassPt(a, inWx, inWz, b, 'portal_vestibule', {
+          wy: roomY,
+          narrowFactor: 1.0,
+          portalFunnel: 0.92,
+          isPortal: true,
+          portalDoorWx: doorWx,
+          portalDoorWz: doorWz,
+          portalNx: exitPortal.dx,
+          portalNz: exitPortal.dy
+        });
+        pushBypassPt(a, doorWx, doorWz, b, 'portal_threshold', {
+          wy: b.baseWy + interiorFloorY * 0.62,
+          narrowFactor: 1.0,
+          portalFunnel: 1.0,
+          isPortal: true,
+          portalDoorWx: doorWx,
+          portalDoorWz: doorWz,
+          portalNx: exitPortal.dx,
+          portalNz: exitPortal.dy
+        });
+        pushBypassPt(b, appWx, appWz, b, 'portal_approach', {
+          wy: b.baseWy,
+          narrowFactor: 1.0,
+          portalFunnel: 0.90,
+          isPortal: true,
+          portalDoorWx: doorWx,
+          portalDoorWz: doorWz,
+          portalNx: exitPortal.dx,
+          portalNz: exitPortal.dy
+        });
+        portalsUsed.push({
+          kind: 'exit',
+          buildingId: tA?.buildingId || null,
+          gx: a.gx,
+          gy: a.gy,
+          outsideGx: b.gx,
+          outsideGy: b.gy,
+          ox: exitPortal.ox,
+          oz: exitPortal.oz,
+          doorWx,
+          doorWz
+        });
+        inserted = true;
+      }
+
+      // 0b) Smooth C1 lead-in / lead-out flanking arc (+-0.52 m) around friendly vehicles on intermediate tiles
+      if (!inserted && b.allyBypassSide) {
+        const latX = -b.tanZ;
+        const latZ = b.tanX;
+        const leadWx = b.baseWx - b.tanX * 0.72 + latX * b.allyBypassSide * 0.52;
+        const leadWz = b.baseWz - b.tanZ * 0.72 + latZ * b.allyBypassSide * 0.52;
+        if (isPassableWorld(leadWx, leadWz)) {
+          pushBypassPt(b, leadWx, leadWz, b, 'ally_vehicle_lead_in', {
+            wy: b.baseWy,
+            narrowFactor: 0.88
+          });
+        }
+      }
+      if (!inserted && a.allyBypassSide) {
+        const latX = -a.tanZ;
+        const latZ = a.tanX;
+        const outWx = a.baseWx + a.tanX * 0.72 + latX * a.allyBypassSide * 0.52;
+        const outWz = a.baseWz + a.tanZ * 0.72 + latZ * a.allyBypassSide * 0.52;
+        if (isPassableWorld(outWx, outWz)) {
+          pushBypassPt(a, outWx, outWz, b, 'ally_vehicle_lead_out', {
+            wy: a.baseWy,
+            narrowFactor: 0.88
+          });
+        }
+      }
 
       // 1) Plain ruin open-entry routing from ANY closed side (North, West, or South-Center partition)
       const bPlainRuin = Boolean(tB && tB.type === 'ruins' && !tB.breachedWall);
@@ -599,7 +873,7 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
         }
       }
 
-      // 2) Mid-segment road crater skirt (+0.25m clearance beyond ~0.55m visual rim -> 0.84m bypass radius)
+      // 2) Mid-segment road crater skirt (smoothly skirts deep epicenter along crater rim/shoulder with terrain-bound wy)
       if (!inserted && cratersOpt && cratersOpt.length > 0) {
         const midX = (a.wx + b.wx) * 0.5;
         const midZ = (a.wz + b.wz) * 0.5;
@@ -611,13 +885,17 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
         for (let ci = 0; ci < cratersOpt.length; ci++) {
           const sc = cratersOpt[ci];
           if (!sc) continue;
+          const crR = Math.max(0.45, sc.rad || 0.55);
+          const bypassR = clamp(crR * 0.96, 0.54, 1.12);
           const dMid = Math.hypot(midX - sc.x, midZ - sc.z);
-          if (dMid < 0.78) {
+          if (dMid < bypassR * 0.95) {
             const side = ((midX - sc.x) * latX + (midZ - sc.z) * latZ) >= 0 ? 1 : -1;
-            const candWx = sc.x + latX * side * 0.84;
-            const candWz = sc.z + latZ * side * 0.84;
+            const candWx = sc.x + latX * side * bypassR;
+            const candWz = sc.z + latZ * side * bypassR;
             if (isPassableWorld(candWx, candWz)) {
-              pushBypassPt(b, candWx, candWz, b, 'crater_bypass');
+              pushBypassPt(b, candWx, candWz, b, 'crater_bypass', {
+                wy: evalOutdoorGroundY(candWx, candWz, (a.wy + b.wy) * 0.5)
+              });
               break;
             }
           }
@@ -646,8 +924,9 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
   let entryFacade = null;
   if (isAssaultEntry) {
     const [bWx, bWy, bWz] = tileToWorld3D(lastPt.x, lastPt.y, state ? getElevation(state, lastPt.x, lastPt.y) : 0);
-    const adx = prevPt.x - lastPt.x;
-    const adz = prevPt.y - lastPt.y;
+    const destPortal = state ? getCellPortal(state, lastPt.x, lastPt.y, prevPt.x, prevPt.y) : null;
+    const adx = destPortal ? destPortal.dx : (prevPt.x - lastPt.x);
+    const adz = destPortal ? destPortal.dy : (prevPt.y - lastPt.y);
     // Snap facade normal to dominant cardinal face of the rectangular building block
     let nx = 0, nz = 0;
     if (Math.abs(adx) >= Math.abs(adz)) {
@@ -658,17 +937,22 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     const tx = -nz;
     const tz = nx;
     const wallDist = destType === 'ruins' ? 0.44 : 0.70;
+    const doorWxExact = destPortal ? (bWx + destPortal.ox) : (bWx + nx * wallDist);
+    const doorWzExact = destPortal ? (bWz + destPortal.oz) : (bWz + nz * wallDist);
     const garAnchor = destTile ? getBuildingGarrisonAnchor3D(destTile, lastPt.x, lastPt.y) : { y: 1.8 };
     entryFacade = {
       gx: lastPt.x,
       gy: lastPt.y,
       isRuins: destType === 'ruins',
+      hasExactPortal: Boolean(destPortal),
+      portalOx: destPortal ? destPortal.ox : (nx * wallDist),
+      portalOz: destPortal ? destPortal.oz : (nz * wallDist),
       bldgWx: bWx,
       bldgWy: bWy,
       bldgWz: bWz,
-      doorWx: bWx + nx * wallDist,
-      doorWy: bWy + 0.02,
-      doorWz: bWz + nz * wallDist,
+      doorWx: doorWxExact,
+      doorWy: bWy + 0.04,
+      doorWz: doorWzExact,
       nx,
       nz,
       tx,
@@ -687,8 +971,11 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     typeId,
     chassis,
     team,
+    reverseGear,
     strictCenterWaypoints: isStrictCenterWaypoints,
     bypassWaypointCount,
+    portalsUsed,
+    vehicleBypassCount,
     tilePath: pts,
     controlPoints,
     totalWorldLen: Math.max(0.01, totalWorldLen),
@@ -761,6 +1048,10 @@ export function sampleSplinePoint(plan, uT) {
   const nf1 = typeof p1.narrowFactor === 'number' ? p1.narrowFactor : 0;
   const nf2 = typeof p2.narrowFactor === 'number' ? p2.narrowFactor : 0;
   const narrowFactor = nf1 + (nf2 - nf1) * localT;
+  const pf1 = typeof p1.portalFunnel === 'number' ? p1.portalFunnel : 0;
+  const pf2 = typeof p2.portalFunnel === 'number' ? p2.portalFunnel : 0;
+  const portalFunnel = pf1 + (pf2 - pf1) * localT;
+  const portalRef = p2.isPortal ? p2 : (p1.isPortal ? p1 : null);
 
   return {
     wx,
@@ -768,8 +1059,16 @@ export function sampleSplinePoint(plan, uT) {
     wz,
     yaw,
     segIdx: idx,
+    roomDoor: Boolean(portalRef?.roomDoor),
+    room: p1.room || p2.room || null,
     localT,
     narrowFactor,
+    portalFunnel,
+    isPortal: Boolean(portalRef),
+    portalDoorWx: portalRef?.portalDoorWx ?? NaN,
+    portalDoorWz: portalRef?.portalDoorWz ?? NaN,
+    portalNx: portalRef?.portalNx ?? 0,
+    portalNz: portalRef?.portalNz ?? 0,
     inDanger: Boolean(p1.inDanger || p2.inDanger),
     isOpenStreet: Boolean(p1.isOpenStreet || p2.isOpenStreet),
     cornerPieYaw: pieYaw
@@ -791,6 +1090,7 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
   const hasBreach = plan.isAssaultEntry && Boolean(plan.entryFacade);
   const isCutawayEntry = Boolean(opts?.cutawayEntry);
   const interiorFloorH = typeof opts?.interiorFloorY === 'number' ? opts.interiorFloorY : 0.10;
+  const sampleGY = typeof opts?.sampleGroundY === 'function' ? opts.sampleGroundY : null;
   const hasTrench = plan.isTrenchEntry;
 
   const marchPortion = hasBreach ? 0.72 : hasTrench ? 0.80 : 1.0;
@@ -920,7 +1220,17 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       ? clamp(trailDist / Math.max(0.85, plan.totalWorldLen), 0, 0.14)
       : 0;
     const rawSoldierU = clamp(staggeredMarchU - arcTrailU, 0, 1);
-    const soldierMarchU = mapContinuousRunU(rawSoldierU);
+    let soldierMarchU = mapContinuousRunU(rawSoldierU);
+    // Walk in single file between the two room centres. A smooth time offset
+    // vanishes at both ends and stays monotone even for the last soldier.
+    const cps = plan.controlPoints, segments = cps.length-1;
+    const seg = Math.min(segments-1, Math.floor(soldierMarchU*segments));
+    const door = cps[seg]?.roomDoor ? seg : cps[seg+1]?.roomDoor ? seg+1 : -1;
+    if (door > 0) {
+      const progress = (soldierMarchU*segments-door+1)*.5;
+      const lead = clamp(((soldierCount-1)*.5-idx)*.15,-.27,.27);
+      soldierMarchU += 2*lead*Math.sin(Math.PI*progress)/segments;
+    }
     const isSprinting = postSignalU > (staggerU + 0.002) && rawSoldierU < 0.998;
 
     // Stage 5.16c Node 3.2: Restrained tactical acceleration lean, subtle brake settle, and smooth cover-exit arc!
@@ -953,16 +1263,18 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       : 0;
     const latOpenBase = openLatSlots[idx] || 0;
     const latOpen = latOpenBase + ((arriveLatSlots[idx] ?? latOpenBase) - latOpenBase) * arriveUnfold;
-    const lat = latOpen * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend + exitArcLat + organicWeave;
+    const portalTighten = 1.0 - 0.80 * clamp(sp.portalFunnel || 0, 0, 1);
+    const lat = (latOpen * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend + exitArcLat + organicWeave) * portalTighten;
+    const alongScaled = along * (1.0 - 0.45 * clamp(sp.portalFunnel || 0, 0, 1));
 
-    let wx = sp.wx + fwdX * along + rightX * lat;
-    let wy = sp.wy + exitArcEnv * 0.020;
-    let wz = sp.wz + fwdZ * along + rightZ * lat;
+    let wx = sp.wx + fwdX * alongScaled + rightX * lat;
+    let wy = sp.wy + exitArcEnv * 0.020 * portalTighten;
+    let wz = sp.wz + fwdZ * alongScaled + rightZ * lat;
     let yaw = sp.yaw;
     // Stage 5.16h Node 1: Smoothly blend out of exact pre-march standing slots (0.000m start teleport!)
     // into parallel two-flank staggered running lanes, then ease directly into final dispersed cell slots (0.000m finish snap!).
-    if (startSlotsOpt && idx * 2 + 1 < startSlotsOpt.length) {
-      const launchK = smoothstep01(clamp(soldierMarchU / 0.24, 0, 1));
+    if (startSlotsOpt && idx * 2 + 1 < startSlotsOpt.length && (sp.portalFunnel || 0) < 0.45) {
+      const launchK = smoothstep01(clamp(soldierMarchU / 0.20, 0, 1));
       if (launchK < 0.999) {
         const stWx = startSlotsOpt[idx * 2];
         const stWz = startSlotsOpt[idx * 2 + 1];
@@ -999,6 +1311,9 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
           yaw = lerpAngle(yaw, destYawOpt, yawDockK);
         }
       }
+    }
+    if (sampleGY && !sp.room && !sp.roomDoor && !sp.inBuildingRoom && (sp.portalFunnel || 0) < 0.25 && !(hasBreach && breachU > 0)) {
+      wy = sampleGY(wx, wz) + exitArcEnv * 0.020 * portalTighten;
     }
     let pitch = 0; // rz in rig local (+X forward -> negative rz leans chest forward!)
     let roll = 0;
@@ -1037,14 +1352,17 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
           [-0.30, -0.02]
         ];
         const rs = roomSlots[idx % roomSlots.length];
-        const entryStep = smoothstep01(clamp((breachU - idx * 0.055) / 0.72, 0, 1));
-        const doorWx = f.doorWx + f.tx * (rs[1] * 0.35);
-        const doorWz = f.doorWz + f.tz * (rs[1] * 0.35);
-        const doorWy = f.bldgWy + 0.03;
-        const roomWx = f.bldgWx + rs[0];
-        const roomWz = f.bldgWz + rs[1];
-        const roomWy = f.bldgWy + interiorFloorH;
-        const toDoor = smoothstep01(clamp(breachU / 0.26, 0, 1));
+        const entryStart = .30 + idx * .045;
+        const entryStep = smoothstep01(clamp((breachU-entryStart) / Math.min(.58,1-entryStart), 0, 1));
+        const doorWx = f.doorWx + f.tx * (rs[1] * 0.18);
+        const doorWz = f.doorWz + f.tz * (rs[1] * 0.18);
+        const doorWy = plan.controlPoints.at(-1).room ? ROOM_FLOOR_Y : f.bldgWy + 0.04;
+        const room = plan.controlPoints.at(-1).room;
+        const slot = room?.slots[idx];
+        const roomWx = slot?.wx ?? (f.bldgWx + rs[0]);
+        const roomWz = slot?.wz ?? (f.bldgWz + rs[1]);
+        const roomWy = room ? ROOM_FLOOR_Y : f.bldgWy + interiorFloorH;
+        const toDoor = smoothstep01(clamp(breachU / 0.32, 0, 1));
         const mx = wx + (doorWx - wx) * toDoor;
         const my = wy + (doorWy - wy) * toDoor;
         const mz = wz + (doorWz - wz) * toDoor;
@@ -1107,8 +1425,19 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       }
     }
 
+    // Fold each file into the doorway and spread back into the next room.
+    // Each soldier has his own staggered sample, including on multi-room turns.
+    if (sp.roomDoor && sp.room) {
+      const r = sp.room, slot = r.slots[idx % r.slots.length];
+      const spread = 1-smoothstep01(clamp(sp.portalFunnel/.74,0,1));
+      wx = sp.wx + (slot.wx-r.cx)*spread;
+      wz = sp.wz + (slot.wz-r.cz)*spread;
+      wy = r.floorY;
+    }
+
     poses.push({
       soldierIdx: idx,
+      roomDoor: sp.roomDoor,
       wx,
       wy,
       wz,
@@ -1125,6 +1454,9 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       brakeRecoilK,
       exitArcEnv,
       columnFactor: colBlend,
+      isPortal: Boolean(sp.isPortal || (sp.portalFunnel || 0) > 0.20 || (hasBreach && breachU > 0)),
+      portalDoorWx: hasBreach && breachU > 0 ? plan.entryFacade.doorWx : sp.portalDoorWx,
+      portalDoorWz: hasBreach && breachU > 0 ? plan.entryFacade.doorWz : sp.portalDoorWz,
       stateTag
     });
   }
@@ -1258,12 +1590,16 @@ function easeInOutQuad01(t) {
  *  - Consecutive collinear segments (<= 12°) merge into one continuous straight drive at ~1045 ms per 2.0m cell (~1.91 m/s)
  *    with smooth inertial acceleration and heavy braking pitch nod on arrival.
  */
-export function buildVehiclePiecewiseSchedule(plan, startHullYaw = null) {
+export function buildVehiclePiecewiseSchedule(plan, startHullYaw = null, opts = null) {
   const cps = plan?.controlPoints || [];
+  const reverseGear = Boolean(opts?.reverseGear || plan?.reverseGear);
+  const vehTimeScale = Math.max(1.0, Number(opts?.vehTimeScale) || 1.42);
+  if (plan && reverseGear) plan.reverseGear = true;
   if (cps.length < 2) {
     const p0 = cps[0] || { wx: 0, wy: 0, wz: 0, yaw: 0 };
     const y0 = Number.isFinite(startHullYaw) ? startHullYaw : (p0.yaw || 0);
     const schedSingle = {
+      reverseGear,
       phases: [{
         kind: 'settle',
         t0Ms: 0,
@@ -1282,7 +1618,7 @@ export function buildVehiclePiecewiseSchedule(plan, startHullYaw = null) {
     return schedSingle;
   }
 
-  // Build non-degenerate segments
+  // Build non-degenerate segments (in Reverse Gear, hull faces opposite to travel velocity: frontal armor toward threat!)
   const rawSegs = [];
   for (let i = 0; i < cps.length - 1; i++) {
     const a = cps[i];
@@ -1291,11 +1627,14 @@ export function buildVehiclePiecewiseSchedule(plan, startHullYaw = null) {
     const dz = b.wz - a.wz;
     const len = Math.hypot(dx, dz);
     if (len < 1e-4) continue;
+    const travelYaw = Math.atan2(-dz, dx);
+    const hullSegYaw = reverseGear ? shortestAngleDiff(travelYaw + Math.PI, 0) : travelYaw;
     rawSegs.push({
       ax: a.wx, ay: a.wy, az: a.wz,
       bx: b.wx, by: b.wy, bz: b.wz,
       len,
-      yaw: Math.atan2(-dz, dx),
+      travelYaw,
+      yaw: hullSegYaw,
       cornerPieYaw: b.cornerPieYaw !== null ? b.cornerPieYaw : a.cornerPieYaw
     });
   }
@@ -1358,12 +1697,14 @@ export function buildVehiclePiecewiseSchedule(plan, startHullYaw = null) {
     const turnDiff = shortestAngleDiff(run.startYaw, curHeading);
     const turnAbsDeg = Math.abs(turnDiff) * (180.0 / Math.PI);
 
-    // 1) In-place hull pivot whenever heading change > 12° (or > 5° before rolling so error is strictly <= 5°!)
-    if (turnAbsDeg > 5.0) {
-      // ~185 deg/s nominal angular velocity, clamped cleanly inside 220..360 ms for tactical turns (up to 420 ms for 180° reversal)
-      const pivotDurMs = turnAbsDeg > 135
-        ? Math.round(clamp((turnAbsDeg / 195.0) * 1000, 320, 420))
-        : Math.round(clamp(195 + (turnAbsDeg / 90.0) * 145, 220, 360));
+    // 1) In-place hull pivot whenever heading change > 5° (in Reverse Gear, keep exact threat-facing hullYaw on straight/slight reverse without flipping 180°!)
+    if (reverseGear && turnAbsDeg <= 38.0) {
+      for (let si = 0; si < run.segs.length; si++) run.segs[si].yaw = curHeading;
+      run.startYaw = curHeading;
+      run.endYaw = curHeading;
+    } else if (turnAbsDeg > 5.0) {
+      // Smooth ~170 deg/s real-time angular velocity (scaled by vehTimeScale so frame delta is strictly <= 22 deg!)
+      const pivotDurMs = Math.round(clamp((turnAbsDeg / 170.0) * 1000 * 1.28 * vehTimeScale, 240, 1950));
       phases.push({
         kind: 'pivot',
         t0Ms: tCursorMs,
@@ -1420,6 +1761,7 @@ export function buildVehiclePiecewiseSchedule(plan, startHullYaw = null) {
   tCursorMs += settleDurMs;
 
   const schedule = {
+    reverseGear,
     phases,
     totalDurationMs: Math.max(600, tCursorMs),
     driveDurationMs: totalDriveMs,
@@ -1516,7 +1858,9 @@ export function computeVehicleStoryKinematics(plan, fullU, dtSec, timeSec, curYa
     wz = seg.az + (seg.bz - seg.az) * segU;
     hullYaw = seg.yaw; // Strictly aligned with velocity vector (0.00° side-slip!)
 
-    if (isCombatTurret) {
+    const isRev = Boolean(sched.reverseGear || plan?.reverseGear);
+    const pitchDir = isRev ? -1 : 1;
+    if (isCombatTurret && !isRev) {
       if (typeId !== 'tnk' && seg.cornerPieYaw !== null) {
         turretWorldYaw = seg.cornerPieYaw;
       } else if (typeId === 'apc') {
@@ -1528,11 +1872,11 @@ export function computeVehicleStoryKinematics(plan, fullU, dtSec, timeSec, curYa
 
     if (ph.isFirstDrive && localT < aFrac * 1.25) {
       const lp = Math.sin(clamp(localT / Math.max(0.05, aFrac * 1.25), 0, 1) * Math.PI);
-      pitch = lp * (isHeavyTrack ? 0.072 : 0.048);
+      pitch = pitchDir * lp * (isHeavyTrack ? 0.068 : 0.045);
       emitBlackDiesel = true;
     } else if (localT > 1.0 - dFrac) {
       const bp = clamp((localT - (1.0 - dFrac)) / Math.max(0.05, dFrac), 0, 1);
-      pitch = -Math.sin(bp * Math.PI * 0.5) * (isHeavyTrack ? 0.052 : 0.036);
+      pitch = -pitchDir * Math.sin(bp * Math.PI * 0.5) * (isHeavyTrack ? 0.048 : 0.034);
     } else if (isSupportTruck) {
       pitch = Math.sin(timeSec * 7.4) * 0.024;
       roll = Math.sin(timeSec * 5.2) * 0.048;

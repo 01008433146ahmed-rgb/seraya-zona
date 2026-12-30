@@ -12,7 +12,7 @@
 //   - Strict dispose() lifecycle (zero leaked geometries/textures across reloads)
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../vendor/three/three.module.min.js?v=7e041e77d854';
+import * as THREE from '../../vendor/three/three.module.min.js?v=49d87ed6eef8';
 import {
   BatchedRenderer,
   ParticleSystem,
@@ -33,7 +33,7 @@ import {
   RenderMode,
   Vector3 as QVec3,
   Vector4 as QVec4
-} from '../../vendor/three-quarks/three.quarks.bundle.mjs?v=7e041e77d854';
+} from '../../vendor/three-quarks/three.quarks.bundle.mjs?v=49d87ed6eef8';
 
 function makeMulberry32(seed) {
   let a = (seed >>> 0) || 1;

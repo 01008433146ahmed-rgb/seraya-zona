@@ -24,7 +24,7 @@ import {
   unitHasThermal,
   BAKHMUT_TACTICAL_V2,
   isBakhmutTacticalV2
-} from './config.js?v=7e041e77d854';
+} from './config.js?v=49d87ed6eef8';
 import {
   nextRand,
   nextRandInt,
@@ -37,9 +37,9 @@ import {
   addSummaryEvent,
   evaluateSecondaryObjective,
   observeSector
-} from './state.js?v=7e041e77d854';
-import { MapEngine } from './map.js?v=7e041e77d854';
-import { UnitManager } from './units.js?v=7e041e77d854';
+} from './state.js?v=49d87ed6eef8';
+import { MapEngine } from './map.js?v=49d87ed6eef8';
+import { UnitManager } from './units.js?v=49d87ed6eef8';
 
 function getUid(unit) {
   return unit ? (unit.uid ?? unit.id) : null;
@@ -175,7 +175,7 @@ export function isEnemyKnownToTeam(state, team, enemy, allowRer = false) {
 
 export function unitBypassesLos(unitType) {
   if (!unitType) return false;
-  if (unitType.id === 'fpv' || unitType.id === 'fpv_fiber') return true;
+  if (unitType.id === 'mor' || unitType.id === 'fpv' || unitType.id === 'fpv_fiber') return true;
   if (unitType.abilities?.includes('indirect') || unitType.abilities?.includes('drone')) return true;
   if (unitType.chassis === 'air_low' || unitType.chassis === 'air_high') return true;
   if (unitType.category === 'drone' && unitType.chassis !== 'naval') return true;
@@ -455,31 +455,10 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
 
     // Permanent Battlefield Memory: destroyed armored/wheeled vehicles leave charred persistent wrecks
     // until match end, smoking continuously & providing +15% cover bonus to infantry on this tile!
-    const deadChassis = targetType?.chassis || 'foot';
-    if (deadChassis === 'tracked' || deadChassis === 'wheeled') {
-      if (!Array.isArray(state.wrecks)) state.wrecks = [];
-      const wreckTile = getTile(state, target.x, target.y);
-      const alreadyHas = state.wrecks.some((w) => w && w.x === target.x && w.y === target.y);
-      if (!alreadyHas && wreckTile && wreckTile.type !== 'water') {
-        const defaultYaw = target.team === 'player' ? Math.PI * 0.5 : -Math.PI * 0.5;
-        const inheritedYaw = Number.isFinite(target.facingYaw) ? target.facingYaw : defaultYaw;
-        state.wrecks.push({
-          id: `wreck_${targetUid}_t${state.turn}`,
-          unitId: targetUid,
-          typeId: target.typeId,
-          faction: target.faction || (target.team === 'player' ? state.playerFaction : state.aiFaction),
-          x: target.x,
-          y: target.y,
-          yaw: inheritedYaw,
-          turretOff: Boolean(
-            (target.typeId === 'tnk' || target.typeId === 'apc') &&
-            (warheadDef?.id === 'top_attack' || amount >= 45)
-          )
-        });
-        wreckTile.hasWreck = true;
-        wreckTile.scorched = true;
-      }
-    }
+    UnitManager.leaveVehicleWreck(state, target, Boolean(
+      (target.typeId === 'tnk' || target.typeId === 'apc') &&
+      (warheadDef?.id === 'top_attack' || amount >= 45)
+    ));
 
     if (Array.isArray(target.cargoIds) && target.cargoIds.length > 0) {
       for (const pUid of target.cargoIds) {
@@ -1967,6 +1946,7 @@ export function resolveAttack(state, attacker, tx, ty, opts = null) {
 
   // A direct-fire order uses the shot cost and closes firing, leaving unused steps available.
   spendCombatAp(attacker, getWeaponApCost(attacker, opts?.weaponMode));
+  attacker.aimYaw = Math.atan2(attacker.y-ty,tx-attacker.x);
   attacker.attacked = true;
   attacker.acted = true;
   attacker.didActionThisTurn = true;
@@ -2789,6 +2769,11 @@ export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
  * @param {object} unit
  * @returns {{ ok: boolean, reasonKey: string|null, ewZone: object|null }}
  */
+export function useMedkit(state, unit) {
+  if (!UnitManager.canUseMedkit(unit)) return {ok:false,reasonKey:'hud.ready'};
+  return UnitManager.executeFieldBandage(state,unit);
+}
+
 export function activateEw(state, unit) {
   if (!state || !unit || !unit.alive) {
     return { ok: false, reasonKey: 'hud.ready', ewZone: null };
@@ -4709,7 +4694,7 @@ export const CombatSystem = Object.freeze({
   getFlareAffectedTiles,
   executeFlare,
   executeRecon,
-  activateEw,
+  useMedkit, activateEw,
   getTeamHqUnit,
   canCaptureHq,
   hasAirDefenseCover,

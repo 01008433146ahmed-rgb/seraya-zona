@@ -319,6 +319,10 @@ void main() {
     gl_FragColor = vec4(mix(offGlass, onAmber, pulse), 1.0);
     return;
   }
+  if (vPackedMat.y < -24.5 && vPackedMat.y > -25.5 && uFlir < .5) {
+    gl_FragColor = vec4(vCol * surfaceGrain(vWorldPos), 1.);
+    return;
+  }
   if (vPackedMat.y < -29.5 && vPackedMat.y > -34.5) {
     vec4 edge = vec4(vCol, vPackedMat.x) - 1.0;
     float wall = min(min(edge.x, edge.y), min(edge.z, edge.w));
@@ -336,24 +340,35 @@ void main() {
     vec2 sides = alongZ ? edge.xy : edge.zw;
     float hall = max(sides.x,sides.y) > 30. ? abs(min(sides.x,sides.y) - 1.85)
                                             : abs(sides.x - sides.y) * .5;
-    bool partition = (abs(hall - .38) < .074 && bay.x > .22) ||
-                     (bay.x > .925 && hall > .38);
-    vec3 concrete = wall < .21 ? vec3(94.,100.,105.) :
-                    partition ? vec3(76.,83.,88.) :
-                    hall < .38 ? vec3(37.,43.,48.) : vec3(27.,32.,36.);
-    if (entry) concrete = depth < .16 ? vec3(135.,122.,95.) : vec3(39.,44.,48.);
+    // Signed distance to the nearest wall face, including the doorway gaps.
+    float spine = max(abs(hall - .38) - .074, .22 - bay.x);
+    float divider = max(.925 - bay.x, .38 - hall);
+    float clearance = min(wall - .21, min(spine, divider));
+    // Pre-ACES matte concrete. Keep the contact shadow on the floor only.
+    float indoorAO = mix(.81, 1., smoothstep(0., .24, clearance));
+    float value = clearance < 0. ? (wall < .21 ? .180 : .171)
+                                : (hall < .38 ? .149 : .140) * indoorAO;
+    if (entry) value = depth < .16 ? .165 : .145;
+    vec3 concrete = vec3(1.035, 1., .941) * value * surfaceGrain(vWorldPos);
     // Only the exposed plan receives a pointer outline. Facades are untouched.
     if (uPlanHover.x >= 0. && all(equal(floor(vWorldPos.xz * .5), uPlanHover))) {
       float rim = max(cell.x, cell.y);
-      if (rim > .64 && rim < .71) concrete = vec3(151.,177.,197.);
+      if (rim > .64 && rim < .71) concrete = vec3(.216,.198,.161);
     }
-    gl_FragColor = vec4(concrete * (.66 / 255.), 1.);
+    gl_FragColor = vec4(concrete, 1.);
     return;
   }
   if (uCutaway.y > 0.5 && vLocalPos.y > uCutaway.x) {
     discard;
   }
   vec3 N = safeNormalize(vNorm);
+  // Soft silhouette of each overlapping smoke volume. No atlas or shadow lookup.
+  if (uMatHint > 4.5 && uFlir < .5) {
+    float facing = abs(dot(N, safeNormalize(uEyePos-vWorldPos)));
+    // The unused specular channel carries a per-tile opacity in this batch.
+    gl_FragColor = vec4(vCol*(.77+.16*N.y),uAlpha*vPackedMat.x*smoothstep(.02,.88,facing));
+    return;
+  }
   vec3 L = safeNormalize(uLightDir);
   vec3 V = safeNormalize(uEyePos - vWorldPos);
   vec3 H = safeNormalize(L + V);
@@ -497,11 +512,14 @@ void main() {
   if (vPackedMat.y < -13.5 && uFlir < 0.5) {
     float soilGrain = surfaceGrain(vWorldPos);
     vec3 outMatte = vCol * (0.68 * soilGrain);
+    if (vWorldPos.y < .16 && vWorldPos.y > .06 && N.y > .8) {
+      outMatte = dot(outMatte,vec3(.25,.65,.1))*vec3(.955,.932,.893);
+    }
     gl_FragColor = vec4(mix(outMatte, hzGroundMistCol, hzGroundMistK), 1.0);
     return;
   }
   bool wornPanel = vPackedMat.y < -0.5;
-  vec2 vMat = wornPanel ? vec2(0.14, 0.03) : vPackedMat;
+  vec2 vMat = uMatHint > 4.5 ? vec2(.02,.01) : (wornPanel ? vec2(0.14, 0.03) : vPackedMat);
   vec3 albedo = vCol * uTint;
   float rough = mix(0.88, 0.24, clamp(vMat.x, 0.0, 1.0));
   float roadAo = 1.0;
@@ -782,11 +800,11 @@ void main() {
   vec3 effLightCol = uLightCol;
   bool isFlatGround = (uMatHint >= -0.5 && uMatHint < 0.5) && !isArch3D;
   if (uMatHint < -0.5) {
-    // Stage 2.63 (?v=263a): Strict cold nocturnal blue-steel road lighting (screenRoadRGB ~ 23,29,37; B-R = +10..+16.5; G-R = +4..+7.5; 0% warm!)
+    // Wet asphalt under overcast light.
     float skyLum = dot(uSkyCol, vec3(0.30, 0.56, 0.14));
     float gndLum = dot(uGroundCol, vec3(0.30, 0.56, 0.14));
     float litLum = dot(uLightCol, vec3(0.30, 0.56, 0.14));
-    vec3 steelCool = vec3(0.924, 1.050, 1.172);
+    vec3 steelCool = vec3(1.06,1.025,.98);
     effSkyCol = mix(vec3(skyLum), uSkyCol, 0.10) * steelCool * 0.94;
     effGroundCol = mix(vec3(gndLum), uGroundCol, 0.10) * steelCool * 0.94;
     effLightCol = mix(vec3(litLum), uLightCol, 0.10) * steelCool * 0.74;
@@ -1130,9 +1148,22 @@ void main() {
     }
   }
 
-  // Porous tar absorbs the sky reflection on elevated decks.
-  if (isArch3D && uFlir < 0.5 && vNorm.y > 0.96 && vWorldPos.y > 3.4 && vCol.g < 0.135) {
-    col *= 0.78;
+  if (uFlir < .5) {
+    if (uMatHint < -.5) {
+      col = dot(col,vec3(.26,.63,.11))*vec3(1.070,1.018,.957);
+    } else if (uMatHint > 2.5) {
+      // 3 = field camouflage, 4 = burnt steel. Keep the diffuse relief
+      // even in a fully shadowed canyon and compress specular highlights.
+      float paint = clamp(dot(vCol,vec3(.28,.62,.10))*3.,0.,1.);
+      float relief = .42*max(N.y,0.)+.32*max(dot(N,L),0.)+.26*paint;
+      float lit = dot(col,vec3(.28,.62,.10));
+      float value = uMatHint > 3.5 ? .068+.016*relief :
+        clamp(.109+.091*relief+.17*lit,.116,.292);
+      col = value*(uMatHint > 3.5 ? vec3(1.05,1.,.92) : vec3(1.095,1.013,.792));
+    } else if (isArch3D && vNorm.y > .96 && vWorldPos.y > 3.4 && vCol.g < .135) {
+      float seam = 1.-smoothstep(.006,.030,abs(fract(vWorldPos.x+.17)-.5));
+      col = vec3(1.058,1.,.939)*(.073+.007*surfaceGrain(vWorldPos)-.010*seam);
+    }
   }
 
   // XCOM-style crisp dark graphite concrete cutaway slab cap (#343942 — never a pale white square!)
@@ -1716,8 +1747,8 @@ void main() {
     float fireMask = clamp((col.r - col.b) * 2.2 - 0.35, 0.0, 1.0);
     float sat = mix(0.76, 1.04, fireMask);
     col = mix(vec3(luma), col, sat);
-    // Subtle cold steel-slate shadow tint
-    col *= mix(vec3(0.94, 0.97, 1.02), vec3(1.02, 1.00, 0.97), smoothstep(0.18, 0.72, luma));
+    // Neutral shadows preserve the colour of ash and asphalt.
+    col *= mix(vec3(1.005,1.,.99), vec3(1.02,1.,.97), smoothstep(.18,.72,luma));
     // Subtle lens vignette focusing eye on the battlefield center
     vec2 vig = (uv - 0.5) * 1.44;
     float vAmt = clamp(1.0 - dot(vig, vig) * 0.22, 0.74, 1.0);

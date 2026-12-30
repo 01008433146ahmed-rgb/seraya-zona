@@ -48,12 +48,10 @@ export const CRATER_Y_OFFSET_GROUND = 0.040;
 export const CRATER_Y_OFFSET_ROAD = 0.046;
 
 // Frozen pre-allocated crater/scorch layer descriptors (ZERO per-frame object allocations)
-// Outer dusty spalled-concrete halo contrasts cleanly on grey urban asphalt, framing a deep charred pit.
+// Warm gunpowder-soot & scorched-earth transition on dark wet asphalt (strictly R >= G >= B, zero light-grey washbasin ring!).
 const SCORCH_LAYERS_CRATER = Object.freeze([
-  Object.freeze({ scale: 1.92, rotOff: 0.0,  yOff: 0.0000, r: 0.40,  g: 0.37,  b: 0.32,  aMul: 0.58 }),
-  Object.freeze({ scale: 1.48, rotOff: 0.60, yOff: 0.0015, r: 0.06,  g: 0.055, b: 0.05,  aMul: 0.84 }),
-  Object.freeze({ scale: 1.06, rotOff: 1.32, yOff: 0.0030, r: 0.028, g: 0.025, b: 0.024, aMul: 0.94 }),
-  Object.freeze({ scale: 0.62, rotOff: 2.08, yOff: 0.0045, r: 0.012, g: 0.011, b: 0.012, aMul: 1.00 })
+  Object.freeze({ scale: 1.75, rotOff: 0, yOff: 0, r: 0.024, g: 0.018, b: 0.013, aMul: 0.42 }),
+  Object.freeze({ scale: 1.16, rotOff: 0.60, yOff: 0.0015, r: 0.016, g: 0.012, b: 0.008, aMul: 0.46 })
 ]);
 const SCORCH_LAYERS_SOFT = Object.freeze([
   Object.freeze({ scale: 1.56, rotOff: 0.0,  yOff: 0.0000, r: 0.12,  g: 0.11,  b: 0.10,  aMul: 0.44 }),
@@ -426,6 +424,18 @@ export class VfxSystem3D {
     };
   }
 
+  // Static depressions already carry their own soot. Keep fresh embers,
+  // but never bridge an existing hollow with a flat scorch sprite.
+  overlapsBakedBowl(x, z, radius) {
+    const bowls = this.bakedRoadCraters;
+    if (!bowls) return false;
+    for (let i = 0; i < bowls.length; i++) {
+      const cr = bowls[i];
+      if (Math.hypot(x - cr.cx, z - cr.cz) < cr.maxRadius + radius) return true;
+    }
+    return false;
+  }
+
   addGroundScorch(x, y, z, radius = 1.1, opts = null) {
     const isHeavy = Boolean(opts?.heavy || (!opts?.soft && radius >= 1.35));
     const isCrater = Boolean(opts?.crater === false ? false : (opts?.crater || isHeavy || radius >= 0.95));
@@ -735,9 +745,15 @@ export class VfxSystem3D {
       size0: 0.13, size1: 0.42,
       rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 0.65,
       quad: 0, additive: false, ribbon: false,
-      r0: 0.16, g0: 0.16, b0: 0.17,
-      r1: 0.26, g1: 0.27, b1: 0.28,
-      a0: 0.42, a1: 0.0
+      r0: 0.135, g0: 0.124, b0: 0.108,
+      r1: 0.24, g1: 0.23, b1: 0.21,
+      a0: 0.62, a1: 0.0
+    });
+    if (Math.sin(phaseOffset*4)>0.22) this._pushParticle({
+      x, y:y+.55, z, vx:drift, vy:.64, vz:-.065, drag:.6, grav:.1,
+      age:0, life:.55, size0:.045, size1:.009, rot:0, vrot:0,
+      quad:0, additive:true, ribbon:false, r0:1, g0:.38, b0:.08,
+      r1:.52, g1:.14, b1:.01, a0:.85, a1:0
     });
   }
 
@@ -758,8 +774,8 @@ export class VfxSystem3D {
       size1: dense ? 0.62 : 0.34,
       rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
       quad: 0, additive: false, ribbon: false,
-      r0: dense ? 0.78 : 0.84, g0: dense ? 0.78 : 0.86, b0: dense ? 0.76 : 0.88,
-      r1: 0.44, g1: 0.46, b1: 0.49,
+      r0: dense ? 0.80 : 0.88, g0: dense ? 0.77 : 0.85, b0: dense ? 0.72 : 0.80,
+      r1: 0.49, g1: 0.46, b1: 0.43,
       a0: dense ? 0.48 : 0.28, a1: 0.0
     });
   }
@@ -1971,7 +1987,7 @@ export class VfxSystem3D {
       rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
       quad: 0, additive: false, ribbon: false,
       r0: 0.66, g0: 0.65, b0: 0.62,
-      r1: 0.34, g1: 0.35, b1: 0.36,
+      r1: 0.36, g1: 0.35, b1: 0.32,
       a0: 0.52, a1: 0.0
     });
     if (hot) {
@@ -2396,7 +2412,7 @@ export class VfxSystem3D {
    * Layered from asphalt (y+0.06m) up to ~2.7-3.0m with varied dark-ash/charcoal radii & slow drift so it
    * visually walls off the street corridor. Strictly pooled & capped by MAX_SMOKE_PARTICLES (96), 0 new shaders!
    */
-  spawnSmokeCanisterCloud(x, y, z, scale = 1.0) {
+  spawnSmokeCanisterCloud(x, y, z, scale = 1.0, opacity = 1) {
     this._smokeCanisterSpawns = (this._smokeCanisterSpawns || 0) + 1;
     const s = Math.max(0.85, Math.min(1.6, Number(scale) || 1.0));
     // Brief bright white-amber ignition hiss at canister nozzle
@@ -2421,29 +2437,30 @@ export class VfxSystem3D {
       r0: 0.96,
       g0: 0.94,
       b0: 0.88,
-      r1: 0.68,
+      r1: 0.76,
       g1: 0.72,
-      b1: 0.78,
+      b1: 0.64,
       a0: 0.78,
       a1: 0.0
     });
 
-    // Asymmetric 3-tier volumetric wall (22 pooled puffs: 8 ground base + 8 dense mid-wall + 6 tall ragged crown)
+    // The short-lived burst overlaps both the second burst and the persistent
+    // tile volumes. Match their warm ash palette and directional ruin-smoke relief.
     let minSz = Infinity;
     let maxSz = 0;
     let peakHeightM = 0;
     const baseWindX = 0.16;
     const baseWindZ = 0.07;
 
-    // Tier 0: Ground-hugging dark-charcoal blanket (y+0.06..0.42m, wide asymmetric street sprawl)
+    // Tier 0: Ground-hugging dark-ash shadow underbelly (y+0.06..0.42m, luma ~ 24..38)
     for (let i = 0; i < 8; i++) {
       const ang = (i / 8) * Math.PI * 2 + (this._rnd() - 0.5) * 0.62;
       const asym = (i % 2 === 0 ? 1.24 : 0.78);
       const rad = (0.14 + this._rnd() * 0.68) * s * asym;
       const spd = (0.38 + this._rnd() * 0.56) * s;
-      const shade = 0.17 + this._rnd() * 0.11;
+      const shade = 0.075 + this._rnd() * 0.045;
       const sz0 = (0.58 + this._rnd() * 0.34) * s;
-      const sz1 = (1.68 + this._rnd() * 0.76) * s;
+      const sz1 = (1.62 + this._rnd() * 0.72) * s;
       if (sz0 < minSz) minSz = sz0;
       if (sz1 > maxSz) maxSz = sz1;
       const oy = 0.06 + (i % 4) * 0.10 + this._rnd() * 0.08;
@@ -2466,25 +2483,26 @@ export class VfxSystem3D {
         quad: 0,
         additive: false,
         ribbon: false,
-        r0: shade,
-        g0: shade + 0.012,
-        b0: shade + 0.024,
+        r0: shade * 1.06,
+        g0: shade * 0.98,
+        b0: shade * 0.89,
         r1: shade * 1.18,
-        g1: shade * 1.20,
-        b1: shade * 1.24,
-        a0: 0.74 + this._rnd() * 0.10,
+        g1: shade * 1.10,
+        b1: shade * 1.00,
+        a0: (.48 + this._rnd() * .11) * opacity,
         a1: 0.0
       });
     }
 
-    // Tier 1: Dense mid-wall blocking infantry & vehicle firing corridor (y+0.68..1.52m)
+    // Tier 1: Mid slate-ash billowing core with alternating dark crevices (y+0.68..1.52m, luma ~ 50..70)
     for (let i = 0; i < 8; i++) {
       const ang = (i / 8) * Math.PI * 2 + 0.38 + (this._rnd() - 0.5) * 0.58;
       const rad = (0.18 + this._rnd() * 0.76) * s;
       const spd = (0.28 + this._rnd() * 0.44) * s;
-      const shade = 0.22 + this._rnd() * 0.13;
-      const sz0 = (0.68 + this._rnd() * 0.46) * s;
-      const sz1 = (1.92 + this._rnd() * 0.88) * s;
+      const isShadowFold = (i % 3) === 0;
+      const shade = isShadowFold ? (0.095 + this._rnd() * 0.035) : (0.175 + this._rnd() * 0.055);
+      const sz0 = (0.66 + this._rnd() * 0.44) * s;
+      const sz1 = (1.84 + this._rnd() * 0.84) * s;
       if (sz0 < minSz) minSz = sz0;
       if (sz1 > maxSz) maxSz = sz1;
       const oy = 0.68 + (i % 4) * 0.24 + this._rnd() * 0.16;
@@ -2509,25 +2527,25 @@ export class VfxSystem3D {
         quad: 0,
         additive: false,
         ribbon: false,
-        r0: shade,
-        g0: shade + 0.015,
-        b0: shade + 0.030,
-        r1: shade * 1.14,
-        g1: shade * 1.16,
-        b1: shade * 1.20,
-        a0: 0.66 + this._rnd() * 0.12,
+        r0: shade * 1.07,
+        g0: shade * 0.99,
+        b0: shade * 0.90,
+        r1: shade * 1.15,
+        g1: shade * 1.07,
+        b1: shade * 0.98,
+        a0: (.38 + this._rnd() * .10) * opacity,
         a1: 0.0
       });
     }
 
-    // Tier 2: Tall ragged billowing upper plumes drifting up to ~2.7-3.1m above asphalt
+    // Tier 2: Skylit billowing upper caps drifting up to ~2.7-3.1m above asphalt (luma ~ 80..104)
     for (let i = 0; i < 6; i++) {
       const ang = (i / 6) * Math.PI * 2 + 0.22 + (this._rnd() - 0.5) * 0.65;
       const rad = (0.14 + this._rnd() * 0.64) * s;
       const spd = (0.20 + this._rnd() * 0.34) * s;
-      const shade = 0.27 + this._rnd() * 0.12;
-      const sz0 = (0.78 + this._rnd() * 0.48) * s;
-      const sz1 = (2.15 + this._rnd() * 0.95) * s;
+      const shade = (i % 3 === 1) ? (0.165 + this._rnd() * 0.035) : (0.265 + this._rnd() * 0.045);
+      const sz0 = (0.76 + this._rnd() * 0.46) * s;
+      const sz1 = (2.06 + this._rnd() * 0.88) * s;
       if (sz0 < minSz) minSz = sz0;
       if (sz1 > maxSz) maxSz = sz1;
       const oy = 1.55 + (i % 3) * 0.36 + this._rnd() * 0.22;
@@ -2552,13 +2570,13 @@ export class VfxSystem3D {
         quad: 0,
         additive: false,
         ribbon: false,
-        r0: shade,
-        g0: shade + 0.016,
-        b0: shade + 0.032,
-        r1: shade * 1.08,
-        g1: shade * 1.10,
-        b1: shade * 1.15,
-        a0: 0.50 + this._rnd() * 0.12,
+        r0: shade * 1.07,
+        g0: shade * 0.99,
+        b0: shade * 0.91,
+        r1: shade * 1.04,
+        g1: shade * 0.98,
+        b1: shade * 0.91,
+        a0: (.28 + this._rnd() * .08) * opacity,
         a1: 0.0
       });
     }
@@ -2989,8 +3007,8 @@ export class VfxSystem3D {
       size0: 0.105, size1: 0.34,
       rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.2,
       quad: 0, additive: false, ribbon: false,
-      r0: 0.68, g0: 0.70, b0: 0.73,
-      r1: 0.44, g1: 0.46, b1: 0.50,
+      r0: 0.73, g0: 0.70, b0: 0.66,
+      r1: 0.50, g1: 0.46, b1: 0.42,
       a0: 0.36, a1: 0.0
     });
   }
@@ -5392,6 +5410,7 @@ export class VfxSystem3D {
       for (let li = 0; li < layers.length; li++) {
         const L = layers[li];
         const rad = sc.radius * L.scale;
+        if (this.overlapsBakedBowl(sc.x, sc.z, rad)) continue;
         const c = Math.cos(sc.rot + L.rotOff) * rad;
         const s = Math.sin(sc.rot + L.rotOff) * rad;
         const ly = sc.y + L.yOff;

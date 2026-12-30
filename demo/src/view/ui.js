@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=7e041e77d854';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=7e041e77d854';
-import { hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=7e041e77d854';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=7e041e77d854';
-import { titleDiorama3d } from './titleDiorama3d.js?v=7e041e77d854';
-import { titleMenuFx } from './titleMenuFx.js?v=7e041e77d854';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=7e041e77d854';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=49d87ed6eef8';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=49d87ed6eef8';
+import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=49d87ed6eef8';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=49d87ed6eef8';
+import { titleDiorama3d } from './titleDiorama3d.js?v=49d87ed6eef8';
+import { titleMenuFx } from './titleMenuFx.js?v=49d87ed6eef8';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=49d87ed6eef8';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=7e041e77d854';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=7e041e77d854';
+} from '../ui/tacticalDirector.js?v=49d87ed6eef8';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=49d87ed6eef8';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=7e041e77d854';
+} from '../ui/battleBriefingGuide.js?v=49d87ed6eef8';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=7e041e77d854';
+} from './damageModel.js?v=49d87ed6eef8';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType, getAvailableCombatAp, getAvailableMoveAp,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=7e041e77d854';
+} from '../core/config.js?v=49d87ed6eef8';
 import {
   createInitialState,
   isInBounds,
@@ -84,16 +84,17 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=7e041e77d854';
-import { UnitManager } from '../core/units.js?v=7e041e77d854';
-import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=7e041e77d854';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=7e041e77d854';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=7e041e77d854';
-import { drawUnitThumbnail } from './renderer.js?v=7e041e77d854';
+} from '../core/state.js?v=49d87ed6eef8';
+import { UnitManager } from '../core/units.js?v=49d87ed6eef8';
+import { visibleToPlayer } from './visibility.js?v=49d87ed6eef8';
+import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=49d87ed6eef8';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=49d87ed6eef8';
+import { getWeaponActionApCost, canUnitUseWeaponSlot, radioLinkBlocked } from '../ui/tacticalDirector.js?v=49d87ed6eef8';
+import { drawUnitThumbnail } from './renderer.js?v=49d87ed6eef8';
 
 function formatMoveCombat(lang, unit) {
   return t(lang, 'hud6a.move_combat', {
-    move: getAvailableMoveAp(unit), max: unit.maxMoveAp, combat: getAvailableCombatAp(unit)
+    move: getAvailableMoveAp(unit), max: unit.maxMoveAp
   });
 }
 
@@ -206,11 +207,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=7e041e77d854';
+} from './glossary.js?v=49d87ed6eef8';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=7e041e77d854';
+} from './metaProgression.js?v=49d87ed6eef8';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -289,7 +290,7 @@ export class UIManager {
    * Commander Tablet, 4-step turn sequence bar, Vanguard/Supply quick buttons, and drawers
    * on screen transitions (Main Menu, 3D Hangar, Cinema Demo, Victory/Defeat).
    */
-  hideAllTransientOverlays() {
+  hideAllTransientOverlays(keepTurnBanner = false) {
     this.battleGuide?.closeSilent();
     this._el('turn-sequence-bar')?.classList.add('hidden');
     this._el('turn-rhythm-bar')?.classList.add('hidden');
@@ -316,7 +317,7 @@ export class UIManager {
     }
     this._el('guide-banner')?.classList.add('hidden');
     this._el('mode-banner')?.classList.add('hidden');
-    this._clearTurnPhaseBanner(true);
+    if (!keepTurnBanner) this._clearTurnPhaseBanner(true);
     this._el('missions-drawer')?.classList.add('hidden');
     this._el('training-drawer')?.classList.add('hidden');
     this._el('menu-mode-missions')?.classList.remove('is-open');
@@ -1725,6 +1726,20 @@ export class UIManager {
 
   hideSettingsModal() {
     this._el('settings-modal')?.classList.add('hidden');
+  }
+
+  isSettingsOpen() {
+    const modal = this._el('settings-modal');
+    return Boolean(modal && !modal.classList.contains('hidden'));
+  }
+
+  toggleDevTopBar(forceState = null) {
+    const bar = this._el('dev-top-bar');
+    if (!bar) return false;
+    const currentlyHidden = bar.classList.contains('hidden');
+    const wantVisible = typeof forceState === 'boolean' ? forceState : currentlyHidden;
+    bar.classList.toggle('hidden', !wantVisible);
+    return wantVisible;
   }
 
   syncSettingsModal(graphicsMode = '3d', moveCamMode = this._lastMoveCamMode || 'mini_film', opts = null) {
@@ -4212,7 +4227,12 @@ export class UIManager {
     this._minimapCollapsed = Boolean(next);
     wrap.classList.toggle('is-collapsed', this._minimapCollapsed);
     const tog = this._el('hud6a-mm-toggle');
-    if (tog) tog.setAttribute('aria-expanded', this._minimapCollapsed ? 'false' : 'true');
+    if (tog) {
+      tog.setAttribute('aria-expanded', this._minimapCollapsed ? 'false' : 'true');
+      const chev = tog.querySelector('.hud6a-mm-chev');
+      if (chev) chev.textContent = this._minimapCollapsed ? '+' : '−';
+    }
+    this._edgeThreatSafeAreaCache = null;
     if (!this._minimapCollapsed && this._lastState) {
       this._lastMinimapFrameSig = '';
       this.syncHud6aMinimap(this._lastState, this._lastUiState || {}, this._lastRenderer3d || null);
@@ -4220,10 +4240,12 @@ export class UIManager {
     return this._minimapCollapsed;
   }
 
-  triggerMinimapSatelliteScan(durationMs = 950) {
-    const now = typeof performance !== 'undefined' ? performance.now() : 0;
-    this._minimapSatScanStartMs = now;
-    this._minimapSatScanDurMs = Math.max(250, Number(durationMs) || 950);
+  triggerMinimapSatelliteScan(durationMs = 1100) {
+    const now = typeof performance !== 'undefined' ? performance.now() : 1;
+    this._minimapSatScanStartMs = Math.max(1, now);
+    this._minimapSatScanLastTickMs = 0;
+    this._minimapSatScanElapsedMs = 0;
+    this._minimapSatScanDurMs = Math.max(1050, Number(durationMs) || 1100);
     this._lastMinimapFrameSig = '';
     if (this._minimapScanRafId && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this._minimapScanRafId);
@@ -4231,16 +4253,23 @@ export class UIManager {
     }
     if (typeof requestAnimationFrame === 'function') {
       const stepScan = () => {
-        const tNow = typeof performance !== 'undefined' ? performance.now() : 0;
-        const elapsed = tNow - (this._minimapSatScanStartMs || 0);
+        const tNow = typeof performance !== 'undefined' ? performance.now() : 1;
+        const dt = this._minimapSatScanLastTickMs > 0
+          ? Math.min(50, Math.max(0, tNow - this._minimapSatScanLastTickMs))
+          : 0;
+        this._minimapSatScanLastTickMs = tNow;
+        this._minimapSatScanElapsedMs = (this._minimapSatScanElapsedMs || 0) + dt;
+        const elapsed = this._minimapSatScanElapsedMs;
         if (this._lastState) {
           this.syncHud6aMinimap(this._lastState, this._lastUiState || {}, this._lastRenderer3d || null);
         }
-        if (elapsed < (this._minimapSatScanDurMs || 950) + 40) {
+        if (elapsed < (this._minimapSatScanDurMs || 1100) + 40) {
           this._minimapScanRafId = requestAnimationFrame(stepScan);
         } else {
           this._minimapScanRafId = null;
           this._minimapSatScanStartMs = 0;
+          this._minimapSatScanLastTickMs = 0;
+          this._minimapSatScanElapsedMs = -1;
           this._lastMinimapFrameSig = '';
           if (this._lastState) {
             this.syncHud6aMinimap(this._lastState, this._lastUiState || {}, this._lastRenderer3d || null);
@@ -4296,9 +4325,9 @@ export class UIManager {
     if (!ctx) return;
 
     const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-    const isCompact = typeof window !== 'undefined' && window.innerWidth <= 1440;
-    const cssW = isCompact ? 176 : 206;
-    const cssH = isCompact ? 104 : 122;
+    const isShortVh = typeof window !== 'undefined' && window.innerHeight <= 800;
+    const cssW = 214;
+    const cssH = isShortVh ? 156 : 176;
     const backW = Math.round(cssW * dpr);
     const backH = Math.round(cssH * dpr);
     if (cv.width !== backW || cv.height !== backH) {
@@ -4309,18 +4338,19 @@ export class UIManager {
     const gw = Math.max(1, state.width || state.grid[0]?.length || 1);
     const gh = Math.max(1, state.height || state.grid.length || 1);
     const isBakhmut = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
-    const pad = 4;
-    const minTileX = isBakhmut ? -3.8 : 0;
-    const maxTileX = isBakhmut ? 23.2 : gw;
-    const minTileY = isBakhmut ? -4.8 : 0;
-    const maxTileY = isBakhmut ? gh + 0.4 : gh;
+    const pad = isBakhmut ? 0 : 4;
+    const minTileX = isBakhmut ? -2.2 : 0;
+    const maxTileX = isBakhmut ? 20.2 : gw;
     const spanX = maxTileX - minTileX;
+    const rawCellX = (cssW - pad * 2) / spanX;
+    const minTileY = isBakhmut ? -2.5 : 0;
+    const maxTileY = isBakhmut ? (minTileY + (cssH - pad * 2) / rawCellX) : gh;
     const spanY = maxTileY - minTileY;
     const cellSize = Math.min((cssW - pad * 2) / spanX, (cssH - pad * 2) / spanY);
     const offX = (cssW - spanX * cellSize) * 0.5 - minTileX * cellSize;
     const offY = (cssH - spanY * cellSize) * 0.5 - minTileY * cellSize;
 
-    const proj = this._mmProj || (this._mmProj = { offX: 0, offY: 0, cellSize: 1, gw: 1, gh: 1, cssW: 206, cssH: 122 });
+    const proj = this._mmProj || (this._mmProj = { offX: 0, offY: 0, cellSize: 1, gw: 1, gh: 1, cssW: 214, cssH: 176 });
     proj.offX = offX;
     proj.offY = offY;
     proj.cellSize = cellSize;
@@ -4329,7 +4359,7 @@ export class UIManager {
     proj.cssW = cssW;
     proj.cssH = cssH;
 
-    // Static contour-graphite architectural layer (rebuilt only on scenario/size/breach change)
+    // Static baked drone aerial-photo base layer (rebuilt ONLY on scenario/size/building-collapse change)
     const terrainCacheTok = renderer3d?._terrainSig || `${state.scenarioId || ''}:${state.turn || 0}`;
     let bldgHash = this._minimapCachedBldgHash || 0;
     if (this._minimapBldgHashTok !== terrainCacheTok) {
@@ -4347,8 +4377,7 @@ export class UIManager {
       this._minimapCachedBldgHash = bldgHash;
     }
 
-    // Queue 12: Strict dirty-flag short-circuit for Canvas 2D minimap (`СЕКТОР С-4`):
-    // Skip Canvas 2D drawImage/fillRect/stroke calls completely when camera, fog, selection, and unit states are unchanged!
+    // Strict dirty-flag short-circuit for Canvas 2D aerial minimap
     const fogGridPre = Array.isArray(state.fog)
       ? state.fog
       : (Array.isArray(state.fog?.player) ? state.fog.player : null);
@@ -4401,205 +4430,345 @@ export class UIManager {
       if (!u || !u.alive || u.embarkedInId != null) continue;
       const visFlag = u.team === 'player'
         ? 2
-        : ((revealAllPre || u.spotted || (fogGridPre && fogGridPre[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)) ? 1 : 0);
+        : ((revealAllPre || visibleToPlayer(state,u)) ? 1 : 0);
       unitDirtyHash = (Math.imul(unitDirtyHash, 16777619) ^ ((u.uid || i) + (u.x << 6) + (u.y << 12) + (visFlag << 18))) | 0;
     }
-    const scanElapsedMs = this._minimapSatScanStartMs > 0 ? (t0 - this._minimapSatScanStartMs) : -1;
-    const isSatScanning = scanElapsedMs >= 0 && scanElapsedMs <= (this._minimapSatScanDurMs || 950);
-    const scanBucket = isSatScanning ? Math.floor((scanElapsedMs / Math.max(1, this._minimapSatScanDurMs || 950)) * 60) : -1;
+    const scanElapsedMs = this._minimapSatScanStartMs > 0 ? Math.max(0, this._minimapSatScanElapsedMs || 0) : -1;
+    const isSatScanning = scanElapsedMs >= 0 && scanElapsedMs <= (this._minimapSatScanDurMs || 1100);
+    const scanBucket = isSatScanning ? Math.floor((scanElapsedMs / Math.max(1, this._minimapSatScanDurMs || 1100)) * 60) : -1;
     const mmFrameSig = `${lang}|${backW}x${backH}|${bldgHash}|${camDirtyHash}|${fogDirtyHash}|${unitDirtyHash}|${scanBucket}`;
-    if (mmFrameSig === this._lastMinimapFrameSig && this._minimapBgCanvas) {
+    if (mmFrameSig === this._lastMinimapFrameSig && this._minimapAerialBaseCanvas) {
       this._minimapDirtySkipCount = (this._minimapDirtySkipCount || 0) + 1;
       return;
     }
     this._lastMinimapFrameSig = mmFrameSig;
     this._minimapRedrawCount = (this._minimapRedrawCount || 0) + 1;
-    const bgSig = `v3_hudv1_green|${state.scenarioId || ''}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
-    if (bgSig !== this._minimapBgSig || !this._minimapBgCanvas) {
+
+    const bgSig = `v4_aerial_drone|${state.scenarioId || ''}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
+    if (bgSig !== this._minimapBgSig || !this._minimapAerialBaseCanvas) {
       this._minimapBgSig = bgSig;
-      if (!this._minimapBgCanvas) {
-        this._minimapBgCanvas = document.createElement('canvas');
+      if (!this._minimapAerialBaseCanvas) {
+        this._minimapAerialBaseCanvas = document.createElement('canvas');
       }
-      this._minimapBgCanvas.width = backW;
-      this._minimapBgCanvas.height = backH;
-      const bctx = this._minimapBgCanvas.getContext('2d');
+      this._minimapBgCanvas = this._minimapAerialBaseCanvas;
+      this._minimapAerialBaseCanvas.width = backW;
+      this._minimapAerialBaseCanvas.height = backH;
+      const bctx = this._minimapAerialBaseCanvas.getContext('2d');
       if (bctx) {
         bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const wxToX = (wx) => offX + (wx / 2.0) * cellSize;
         const wzToY = (wz) => offY + (wz / 2.0) * cellSize;
+        const hash2 = (a, b) => {
+          let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0;
+          h = Math.imul(h ^ (h >>> 13), 1274126177);
+          return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        };
 
-        // 1) Dark graphite street/sector base (#14191d — ZERO legacy blue fill!)
-        bctx.fillStyle = '#14191d';
+        // 1) Damp dark earth & olive steppe base (#21261A — strictly R >= B, ZERO blue/cyan!)
+        bctx.fillStyle = '#21261A';
         bctx.fillRect(0, 0, cssW, cssH);
 
-        // 2) Northern pine forest band behind PO-2 + subtle smoky-olive street bands
+        // Subtle organic earth/olive patches across ground & outskirts
+        for (let py = 0; py < cssH; py += 6) {
+          for (let px = 0; px < cssW; px += 6) {
+            const h = hash2(px, py);
+            bctx.fillStyle = h < 0.34 ? '#1E2318' : (h < 0.68 ? '#242A1D' : '#292F21');
+            bctx.fillRect(px, py, 6.2, 6.2);
+          }
+        }
+
+        // 2) Tile-accurate terrain, wet asphalt roads (#1A1B1A..#212220), curbs (#2F302D), crosswalks & craters
+        const drawRoadRect = (wx0, wz0, wx1, wz1, withCurb = true) => {
+          const rx = wxToX(wx0), ry = wzToY(wz0);
+          const rw = wxToX(wx1) - rx, rh = wzToY(wz1) - ry;
+          if (withCurb) {
+            bctx.fillStyle = '#2E2F2C';
+            bctx.fillRect(rx - 1.1, ry - 1.1, rw + 2.2, rh + 2.2);
+          }
+          bctx.fillStyle = '#1C1D1C';
+          bctx.fillRect(rx, ry, rw, rh);
+        };
+
         if (isBakhmut) {
-          const yPo2 = wzToY(-0.3);
-          bctx.fillStyle = '#18221c';
+          // Northern pine forest behind PO-2 wall
+          const yPo2 = wzToY(-0.2);
+          bctx.fillStyle = '#1A2015';
           bctx.fillRect(0, 0, cssW, Math.max(0, yPo2));
-          bctx.fillStyle = '#181e21';
-          bctx.fillRect(0, wzToY(20.0), cssW, wzToY(26.0) - wzToY(20.0));
-          bctx.fillRect(wxToX(0), wzToY(0), wxToX(36) - wxToX(0), wzToY(2.2) - wzToY(0));
+          for (let fx = -4; fx <= 40; fx += 1.6) {
+            for (let fz = -6; fz <= -0.8; fz += 1.5) {
+              const jx = (hash2(fx * 10, fz * 10) - 0.5) * 0.9;
+              const jz = (hash2(fz * 10, fx * 10) - 0.5) * 0.9;
+              const cxT = wxToX(fx + jx), cyT = wzToY(fz + jz);
+              bctx.fillStyle = 'rgba(8, 10, 8, 0.55)';
+              bctx.beginPath();
+              bctx.arc(cxT + 1.1, cyT + 1.1, 2.3, 0, Math.PI * 2);
+              bctx.fill();
+              bctx.fillStyle = hash2(fx * 7, fz * 13) > 0.5 ? '#262E1E' : '#202819';
+              bctx.beginPath();
+              bctx.arc(cxT, cyT, 2.2, 0, Math.PI * 2);
+              bctx.fill();
+            }
+          }
+
+          // Outskirts & playable asphalt road network
+          drawRoadRect(16.2, -6.0, 19.8, 14.4, true);   // North central approach avenue
+          drawRoadRect(-6.0, 13.8, 44.0, 16.2, true);   // North E-W street (y=7)
+          drawRoadRect(-6.0, 19.8, 44.0, 26.2, true);   // Main Southern Avenue (y=10..12)
+          drawRoadRect(-0.2, 2.0, 2.2, 26.0, true);     // West perimeter street (x=0)
+          drawRoadRect(3.9, 7.8, 6.1, 14.2, false);     // West-inner alley (x=2)
+          drawRoadRect(11.9, 7.8, 14.1, 20.2, true);    // Center-west cross street (x=6)
+          drawRoadRect(19.9, 7.8, 22.1, 20.2, false);   // Central alley (x=10)
+          drawRoadRect(27.9, 2.0, 30.2, 20.2, true);    // East cross street (x=14)
+          drawRoadRect(0.0, 0.2, 36.0, 2.4, false);     // North rear service road (y=0..1)
+
+          // Delicate faded crosswalk zebra markings & lane dashes
+          bctx.fillStyle = 'rgba(154, 152, 144, 0.25)';
+          for (const zx of [2.4, 14.4, 27.6]) {
+            const pxZ = wxToX(zx);
+            for (let s = 0; s < 4; s++) {
+              bctx.fillRect(pxZ, wzToY(20.4 + s * 1.35), 2.8, 1.4);
+            }
+          }
+          for (const zz of [13.5, 19.4]) {
+            const pyZ = wzToY(zz);
+            for (let s = 0; s < 3; s++) {
+              bctx.fillRect(wxToX(12.2 + s * 0.65), pyZ, 1.1, 2.4);
+              bctx.fillRect(wxToX(28.2 + s * 0.65), pyZ, 1.1, 2.4);
+            }
+          }
+          bctx.strokeStyle = 'rgba(148, 146, 138, 0.16)';
+          bctx.lineWidth = 0.7;
+          bctx.setLineDash([2.6, 2.8]);
+          bctx.beginPath();
+          bctx.moveTo(wxToX(-4), wzToY(23.0));
+          bctx.lineTo(wxToX(42), wzToY(23.0));
+          bctx.stroke();
+          bctx.setLineDash([]);
+
+          // PO-2 concrete perimeter wall & south barrier line
+          bctx.strokeStyle = '#62635C';
+          bctx.lineWidth = 1.1;
+          bctx.beginPath();
+          bctx.moveTo(wxToX(0), yPo2);
+          bctx.lineTo(wxToX(16.0), yPo2);
+          bctx.moveTo(wxToX(20.0), yPo2);
+          bctx.lineTo(wxToX(36.0), yPo2);
+          bctx.stroke();
+
+          // Dark scorched impact craters on streets
+          const bakhmutCraters = [[3.5, 11.5], [10.5, 7.5], [1.5, 12.5], [11.5, 11.5], [15.5, 10.5], [6.5, 11.5], [14.5, 3.5]];
+          for (const [cgx, cgy] of bakhmutCraters) {
+            const cxC = offX + cgx * cellSize;
+            const cyC = offY + cgy * cellSize;
+            bctx.fillStyle = 'rgba(42, 37, 31, 0.68)';
+            bctx.beginPath();
+            bctx.arc(cxC, cyC, cellSize * 0.42, 0, Math.PI * 2);
+            bctx.fill();
+            bctx.fillStyle = '#0F100F';
+            bctx.beginPath();
+            bctx.arc(cxC, cyC, cellSize * 0.22, 0, Math.PI * 2);
+            bctx.fill();
+          }
         } else {
           for (let gy = 0; gy < gh; gy++) {
             const row = state.grid[gy];
             if (!row) continue;
             for (let gx = 0; gx < gw; gx++) {
               const tp = row[gx]?.type;
+              const rx = offX + gx * cellSize, ry = offY + gy * cellSize;
               if (tp === 'road' || tp === 'bridge' || tp === 'pontoon') {
-                bctx.fillStyle = '#181e21';
-                bctx.fillRect(offX + gx * cellSize, offY + gy * cellSize, cellSize + 0.3, cellSize + 0.3);
+                bctx.fillStyle = '#2D2E2B';
+                bctx.fillRect(rx - 0.6, ry - 0.6, cellSize + 1.2, cellSize + 1.2);
+                bctx.fillStyle = '#1C1D1C';
+                bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
               } else if (tp === 'forest') {
-                bctx.fillStyle = '#18221c';
-                bctx.fillRect(offX + gx * cellSize, offY + gy * cellSize, cellSize + 0.3, cellSize + 0.3);
+                bctx.fillStyle = '#1B2216';
+                bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
               } else if (tp === 'water') {
-                bctx.fillStyle = '#151e22';
-                bctx.fillRect(offX + gx * cellSize, offY + gy * cellSize, cellSize + 0.3, cellSize + 0.3);
+                bctx.fillStyle = '#1D201D';
+                bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
+              } else if (tp === 'crater') {
+                bctx.fillStyle = '#121210';
+                bctx.beginPath();
+                bctx.arc(rx + cellSize * 0.5, ry + cellSize * 0.5, cellSize * 0.34, 0, Math.PI * 2);
+                bctx.fill();
               }
             }
           }
         }
 
-        // 2b) Barely noticeable tactical coordinate grid (every 2 tiles)
-        bctx.strokeStyle = 'rgba(132, 168, 144, 0.068)';
-        bctx.lineWidth = 0.75;
-        bctx.beginPath();
-        const stepPx = Math.max(8, cellSize * 2);
-        for (let gxPx = offX % stepPx; gxPx < cssW; gxPx += stepPx) {
-          const xLine = Math.round(gxPx) + 0.5;
-          bctx.moveTo(xLine, 0);
-          bctx.lineTo(xLine, cssH);
-        }
-        for (let gyPx = offY % stepPx; gyPx < cssH; gyPx += stepPx) {
-          const yLine = Math.round(gyPx) + 0.5;
-          bctx.moveTo(0, yLine);
-          bctx.lineTo(cssW, yLine);
-        }
-        bctx.stroke();
-
-        if (isBakhmut) {
-          const yPo2 = wzToY(-0.3);
-          bctx.strokeStyle = 'rgba(150, 178, 160, 0.40)';
-          bctx.lineWidth = 1.05;
-          bctx.beginPath();
-          bctx.moveTo(wxToX(0), yPo2);
-          bctx.lineTo(wxToX(15.8), yPo2);
-          bctx.moveTo(wxToX(20.2), yPo2);
-          bctx.lineTo(wxToX(36.0), yPo2);
-          bctx.stroke();
-        }
-
-        // Helper: muted olive-grey building block (#2b3530) with sage contour + diagonal ruin hatching
-        const drawRoofRect = (wx0, wz0, wx1, wz1, hatchRects = null, muted = false) => {
+        // Helper for destroyed/ruined building footprint (#2A2927..#383633 dark ash rubble)
+        const drawRuinBlock = (wx0, wz0, wx1, wz1) => {
           const rx = wxToX(wx0), ry = wzToY(wz0);
           const rw = Math.max(2, wxToX(wx1) - rx), rh = Math.max(2, wzToY(wz1) - ry);
-          bctx.fillStyle = muted ? '#222b26' : '#2b3530';
+          bctx.fillStyle = 'rgba(5, 7, 7, 0.66)';
+          bctx.fillRect(rx + 2.2, ry + 2.2, rw, rh);
+          bctx.fillStyle = '#31302D';
           bctx.fillRect(rx, ry, rw, rh);
-          bctx.strokeStyle = muted ? 'rgba(134, 164, 145, 0.28)' : 'rgba(142, 176, 154, 0.46)';
-          bctx.lineWidth = 1;
-          bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
-          if (hatchRects && hatchRects.length) {
-            bctx.save();
-            for (const [hx0, hz0, hx1, hz1] of hatchRects) {
-              const bx = wxToX(hx0), by = wzToY(hz0);
-              const bw = Math.max(1, wxToX(hx1) - bx), bh = Math.max(1, wzToY(hz1) - by);
-              bctx.fillStyle = 'rgba(12, 16, 15, 0.52)';
-              bctx.fillRect(bx, by, bw, bh);
-              bctx.beginPath();
-              bctx.rect(bx, by, bw, bh);
-              bctx.clip();
-              bctx.strokeStyle = 'rgba(162, 192, 172, 0.34)';
-              bctx.lineWidth = 0.75;
-              bctx.beginPath();
-              for (let d = -bh; d < bw + bh; d += 3.1) {
-                bctx.moveTo(bx + d, by);
-                bctx.lineTo(bx + d - bh, by + bh);
-              }
-              bctx.stroke();
+          bctx.strokeStyle = '#42403C';
+          bctx.lineWidth = 0.85;
+          bctx.strokeRect(rx + 0.4, ry + 0.4, Math.max(1, rw - 0.8), Math.max(1, rh - 0.8));
+          for (let sy = ry + 1.5; sy < ry + rh - 1.8; sy += 3.2) {
+            for (let sx = rx + 1.5; sx < rx + rw - 1.8; sx += 3.2) {
+              const h = hash2(sx * 13, sy * 17);
+              bctx.fillStyle = h > 0.62 ? '#45433E' : (h < 0.28 ? '#1E1D1B' : '#383633');
+              bctx.fillRect(sx, sy, 1.9, 1.7);
             }
-            bctx.restore();
           }
         };
 
-        // 3) Group contiguous playable building tiles into clean merged roof blocks
+        // Collect intact panel roof blocks & ruined footprints
+        const roofBlocks = [];
+        const ruinBlocks = [];
         const seen = new Uint8Array(gw * gh);
-        const isBldg = (gx, gy) => {
+        const isEastBakhmutRuinCell = (gx, gy) => isBakhmut && gx >= 15 && (gy === 5 || gy === 6 || gy === 8 || gy === 9);
+        const isIntactBldg = (gx, gy) => {
+          if (isEastBakhmutRuinCell(gx, gy)) return false;
           const tp = state.grid[gy]?.[gx]?.type;
           return tp === 'building' || tp === 'urban_block';
         };
         for (let gy = 0; gy < gh; gy++) {
           for (let gx = 0; gx < gw; gx++) {
-            if (seen[gy * gw + gx] || !isBldg(gx, gy)) continue;
+            const tp = state.grid[gy]?.[gx]?.type;
+            if (tp === 'ruins' && !isEastBakhmutRuinCell(gx, gy)) {
+              ruinBlocks.push([gx * 2, gy * 2, (gx + 1) * 2, (gy + 1) * 2]);
+              continue;
+            }
+            if (seen[gy * gw + gx] || !isIntactBldg(gx, gy)) continue;
             let xMax = gx;
-            while (xMax + 1 < gw && !seen[gy * gw + (xMax + 1)] && isBldg(xMax + 1, gy)) xMax++;
+            while (xMax + 1 < gw && !seen[gy * gw + (xMax + 1)] && isIntactBldg(xMax + 1, gy)) xMax++;
             let yMax = gy;
             outer: while (yMax + 1 < gh) {
               for (let tx = gx; tx <= xMax; tx++) {
-                if (seen[(yMax + 1) * gw + tx] || !isBldg(tx, yMax + 1)) break outer;
+                if (seen[(yMax + 1) * gw + tx] || !isIntactBldg(tx, yMax + 1)) break outer;
               }
               yMax++;
             }
             for (let ty = gy; ty <= yMax; ty++) {
               for (let tx = gx; tx <= xMax; tx++) seen[ty * gw + tx] = 1;
             }
-            let wx0 = gx * 2, wz0 = gy * 2, wx1 = (xMax + 1) * 2, wz1 = (yMax + 1) * 2;
-            let hatches = null;
-            if (isBakhmut) {
-              if (gx === 0 && gy === 8) {
-                hatches = [[7.4, 16.0, 12.0, 20.0]];
-              } else if (gx === 15 && gy === 5) {
-                hatches = [[30.8, 10.6, 35.2, 13.8]];
-              } else if (gx === 15 && gy === 8) {
-                wx1 = 45.6;
-                hatches = [[30.0, 16.0, 39.8, 20.0]];
-              }
+            let damageRects = null;
+            if (isBakhmut && gx === 0 && gy === 8) {
+              damageRects = [[8.6, 16.0, 12.0, 20.0]];
             }
-            drawRoofRect(wx0, wz0, wx1, wz1, hatches, false);
+            roofBlocks.push({ wx0: gx * 2, wz0: gy * 2, wx1: (xMax + 1) * 2, wz1: (yMax + 1) * 2, damageRects, muted: false });
+          }
+        }
+        if (isBakhmut) {
+          // East ruined blocks & outskirts panel buildings
+          ruinBlocks.push([30.0, 10.0, 36.0, 14.0]);
+          ruinBlocks.push([30.0, 16.0, 39.2, 20.0]);
+          roofBlocks.push({ wx0: 39.2, wz0: 16.0, wx1: 45.2, wz1: 20.0, damageRects: null, muted: true });
+          roofBlocks.push({ wx0: -6.8, wz0: -8.6, wx1: -3.0, wz1: 4.6, damageRects: [[-6.2, -4.2, -3.4, -0.6]], muted: true });
+          roofBlocks.push({ wx0: -5.8, wz0: 11.2, wx1: -2.0, wz1: 21.5, damageRects: null, muted: true });
+          roofBlocks.push({ wx0: 24.9, wz0: -6.4, wx1: 33.3, wz1: -2.6, damageRects: [[30.8, -6.4, 33.3, -2.6]], muted: true });
+          roofBlocks.push({ wx0: 36.4, wz0: -8.5, wx1: 41.3, wz1: -1.1, damageRects: [[36.4, -4.0, 38.9, -1.1]], muted: true });
+        }
+
+        // 3) Draw ruins
+        for (let ri = 0; ri < ruinBlocks.length; ri++) {
+          const [x0, z0, x1, z1] = ruinBlocks[ri];
+          drawRuinBlock(x0, z0, x1, z1);
+        }
+
+        // 4) Pass A: Crisp directional SE courtyard drop shadows (`rgba(5, 7, 9, 0.78)` shifted +3.6px SE)
+        for (let bi = 0; bi < roofBlocks.length; bi++) {
+          const b = roofBlocks[bi];
+          const rx = wxToX(b.wx0), ry = wzToY(b.wz0);
+          const rw = Math.max(3, wxToX(b.wx1) - rx), rh = Math.max(3, wzToY(b.wz1) - ry);
+          bctx.fillStyle = 'rgba(6, 7, 7, 0.80)';
+          bctx.fillRect(rx + 3.6, ry + 3.6, rw, rh);
+        }
+
+        // 5) Pass B: Ash-concrete panel building roofs (#555750..#61635B), inner parapet (#6E7067), & HVAC/elevator shafts
+        for (let bi = 0; bi < roofBlocks.length; bi++) {
+          const b = roofBlocks[bi];
+          const rx = wxToX(b.wx0), ry = wzToY(b.wz0);
+          const rw = Math.max(3, wxToX(b.wx1) - rx), rh = Math.max(3, wzToY(b.wz1) - ry);
+          bctx.fillStyle = b.muted ? '#4E504A' : '#5C5E56';
+          bctx.fillRect(rx, ry, rw, rh);
+          // Subtle inner concrete slab tone
+          if (rw > 5 && rh > 5) {
+            bctx.fillStyle = b.muted ? '#4A4C46' : '#565850';
+            bctx.fillRect(rx + 1.4, ry + 1.4, rw - 2.8, rh - 2.8);
+          }
+          // Inner parapet rim
+          bctx.strokeStyle = b.muted ? '#5F615A' : '#6E7067';
+          bctx.lineWidth = 0.95;
+          bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
+
+          // Panel expansion joints + dark rectangular HVAC/elevator shafts on roof
+          if (rw >= 12 && rh >= 8) {
+            const bays = Math.max(1, Math.round(rw / 13));
+            bctx.strokeStyle = 'rgba(36, 37, 33, 0.42)';
+            bctx.lineWidth = 0.65;
+            for (let k = 1; k < bays; k++) {
+              const jx = rx + (rw * k) / bays;
+              bctx.beginPath();
+              bctx.moveTo(jx, ry + 1.2);
+              bctx.lineTo(jx, ry + rh - 1.2);
+              bctx.stroke();
+            }
+            for (let k = 0; k < bays; k++) {
+              const sx = rx + (rw * (k + 0.42)) / bays;
+              const sy = ry + rh * 0.36;
+              bctx.fillStyle = '#181917';
+              bctx.fillRect(sx + 0.8, sy + 0.8, 3.0, 2.3);
+              bctx.fillStyle = '#383A35';
+              bctx.fillRect(sx, sy, 3.0, 2.3);
+            }
+          }
+
+          // Localized partial roof breach rubble
+          if (b.damageRects) {
+            for (const [hx0, hz0, hx1, hz1] of b.damageRects) {
+              drawRuinBlock(hx0, hz0, hx1, hz1);
+            }
           }
         }
 
-        // Adjacent outskirts buildings + amber dots strictly on the 4 active fire hearths (east_front_ruin is cold!)
+        // Warm ember glow on active Bakhmut fire hearths (R > G > B)
         if (isBakhmut) {
-          drawRoofRect(-7.0, -9.0, -3.2, 4.6, [[-6.4, -4.4, -3.6, -0.6]], true); // СЗ-дом
-          drawRoofRect(-6.0, 11.2, -2.2, 21.5, null, true);                     // Нижний левый корпус
-          drawRoofRect(24.9, -6.45, 33.3, -2.65, [[30.8, -6.45, 33.3, -2.65]], true); // СВ-1
-          drawRoofRect(36.42, -8.55, 41.38, -1.15, [[36.42, -4.0, 38.9, -1.15]], true); // СВ-2
-          drawRoofRect(41.55, -3.45, 44.85, 9.35, null, true);                  // СВ-3
-
-          const fireHearths = [
-            [9.6, 18.0],   // front_left_6x2 active breach fire
-            [-5.0, -2.4],  // NW house roof crater fire
-            [32.0, -4.5],  // NE-1 breach fire
-            [37.6, -2.6]   // NE-2 breach fire
-          ];
+          const fireHearths = [[9.6, 18.0], [-5.0, -2.4], [32.0, -4.5], [37.6, -2.6]];
           for (let fi = 0; fi < fireHearths.length; fi++) {
             const fxP = wxToX(fireHearths[fi][0]);
             const fyP = wzToY(fireHearths[fi][1]);
-            bctx.fillStyle = 'rgba(232, 152, 38, 0.30)';
+            bctx.fillStyle = 'rgba(224, 138, 38, 0.32)';
             bctx.beginPath();
-            bctx.arc(fxP, fyP, 3.3, 0, Math.PI * 2);
+            bctx.arc(fxP, fyP, 3.0, 0, Math.PI * 2);
             bctx.fill();
-            bctx.fillStyle = '#f0a432';
+            bctx.fillStyle = '#eb9f34';
             bctx.beginPath();
-            bctx.arc(fxP, fyP, 1.55, 0, Math.PI * 2);
+            bctx.arc(fxP, fyP, 1.4, 0, Math.PI * 2);
             bctx.fill();
           }
         }
+
+        // 6) Soft charcoal perimeter vignette (`rgba(6, 8, 8, 0..0.64)`)
+        const vig = bctx.createRadialGradient(
+          cssW * 0.5, cssH * 0.52, Math.min(cssW, cssH) * 0.32,
+          cssW * 0.5, cssH * 0.52, Math.hypot(cssW, cssH) * 0.58
+        );
+        vig.addColorStop(0, 'rgba(6, 8, 8, 0)');
+        vig.addColorStop(0.72, 'rgba(6, 8, 8, 0.22)');
+        vig.addColorStop(1, 'rgba(6, 8, 8, 0.64)');
+        bctx.fillStyle = vig;
+        bctx.fillRect(0, 0, cssW, cssH);
       }
     }
 
-    // 1. Blit cached static contour layer (1:1 backing pixels)
+    // 1. Blit cached baked drone aerial-photo base (1:1 backing pixels, < 0.12 ms, 0 GC)
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this._minimapBgCanvas, 0, 0);
+    ctx.drawImage(this._minimapAerialBaseCanvas, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 2. Subtle Fog of war dim (neutral dark charcoal-olive, zero blue!)
+    // 2. Fog of War charcoal dim on unrevealed cells (`rgba(6, 8, 8, 0.56)`, 0 blue!)
     const fogGrid = Array.isArray(state.fog)
       ? state.fog
       : (Array.isArray(state.fog?.player) ? state.fog.player : null);
     const revealAll = Boolean(uiState?.revealAll);
     if (fogGrid && !revealAll) {
-      ctx.fillStyle = 'rgba(9, 13, 12, 0.30)';
+      ctx.fillStyle = 'rgba(6, 8, 8, 0.56)';
       for (let gy = 0; gy < gh; gy++) {
         const fRow = fogGrid[gy];
         if (!fRow) continue;
@@ -4611,6 +4780,23 @@ export class UIManager {
         }
       }
     }
+
+    // 2b. Barely perceptible white tactical grid (`rgba(255, 255, 255, 0.035)`)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    const stepPx = Math.max(8, cellSize * 2);
+    for (let gxPx = ((offX % stepPx) + stepPx) % stepPx; gxPx < cssW; gxPx += stepPx) {
+      const xLine = Math.round(gxPx) + 0.5;
+      ctx.moveTo(xLine, 0);
+      ctx.lineTo(xLine, cssH);
+    }
+    for (let gyPx = ((offY % stepPx) + stepPx) % stepPx; gyPx < cssH; gyPx += stepPx) {
+      const yLine = Math.round(gyPx) + 0.5;
+      ctx.moveTo(0, yLine);
+      ctx.lineTo(cssW, yLine);
+    }
+    ctx.stroke();
 
     // 3. Fixed header sector designation (СЕКТОР С-4 / SECTOR S-4) + live semi-transparent camera FOV trapezoid
     const sectorHdrTxt = t(lang, 'hud6a.minimap_sector_s4');
@@ -4667,15 +4853,15 @@ export class UIManager {
       ctx.lineTo(x1 + px * farHalf, y1 + pz * farHalf);
       ctx.lineTo(x0 + px * nearHalf, y0 + pz * nearHalf);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(198, 226, 208, 0.08)';
+      ctx.fillStyle = 'rgba(236, 238, 236, 0.07)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(214, 234, 220, 0.40)';
+      ctx.strokeStyle = 'rgba(236, 239, 238, 0.46)';
       ctx.lineWidth = 0.9;
       ctx.stroke();
       ctx.restore();
     }
 
-    // 4. Class-distinct squad icons: #4ea868 friendly (armor diamond/hull, infantry chevron/dot, HQ shield; white rim/brackets on selected), #cf4444 spotted enemies
+    // 4. Tactical markers over aerial photo: light-olive (#9EB86E) friendly with 1px dark outline, brick-red (#C9453B) spotted enemies
     const selUid = state.selectedUnitId;
     const allUnits = state.units || [];
     let allyDotsDrawn = 0;
@@ -4709,7 +4895,7 @@ export class UIManager {
     };
     const drawSelectionBrackets = (cx, cy, b) => {
       const arm = 2.4;
-      ctx.strokeStyle = '#F2F7F5';
+      ctx.strokeStyle = '#F2F4F0';
       ctx.lineWidth = 1.05;
       ctx.beginPath();
       ctx.moveTo(cx - b, cy - b + arm); ctx.lineTo(cx - b, cy - b); ctx.lineTo(cx - b + arm, cy - b);
@@ -4730,11 +4916,11 @@ export class UIManager {
         const isHq = Boolean(u.typeId === 'hq' || u.typeId === 'hq_bunker' || u.isHq || uDef?.staticObj);
         if (isHq) {
           hqDrawn++;
-          ctx.fillStyle = '#4ea868';
+          ctx.fillStyle = '#9EB86E';
           drawShield(cx, cy, 3.1, 3.5);
           ctx.fill();
-          ctx.strokeStyle = '#e8f3ec';
-          ctx.lineWidth = 0.95;
+          ctx.strokeStyle = '#0D100B';
+          ctx.lineWidth = 1.0;
           ctx.stroke();
         } else {
           allyDotsDrawn++;
@@ -4744,68 +4930,64 @@ export class UIManager {
           if (isSel) {
             drawSelectionBrackets(cx, cy, 5.2);
           }
-          ctx.fillStyle = '#4ea868';
+          ctx.fillStyle = '#9EB86E';
           if (isArmor) {
-            drawDiamond(cx, cy, 3.4, 3.0);
+            drawDiamond(cx, cy, 3.3, 2.95);
           } else if (isInf) {
-            drawChevron(cx, cy, 2.95);
+            drawChevron(cx, cy, 2.9);
           } else {
             ctx.beginPath();
-            ctx.arc(cx, cy, 2.35, 0, Math.PI * 2);
+            ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
           }
           ctx.fill();
-          ctx.strokeStyle = isSel ? '#f2f7f5' : 'rgba(12, 18, 15, 0.90)';
-          ctx.lineWidth = isSel ? 1.1 : 0.75;
+          ctx.strokeStyle = '#0D100B';
+          ctx.lineWidth = 1.0;
           ctx.stroke();
         }
       } else {
-        const isEnemyVisibleOnMinimap = Boolean(
-          revealAll ||
-          u.spotted ||
-          (fogGrid && fogGrid[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)
-        );
+        const isEnemyVisibleOnMinimap = revealAll || visibleToPlayer(state,u);
         if (!isEnemyVisibleOnMinimap) {
           hiddenEnemyDotsSkipped++;
           continue;
         }
         visibleEnemyDotsDrawn++;
         const p = ((t0 + ((u.uid || i) * 370)) % 2200) / 2200;
-        const br = 3.0 + p * 6.0;
-        const ba = 0.40 * (1.0 - p);
+        const br = 3.0 + p * 5.6;
+        const ba = 0.36 * (1.0 - p);
         if (ba > 0.015) {
-          ctx.strokeStyle = `rgba(207, 68, 68, ${ba.toFixed(3)})`;
+          ctx.strokeStyle = `rgba(201, 69, 59, ${ba.toFixed(3)})`;
           ctx.lineWidth = 0.85;
           ctx.beginPath();
           ctx.arc(cx, cy, br, 0, Math.PI * 2);
           ctx.stroke();
         }
         const isEnemyArmor = Boolean(u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv' || uDef?.chassis === 'tracked' || uDef?.chassis === 'wheeled');
-        ctx.fillStyle = '#cf4444';
+        ctx.fillStyle = '#C9453B';
         if (isEnemyArmor) {
-          drawDiamond(cx, cy, 3.2, 2.9);
+          drawDiamond(cx, cy, 3.15, 2.85);
         } else {
           ctx.beginPath();
           ctx.arc(cx, cy, 2.45, 0, Math.PI * 2);
         }
         ctx.fill();
-        ctx.strokeStyle = 'rgba(248, 214, 214, 0.82)';
-        ctx.lineWidth = 0.75;
+        ctx.strokeStyle = '#180807';
+        ctx.lineWidth = 1.0;
         ctx.stroke();
       }
     }
 
-    // 5. Satellite reconnaissance scanline sweep across minimap when triggered
+    // 5. Satellite reconnaissance scanline sweep (warm olive-gold, 0 blue!)
     if (isSatScanning) {
       const scanP = Math.max(0, Math.min(1, scanElapsedMs / Math.max(1, this._minimapSatScanDurMs || 950)));
       const scanY = scanP * cssH;
       const trailH = 22;
       const grad = ctx.createLinearGradient(0, Math.max(0, scanY - trailH), 0, scanY);
-      grad.addColorStop(0, 'rgba(78, 168, 104, 0.0)');
-      grad.addColorStop(1, 'rgba(78, 168, 104, 0.30)');
+      grad.addColorStop(0, 'rgba(168, 194, 122, 0.0)');
+      grad.addColorStop(1, 'rgba(168, 194, 122, 0.28)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, Math.max(0, scanY - trailH), cssW, Math.min(trailH, scanY));
-      ctx.strokeStyle = 'rgba(134, 232, 162, 0.92)';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = 'rgba(214, 228, 178, 0.88)';
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.moveTo(0, scanY);
       ctx.lineTo(cssW, scanY);
@@ -4824,6 +5006,7 @@ export class UIManager {
   }
 
   _clearTurnPhaseBanner(resetKey = false) {
+    if (this._lastUiState) this._lastUiState.turnBannerVisible=false;
     if (this._turnBannerRafId) {
       cancelAnimationFrame(this._turnBannerRafId);
       this._turnBannerRafId = null;
@@ -4847,10 +5030,11 @@ export class UIManager {
     }
   }
 
-  showTurnPhaseBanner({ isEnemy = false, turn = 1, maxTurns = 12, lang = 'ru' } = {}) {
+  showTurnPhaseBanner({ isEnemy = false, turn = 1, maxTurns = null, lang = 'ru' } = {}) {
     const el = this._el('hud6a-turn-banner');
     if (!el) return;
     this._clearTurnPhaseBanner(false);
+    if (this._lastUiState) this._lastUiState.turnBannerVisible=true;
     const titleEl = this._el('hud6a-tb-title');
     const subEl = this._el('hud6a-tb-sub');
     if (titleEl) {
@@ -4861,7 +5045,8 @@ export class UIManager {
     if (subEl) {
       subEl.textContent = isEnemy
         ? t(lang, 'hud6a.turn_banner_enemy_sub')
-        : t(lang, 'hud6a.turn_banner_sub', { max: maxTurns });
+        : maxTurns == null ? t(lang,'hud6a.turn_banner_unlimited')
+          : t(lang, 'hud6a.turn_banner_sub', { max: maxTurns });
     }
     el.classList.toggle('is-enemy', Boolean(isEnemy));
     el.classList.remove('hidden', 'is-fading');
@@ -4882,6 +5067,7 @@ export class UIManager {
             el.classList.remove('is-fading');
             el.classList.add('hidden');
             el.setAttribute('aria-hidden', 'true');
+            if (this._lastUiState) this._lastUiState.turnBannerVisible=false;
           }, 360);
         }, 1570);
       });
@@ -5168,7 +5354,9 @@ export class UIManager {
       const mr = mmEl.getBoundingClientRect();
       if (mr.width > 0 && mr.height > 0) {
         minimapLeft = Math.floor(mr.left - 10);
-        minimapBottom = Math.ceil(mr.bottom + 10);
+        if (mr.top < vh * 0.45) {
+          minimapBottom = Math.ceil(mr.bottom + 10);
+        }
       }
     }
     const botIds = ['hud6a-bc', 'hud6a-br'];
@@ -6066,11 +6254,7 @@ export class UIManager {
     // 1. Top-Center Unified Bar: Live Ally Pips vs Enemy Pips + Turn Number (No Duplicate Top-Left Counter)
     const curTurnNum = Math.max(1, state.turn || 1);
     const turnStr = String(curTurnNum).padStart(2, '0');
-    const vcMaxTurns = !state.disableTurnLimit
-      ? (Number.isFinite(state.scenario?.victoryCondition?.maxTurns)
-        ? state.scenario.victoryCondition.maxTurns
-        : (Number.isFinite(state.maxTurns) ? state.maxTurns : null))
-      : null;
+    const vcMaxTurns = getScenarioMaxTurns(state);
     let aliveAllies = 0;
     let aliveEnemies = 0;
     const allUnits = state.units || [];
@@ -6121,7 +6305,7 @@ export class UIManager {
     }
 
     // 1b. Transient Centered Turn Phase Banner ([ ХОД 1 • СЕКТОР С-4 ] / ХОД ПРОТИВНИКА)
-    const isEnemyPhase = Boolean(uiState?.aiRunning || state.activeTeam !== 'player');
+    const isEnemyPhase = state.activeTeam !== (state.playerTeam || 'player');
     const gsElForBanner = this._el('game-screen');
     const isGameScreenOpen = Boolean(gsElForBanner && !gsElForBanner.classList.contains('hidden'));
     const isBannerBlockedByFlyover = Boolean(
@@ -6138,11 +6322,11 @@ export class UIManager {
     );
     if (canShowTurnBanner) {
       const turnNum = Math.max(1, Number(state.turn) || 1);
-      const maxTurns = Number(state.scenario?.maxTurns || state.maxTurns || 12);
-      const tbKey = `${state.scenarioId || ''}|${turnNum}|${isEnemyPhase ? 'enemy' : 'player'}`;
+      const maxTurns = vcMaxTurns;
+      const tbKey = state.scenarioId + '|' + (isEnemyPhase ? 'enemy' : turnNum);
       if (tbKey !== this._lastTurnBannerKey) {
         this._lastTurnBannerKey = tbKey;
-        this.showTurnPhaseBanner({ isEnemy: isEnemyPhase, turn: turnNum, maxTurns, lang });
+        if (!uiState?.hydratingBattle) this.showTurnPhaseBanner({ isEnemy: isEnemyPhase, turn: turnNum, maxTurns, lang });
       }
     }
 
@@ -6403,6 +6587,9 @@ export class UIManager {
       const isResupplyArm = state.activeActionMode === 'hq_resupply';
       const computeCardAmmoState = (u) => {
         if (!u || !u.alive) return { spent: false, empty: false, label: '' };
+        if (u.ammo > 0 && radioLinkBlocked(state, u, uiState)) {
+          return { spent: true, empty: false, jammed: true, label: t(lang, 'fail.ew_jammed') };
+        }
         const hasMain = u.maxAmmo != null && u.maxAmmo > 0;
         const hasGren = u.maxGrenadeAmmo != null && u.maxGrenadeAmmo > 0;
         const hasRpg = u.maxRpgAmmo != null && u.maxRpgAmmo > 0;
@@ -6418,9 +6605,9 @@ export class UIManager {
           if (mainCur <= 0) return { spent: true, empty: true, label: ammoEmpty };
           return { spent: true, empty: false, label: `${ammoShort} ${mainCur}/${u.maxAmmo}` };
         }
-        const allSpecEmpty = (!hasGren || grenCur <= 0) && (!hasRpg || rpgCur <= 0);
+        const allSpecEmpty = (hasGren || hasRpg) && (!hasGren || grenCur <= 0) && (!hasRpg || rpgCur <= 0);
         if (allSpecEmpty) return { spent: true, empty: true, label: ammoEmpty };
-        return { spent: true, empty: false, label: ammoShort };
+        return { spent: false, empty: false, label: '' };
       };
       const shownTurnDone = shown.map(({ u }) => Boolean(u.alive && (u.hp ?? 0) > 0 && isUnitExhaustedForTurn(state, u, uiState)));
       const blSig = `${lang}|${inSqCamStrip ? 1 : 0}|${isHqModeRoster ? 1 : 0}|${isResupplyArm ? 1 : 0}|${selUid}|` + shown.map(({ u, def, idx1 }, sIdx) => {
@@ -6434,7 +6621,7 @@ export class UIManager {
         const supCandF = isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u) ? 1 : 0;
         const aSt = computeCardAmmoState(u);
         const deadKind = (!u.alive || cHp <= 0) ? (u._expendedBySelfFpv ? 1 : (def?.category === 'drone' ? 2 : 3)) : 0;
-        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${u.ap}/${mAp}:${getAvailableMoveAp(u)}/${u.maxMoveAp}:${getAvailableCombatAp(u)}:${getRemainingMoveApBudget(u)}:${entF}:${doneF}:${supCandF}:${aSt.label}:${deadKind}`;
+        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${u.ap}/${mAp}:${getAvailableMoveAp(u)}/${u.maxMoveAp}:${getAvailableCombatAp(u)}:${getRemainingMoveApBudget(u)}:${entF}:${doneF}:${supCandF}:${aSt.label}:${deadKind}:${uiState.unitVeterancy?.get(u.uid)?.rank || 0}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
         this._lastHud6aBlSig = blSig;
@@ -6484,16 +6671,10 @@ export class UIManager {
           const visCardHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
           const cHp = Math.max(0, Math.round(Number.isFinite(visCardHp) ? visCardHp : (u.hp ?? 0)));
           const hpPct = Math.max(0, Math.min(100, Math.round((cHp / mHp) * 100)));
-          const isDeadCard = Boolean(!u.alive || cHp <= 0);
+          const isDeadCard = cHp <= 0 || (!u.alive && !Number.isFinite(visCardHp));
           const isDroneCard = Boolean(def?.category === 'drone' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'uav' || u.typeId === 'rec' || u.typeId === 'bmb');
           const deadStatusKey = isDeadCard ? (u._expendedBySelfFpv ? 'expended' : (isDroneCard ? 'shot_down' : 'lost')) : '';
-          const deadStampTxt = deadStatusKey === 'expended'
-            ? (lang === 'en' ? 'LAUNCH' : 'ПУСК')
-            : deadStatusKey === 'shot_down'
-              ? (lang === 'en' ? 'DOWN' : 'СБИТ')
-              : deadStatusKey === 'lost'
-                ? (lang === 'en' ? 'LOST' : 'ПОТЕРЯН')
-                : '';
+          const deadStampTxt = isDeadCard ? t(lang, deadStatusKey === 'expended' ? 'hud6a.ammo_empty' : 'hud6a.roster_lost') : '';
           const isSel = !isDeadCard && u.uid === selUid;
           const effHpPct = isDeadCard ? 0 : hpPct;
           const isWounded = !isDeadCard && effHpPct < 80;
@@ -6522,7 +6703,7 @@ export class UIManager {
           const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isDeadCard ? ' is-dead-slot' : ''}${deadStatusKey === 'expended' ? ' is-expended-fpv' : ''}${deadStatusKey === 'shot_down' || deadStatusKey === 'lost' ? ' is-lost-unit' : ''}${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isExhaustedCard ? ' is-exhausted' : ''}${isTurnDoneCard ? ' is-turn-done' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}${isResupplyFullMuted ? ' is-resupply-full' : ''}${isAssaultClassCard ? ' is-assault-class' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
-          const resources = formatMoveCombat(lang, u);
+          const resources = ammoSt.jammed ? ammoSt.label : formatMoveCombat(lang, u);
           const wantPressed = isSel ? 'true' : 'false';
           const hpUnitLbl = t(lang, (def?.chassis === 'tracked' || def?.chassis === 'wheeled') ? 'hud6a.armor_unit' : 'hud6a.hp_unit');
           const wantTitle = isDeadCard
@@ -6607,8 +6788,10 @@ export class UIManager {
           if (btn.getAttribute('aria-label') !== wantPlaque) btn.setAttribute('aria-label', wantPlaque);
           if (btn.getAttribute('title') !== wantTitle) btn.setAttribute('title', wantTitle);
           if (plaqueEl.getAttribute('data-role') !== wantPlaque) plaqueEl.setAttribute('data-role', wantPlaque);
-          if (csEl.textContent !== callsignText) csEl.textContent = callsignText;
-          const wantAmmoCls = ammoSt.spent
+          const rank = uiState.unitVeterancy?.get(u.uid)?.rank || 0;
+          const cardLabel = !isDeadCard && rank ? callsignText+' '+ '★'.repeat(rank) : callsignText;
+          if (csEl.textContent !== cardLabel) csEl.textContent = cardLabel;
+          const wantAmmoCls = ammoSt.spent && !ammoSt.jammed
             ? `hud6a-sq-ammo-badge${ammoSt.empty ? ' is-empty' : ' is-spent'}`
             : 'hud6a-sq-ammo-badge hidden';
           if (ammoBadgeEl.className !== wantAmmoCls) ammoBadgeEl.className = wantAmmoCls;
@@ -6703,21 +6886,32 @@ export class UIManager {
           btn.classList.toggle('is-empty', !isUnlimited && ch === 0 && cd === 0);
           if (hd.id === 'hq_satellite') {
             btn.classList.remove('is-sat-ready');
+            btn.setAttribute('aria-pressed', isActiveHq ? 'true' : 'false');
             const satLblEl = this._el('hud6a-btn-satellite-lbl');
             if (satLblEl) {
-              satLblEl.textContent = !hqCommsOnline
-                ? t(lang, 'hud6a.top_sat_hq_lost')
+              const satLblTxt = t(lang, 'hud6a.top_sat');
+              satLblEl.textContent = satLblTxt;
+              satLblEl.classList.toggle('is-six-lbl', satLblTxt.length === 6);
+              satLblEl.classList.toggle('is-med-lbl', satLblTxt.length === 7);
+              satLblEl.classList.toggle('is-long-lbl', satLblTxt.length === 8);
+              satLblEl.classList.toggle('is-xlong-lbl', satLblTxt.length >= 9);
+            }
+            const satCountEl = this._el('hud6a-btn-satellite-sub') || btn.querySelector('.hud-count');
+            if (satCountEl) {
+              satCountEl.textContent = !hqCommsOnline
+                ? '—'
                 : (cd > 0
-                  ? t(lang, 'hud6a.top_sat_cd', { n: cd })
-                  : ((!isUnlimited && ch <= 0) ? t(lang, 'hud6a.top_sat_empty') : t(lang, 'hud6a.top_sat')));
+                  ? t(lang, 'hud6a.sat_cd', { n: cd })
+                  : ((!isUnlimited && ch <= 0) ? '0' : t(lang, 'hud6a.sat_ready')));
             }
             const satTip = !hqCommsOnline
               ? t(lang, 'hud6a.top_sat_hq_lost')
               : (cd > 0
-                ? `${t(lang, 'hud6a.top_sat_tip')} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`
+                ? `${t(lang, 'hud6a.top_sat_tip')} · ${t(lang, 'hud6a.sat_cd', { n: cd })}`
                 : `${t(lang, 'hud6a.top_sat_tip')} (${isUnlimited ? '∞' : ch})`);
-            btn.setAttribute('title', satTip);
+            btn.dataset.tip = satTip;
             btn.setAttribute('aria-label', satTip);
+            btn.removeAttribute('title');
             continue;
           } else if (hd.id === 'hq_resupply') {
             btn.classList.remove('is-sup-ready');
@@ -6773,6 +6967,8 @@ export class UIManager {
     // Queue 13: Sync battlefield hover tactical inspection dossier card (strict class weapons, 0 AK fallback on armor/support/HQ, 0 idle writes)
     this.syncHud6aUnitHoverCard(state, uiState, this._lastRenderer3d || null);
 
+    const dock=this._el('hud6a-bc');
+    if (dock && dock.inert !== autoOn) dock.inert=autoOn;
     // 4. Bottom-Center Frameless Tactics directly left of Squad Strip: F Defend & Tab Next (dirty-signature guarded)
     const isDefOn = Boolean(sel && (uiState?.heldUnitIds?.has?.(sel.uid) || (sel.entrenched && (sel.ap || 0) <= 0)));
     const canDefendNow = Boolean(
@@ -6802,7 +6998,7 @@ export class UIManager {
     const selMaxHp = sel ? Math.max(1, Math.round(sel.maxHp || selDefUc?.hp || 100)) : 100;
     const showOrderBlock = Boolean(sel && sel.alive && sel.team === 'player');
     const tactSig = `${lang}|${sel ? sel.uid : -1}|${isDefOn ? 1 : 0}|${canDefendNow ? 1 : 0}|${showOrderBlock ? 1 : 0}|${selRoleText}|${selApText}|${selCurHp}/${selMaxHp}`;
-    if (tactSig !== this._lastHud6aTactSig) {
+    if (!autoOn && tactSig !== this._lastHud6aTactSig) {
       this._lastHud6aTactSig = tactSig;
       const ordersGroupEl = this._el('hud6a-orders-group');
       if (ordersGroupEl) ordersGroupEl.classList.toggle('hidden', !showOrderBlock);
@@ -6856,6 +7052,8 @@ export class UIManager {
     // 5. Bottom-Center: strictly 3 compact 1px weapon cards (1 Rifle, 2 Grenade, 3 RPG)
     // Stage 5.3 Node 1B: Evaluate valid live targets per weapon slot strictly via src/core/combat.js
     // (respecting AP cost 2/2/3, range 3/2/3, and LOS) + dirty-flag guarded DOM writes (0 idle churn!).
+    const isAiTurnLocked = Boolean(!state.over && (uiState?.aiRunning || isEnemyPhase));
+    if (!autoOn) {
     const rawActiveW = uiState?.assaultWeaponMode === 'grenade'
       ? 'grenade'
       : uiState?.assaultWeaponMode === 'rpg'
@@ -6890,15 +7088,15 @@ export class UIManager {
     const primaryWpn = primaryProfileFor(sel);
     const isSupportDockUnit = Boolean(sel && (sel.typeId === 'ew' || sel.typeId === 'rer_station' || sel.typeId === 'supply_truck'));
     const ammoStr = sel && sel.typeId === 'supply_truck'
-      ? `${Math.max(0, sel.resupplyCharges ?? 0)}/${Math.max(1, getUnitType('supply_truck')?.resupplyCharges ?? 3)}`
+      ? `${Math.max(0, Math.floor(sel.resupplyCharges) || 0)}/${Math.max(1, getUnitType('supply_truck')?.resupplyCharges ?? 3)}`
       : (sel && sel.ammo != null
-        ? `${Math.max(0, sel.ammo)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
+        ? `${Math.max(0, Math.floor(sel.ammo) || 0)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
         : '∞');
     const grenadeAmmoStr = sel && sel.maxGrenadeAmmo != null
-      ? `${Math.max(0, sel.grenadeAmmo ?? 0)}/${Math.max(1, sel.maxGrenadeAmmo)}`
+      ? `${Math.max(0, Math.floor(sel.grenadeAmmo) || 0)}/${Math.max(1, sel.maxGrenadeAmmo)}`
       : ammoStr;
     const rpgAmmoStr = sel && sel.maxRpgAmmo != null
-      ? `${Math.max(0, sel.rpgAmmo ?? 0)}/${Math.max(1, sel.maxRpgAmmo)}`
+      ? `${Math.max(0, Math.floor(sel.rpgAmmo) || 0)}/${Math.max(1, sel.maxRpgAmmo)}`
       : ammoStr;
     const weaponDefs = [
       { id: 'mg', lbl: primaryWpn.lbl, tip: primaryWpn.tip, profileKey: primaryWpn.key, ammoText: ammoStr },
@@ -6946,13 +7144,7 @@ export class UIManager {
           const eu = getUnitAt(state, tg.x, tg.y);
           if (eu && eu.alive && (eu.hp || 0) > 0 && eu.team !== 'player') {
             // Stage 2.15a Node 2: Strictly exclude fogged enemies and unrevealed building ambushes from "ЦЕЛЬ N" count!
-            const fogTile = state.fog?.player?.[eu.y]?.[eu.x];
-            const isHiddenAmbushOrFog = !eu.spotted && (
-              fogTile === 1 ||
-              eu.concealedFor?.player === true ||
-              (eu.ambushMode && !eu.ambushRevealed)
-            );
-            if (isHiddenAmbushOrFog) continue;
+            if (!visibleToPlayer(state,eu)) continue;
             if (!countedUids.has(eu.uid)) {
               countedUids.add(eu.uid);
               tgtCount++;
@@ -6969,13 +7161,7 @@ export class UIManager {
             if (countedUids.has(eu.uid)) continue;
             const dMan = Math.abs(eu.x - sel.x) + Math.abs(eu.y - sel.y);
             if (dMan < 1 || dMan > maxR) continue;
-            const fogTile = state.fog?.player?.[eu.y]?.[eu.x];
-            const isRevealedAmbush = Boolean(
-              (eu.ambushMode && eu.ambushRevealed) ||
-              eu.spotted ||
-              (fogTile === 0 && eu.concealedFor?.player !== true)
-            );
-            if (!isRevealedAmbush) continue;
+            if (!visibleToPlayer(state,eu)) continue;
             const eTile = state.grid?.[eu.y]?.[eu.x];
             if (eTile && (eTile.type === 'building' || eTile.type === 'urban_block' || eTile.type === 'bunker')) {
               countedUids.add(eu.uid);
@@ -6996,15 +7182,13 @@ export class UIManager {
     const selInEnemyEwDome = Boolean(
       sel &&
       selDefForStatus?.controlLink === 'radio' &&
-      Array.isArray(state.ewZones) &&
-      state.ewZones.some((z) => z && z.team !== sel.team && Math.hypot((z.x ?? 0) - sel.x, (z.y ?? 0) - sel.y) <= (z.radius ?? 4))
+      radioLinkBlocked(state, sel, uiState)
     );
     const selDroneOutSupply = Boolean(selHasBattery && selDefForStatus?.category === 'drone' && sel.inSupply === false);
 
     const totalReadyTargets = slotChecks.reduce((acc, sc) => acc + sc.tgtCount, 0);
     const isEwSelectedUnit = Boolean(sel && (sel.typeId === 'ew' || sel.typeId === 'rer_station'));
     const selCanAttack = Boolean(sel && !isEwSelectedUnit && ((getUnitType(sel.typeId)?.damage || 0) > 0 || isSupportDockUnit));
-    const isAiTurnLocked = Boolean(!state.over && (uiState?.aiRunning || state.activeTeam !== 'player'));
     const showWeaponDock = Boolean(
       !isEwSelectedUnit &&
       selCanAttack &&
@@ -7022,7 +7206,8 @@ export class UIManager {
         Math.abs(a.x - sel.x) + Math.abs(a.y - sel.y) === 1) ? 'field_stabilize' : '');
     const canTreat = Boolean(medicalOrder && showOrderBlock && !sel.critWounded && getAvailableCombatAp(sel) >= 1 &&
       !isAiTurnLocked && !uiState?.autoBattleActive && !state.over);
-    weaponsSig += `|med:${medicalOrder}:${canTreat}`;
+    const dressings = Math.max(0, Math.floor(sel?.bandageCharges ?? 1) || 0);
+    weaponsSig += `|med:${medicalOrder}:${canTreat}:${dressings}`;
     weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}|supp:${selSuppressedSig ? 1 : 0}:${selApPenSig}|wsel:${uiState?.weaponSelectActive ? 1 : 0}`;
 
     if (weaponsSig !== this._lastHud6aWeaponsSig) {
@@ -7037,8 +7222,10 @@ export class UIManager {
         medkit.classList.toggle('hidden', !['ass','inf','mor','eng','par'].includes(sel?.typeId));
         medkit.disabled = !canTreat;
         medkit.dataset.action = medicalOrder;
+        medkit.dataset.charges = String(dressings);
+        medkit.setAttribute('aria-disabled', String(!canTreat));
         setEquipment(medkit, 'ifak', 'H', t(lang, 'hud6a.medkit_tip'));
-        this._el('hud6a-medkit-lbl').textContent = t(lang, 'hud6a.medkit');
+        this._el('hud6a-medkit-lbl').textContent = t(lang, 'hud6a.medkit') + ' · ' + dressings;
       }
       const weaponsWrap = this._el('hud6a-weapons');
       if (weaponsWrap) {
@@ -7065,7 +7252,8 @@ export class UIManager {
         );
         const hideNonAssSlot = !isAssUnit && wd.id !== 'mg';
         card.classList.toggle('hidden', hideNonAssSlot);
-        const isCardDisabled = Boolean(hideNonAssSlot || isRadioJammedFpvCard || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
+        const depleted = Boolean(sel && /^0\//.test(wd.ammoText));
+        const isCardDisabled = Boolean(hideNonAssSlot || depleted || isRadioJammedFpvCard || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
         const isAct = activeW === wd.id && !isCardDisabled && !isEwPassiveCard;
         const isManualAreaWeapon = Boolean(
           wd.id === 'grenade' ||
@@ -7097,8 +7285,8 @@ export class UIManager {
         card.classList.toggle('is-manual-aim', isExplicitManualAim);
         card.classList.toggle('is-target-ready', isReadyTarget);
         card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
-        card.disabled = hideNonAssSlot;
-        card.tabIndex = hideNonAssSlot ? -1 : 0;
+        card.disabled = hideNonAssSlot || depleted;
+        card.tabIndex = card.disabled ? -1 : 0;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
         card.dataset.weaponKind = isManualAreaWeapon ? 'area' : (isSupportDockUnit ? 'support' : 'direct');
@@ -7108,7 +7296,7 @@ export class UIManager {
         card.setAttribute('aria-disabled', isCardDisabled || isEwPassiveCard ? 'true' : 'false');
         if (hideNonAssSlot || !sel) continue;
         const sprite = wd.id === 'mg' ? primarySprite : wd.id === 'grenade' ? 'f1' : 'rpg7';
-        const label = t(lang, wd.id === 'mg' ? primaryLabel : wd.lbl).toUpperCase();
+        const label = t(lang, isRadioJammedFpvCard ? 'fail.ew_jammed' : wd.id === 'mg' ? primaryLabel : wd.lbl).toUpperCase();
         const lblEl = this._el('hud6a-w-' + wd.id + '-lbl');
         if (lblEl) {
           lblEl.textContent = label;
@@ -7136,7 +7324,7 @@ export class UIManager {
         setEquipment(card,sprite,isEwPassiveCard ? t(lang,'hud.gear.passive') : isEwCard ? apTip : ammoVal,tip.join(' • '));
       }
     }
-
+    }
     // 6. Bottom-Right: Prominent brick-red End Turn control with 1px white border, key badge & honest all-units-done CSS pulse (0 idle DOM churn!)
     // Stage 2.13a Node 2: Unified check across ALL alive allied mobile units (INCLUDING EW/РЭБ and UAV/FPV).
     // End Turn NEVER turns red or pulses while EW, UAV, or any other allied unit still has available AP/actions!
@@ -7160,7 +7348,7 @@ export class UIManager {
       const isDisabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
       const isTurnReady = !isDisabled && mobileCount > 0 && unexhaustedCount === 0;
       const curTurn = Math.max(1, Number(state.turn || 1));
-      const maxTurns = Math.max(curTurn, Number(state.scenario?.turnLimit || state.turnLimit || 12));
+      const maxTurns = Math.max(curTurn, vcMaxTurns ?? state.scenario?.turnLimit ?? state.turnLimit ?? curTurn);
       const isCompactVw = typeof window !== 'undefined' && window.innerWidth <= 1440;
       const endSig = `${lang}|${isDisabled ? 1 : 0}|${isTurnReady ? 1 : 0}|${curTurn}|${maxTurns}|${totalReadyApSum}|${isCompactVw ? 1 : 0}`;
       if (endSig !== this._lastHud6aEndSig) {
@@ -7211,15 +7399,18 @@ export class UIManager {
           autoTurn.setAttribute('aria-pressed', String(Boolean(uiState.autoSingleTurn)));
           doctrine.textContent = t(lang,'commander.' + (state.autoDoctrine || 'balanced'));
           doctrine.title = t(lang,'commander.doctrine_tip');
-          tempo.textContent = uiState.autoBattleSpeed === 2 ? '2×' : '1×';
+          tempo.textContent = `${uiState.autoBattleSpeed || 1}×`;
           tempo.title = t(lang,'commander.tempo_tip');
-          report.hidden = !abOn || isAiTurnLocked || !uiState.autoBattleStatus;
-          report.textContent = report.hidden ? '' : uiState.autoBattleStatus;
+          report.hidden = !abOn;
+          report.textContent = abOn && !isAiTurnLocked ? uiState.autoBattleStatus : '';
         }
+        const effMaxTurns = vcMaxTurns ?? getScenarioMaxTurns(state);
         const turnStatus = this._el('hud6a-turn-status');
         if (turnStatus) turnStatus.textContent = isAiTurnLocked
           ? t(lang, '_tacticalHud.watchAi')
-          : t(lang, 'hud6a.turn_banner_title', { turn: state.turn });
+          : effMaxTurns != null
+            ? t(lang, 'hud6a.round_limit_fmt', { turn: state.turn, max: effMaxTurns })
+            : t(lang, 'hud6a.turn_banner_title', { turn: state.turn });
         const language = this._el('hud6a-lang');
         if (language) {
           language.textContent = lang.toUpperCase();
@@ -8437,9 +8628,7 @@ export class UIManager {
     const unit =
       rawUnit &&
       rawUnit.alive &&
-      (rawUnit.team === 'player' ||
-        rawUnit.spotted ||
-        (!fogged && rawUnit.concealedFor?.player !== true))
+      visibleToPlayer(state,rawUnit)
         ? rawUnit
         : null;
 
@@ -9358,7 +9547,7 @@ export class UIManager {
     let spottedCount = 0;
     for (const u of aliveE) {
       if (u.embarkedInId != null) continue;
-      const fogged = !u.spotted && (state.fog?.player?.[u.y]?.[u.x] === 1 || u.concealedFor?.player === true);
+      const fogged = !visibleToPlayer(state,u);
       if (fogged) continue;
       const def = getUnitType(u.typeId);
       if (!def) continue;
@@ -12518,6 +12707,8 @@ export class UIManager {
       el.addEventListener('mouseup', (e) => e.stopPropagation());
       el.addEventListener('pointerdown', (e) => e.stopPropagation());
       el.addEventListener('pointerup', (e) => e.stopPropagation());
+      el.addEventListener('click', (e) => e.stopPropagation());
+      el.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
     };
     stopBubble(this._el('hud6a-tc'));
     stopBubble(this._el('hud6a-tr'));
@@ -12527,8 +12718,12 @@ export class UIManager {
     stopBubble(this._el('hud6a-bc'));
     stopBubble(this._el('hud6a-squad-strip'));
     stopBubble(this._el('hud6a-br'));
+    stopBubble(this._el('hud6a-cam-mode-btn'));
+    stopBubble(this._el('hud6a-end-turn'));
 
     // Stage 2.25 (?v=225a): Block camera pan when interacting with minimap header or status controls
+    stopBubble(this._el('hud6a-roster-hdr'));
+    stopBubble(this._el('dev-top-bar'));
     stopBubble(this._el('hud6a-ai-bar'));
     this._el('hud6a-lang')?.addEventListener('click', () => this.handlers.onToggleLang?.());
     const mmHdr = this._el('hud6a-mm-hdr');
@@ -12814,7 +13009,6 @@ export class UIManager {
       this.handlers.onActivateHq?.(hqId);
     };
     this._el('hud6a-hq')?.addEventListener('click', activateSupport);
-    this._el('hud6a-btn-satellite')?.addEventListener('click', activateSupport);
     this._el('hud6a-medkit')?.addEventListener('click', (e) => {
       const btn = e.currentTarget;
       if (btn.disabled || !btn.dataset.action) return;
@@ -12898,7 +13092,7 @@ export class UIManager {
     this._el('hud6a-auto-turn')?.addEventListener('click', () => this.handlers.onAutoTurn?.());
     this._el('hud6a-doctrine')?.addEventListener('click', () => this.handlers.onCycleAutoBattleDoctrine?.());
     this._el('hud6a-tempo')?.addEventListener('click', () =>
-      this.handlers.onSetAutoBattleSpeed?.(this._lastUiState?.autoBattleSpeed === 2 ? 1 : 2));
+      this.handlers.onSetAutoBattleSpeed?.(({1:2,2:4,4:1})[this._lastUiState?.autoBattleSpeed] || 1));
 
     // Bottom-Right: End Turn
     this._el('hud6a-end-turn')?.addEventListener('click', (e) => {

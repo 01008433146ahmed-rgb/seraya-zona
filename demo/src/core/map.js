@@ -20,7 +20,7 @@ import {
   BAKHMUT_TACTICAL_V2,
   BAKHMUT_FLANK_CORRIDORS,
   isBakhmutTacticalV2
-} from './config.js?v=7e041e77d854';
+} from './config.js?v=49d87ed6eef8';
 import {
   nextRand,
   nextRandInt,
@@ -30,7 +30,7 @@ import {
   getUnitById,
   getUnitAt, observeSector,
   getAliveUnits
-} from './state.js?v=7e041e77d854';
+} from './state.js?v=49d87ed6eef8';
 
 export const ISO_ELEVATION_PX = 8;
 
@@ -1303,6 +1303,56 @@ export function isCityStreet(state, tile) {
     (tile.type === 'road' || tile.type === 'grass' || tile.type === 'crater' || tile.type === 'bridge');
 }
 
+// Local metres from the centre of the landing. Ordinary entrance bays use
+// (gx + gy) % 2. The west corner starts at -0.77, the east wing at wx 35.
+const STREET_PORTALS = {
+  front_left_6x2: [[1,9,0,1,-.3275,.52], [3,9,0,1,-.5,.52],
+    [5,9,0,1,.18,.52], [5,9,1,0,.85,-.26]],
+  front_center_low_3x2: [[8,9,0,1,.5,.52]],
+  front_right_intact_3x2: [[12,9,0,1,.5,.52]],
+  east_front_ruin_3x2: [[16,9,0,1,-.87,.56]],
+  back_left_graffiti_2x3: [[1,5,-1,0,-.72,-.5]],
+  back_left_5f_3x2: [[4,6,0,1,-.5,.52]],
+  back_center_5f_3x2: [[8,6,0,1,-.5,.52]],
+  back_right_5f_3x2: [[12,6,0,1,-.5,.52]],
+  // Gutted court has a central ground deck stair and a south cut cap.
+  east_back_gutted_3x2: [[16,6,0,1,0,.64]]
+};
+
+function panelId(t) {
+  return t && (t.type === 'building' || t.type === 'urban_block') && STREET_PORTALS[t.buildingId]
+    ? t.buildingId : null;
+}
+
+// (16,9) shares the static mesh of (17,9). Keep its mesh batching flag.
+function sealed(t,x,y) {
+  return t.sealedRubble && !(x === 16 && y === 9 && t.buildingId === 'east_front_ruin_3x2');
+}
+
+export function getCellPortal(map, ax, ay, bx, by) {
+  const grid = map.grid || map;
+  const a = grid[ay]?.[ax], b = grid[by]?.[bx];
+  const id = panelId(a);
+  if (!id || panelId(b) === id) return null;
+  for (const [x,y,dx,dy,ox,oz] of STREET_PORTALS[id]) {
+    if (ax === x && ay === y && bx === x+dx && by === y+dy) return {dx,dy,ox,oz};
+  }
+  // A destroyed bay also opens the adjoining rooms to the rubble.
+  return b?.type === 'ruins' && b.buildingId === id
+    ? {dx:bx-ax,dy:by-ay,ox:bx-ax,oz:by-ay} : null;
+}
+
+export function canTraverseCellEdge(map, ax, ay, bx, by) {
+  if (Math.abs(bx-ax) + Math.abs(by-ay) !== 1) return false;
+  const grid = map.grid || map;
+  const a = grid[ay]?.[ax], b = grid[by]?.[bx];
+  if (!a || !b || sealed(a,ax,ay) || sealed(b,bx,by)) return false;
+  const from = panelId(a), to = panelId(b);
+  if (from === to) return true;
+  if (from && to) return false;
+  return Boolean(from ? getCellPortal(map,ax,ay,bx,by) : getCellPortal(map,bx,by,ax,ay));
+}
+
 export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = null) {
   if (!unit || !isInBounds(state, x, y)) return Infinity;
 
@@ -1338,7 +1388,7 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
   }
 
   // The collapsed wing has no foothold, even for heavy-climb infantry.
-  if (tile.sealedRubble) return Infinity;
+  if (sealed(tile,x,y) || (chassis.isVehicle && tile.hasWreck)) return Infinity;
 
   // Land chassis: foot, uav_crew, wheeled, tracked
   if (tile.type === 'water') {
@@ -1360,6 +1410,7 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
     return Infinity;
   }
 
+  if (panelId(tile)) return 2;
   if (isCityStreet(state, tile)) return 1;
   if (terrain.isRoad) {
     const roadBase = chassis.isVehicle ? (GAME_CONSTANTS.VEHICLE_ROAD_COST || 1) : chassis.roadCost;
@@ -1409,6 +1460,7 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
 }
 
 export function getStepCost(state, unit, fromX, fromY, toX, toY, occGrid = null, remApOverride = null) {
+  if (!CHASSIS[getUnitType(unit?.typeId)?.chassis]?.isAir && !canTraverseCellEdge(state,fromX,fromY,toX,toY)) return Infinity;
   const base = getMoveCost(state, unit, toX, toY, occGrid, remApOverride);
   if (!Number.isFinite(base)) return Infinity;
 
@@ -1640,9 +1692,11 @@ export function getReachableTiles(state, unit, opts = null) {
         stepCost = airCost;
       } else {
         const tile = grid[ny][nx];
-        if (!tile || tile.sealedRubble) continue;
+        if (!canTraverseCellEdge(state,cx,cy,nx,ny) || (isVehicle && tile.hasWreck)) continue;
         const tt = tile.type;
-        if (!isNaval && isBakhmutStreetMap && !tile.hasBarricade && (tt === 'road' || tt === 'grass' || tt === 'crater' || tt === 'bridge')) {
+        if (isFootOrCrew && !isHeavyMortarCrew && panelId(tile)) {
+          stepCost = 2;
+        } else if (!isNaval && isBakhmutStreetMap && !tile.hasBarricade && (tt === 'road' || tt === 'grass' || tt === 'crater' || tt === 'bridge')) {
           stepCost = 1;
         } else {
           const terrain = TERRAIN[tt];
@@ -2070,7 +2124,7 @@ export function hasLos(state, x1, y1, x2, y2) {
   const elevGrid = state.elevation;
   const isHardWallTile = (gx, gy) => {
     const t = grid[gy]?.[gx];
-    return !t || t.type === 'urban_block' || t.type === 'building';
+    return !t || t.hasWreck || t.type === 'urban_block' || t.type === 'building';
   };
   if (dx <= 1 && dy <= 1) {
     // Even on an adjacent 1x1 diagonal, two flanking solid buildings seal the corner completely.
@@ -2091,7 +2145,7 @@ export function hasLos(state, x1, y1, x2, y2) {
     if (gx === x2 && gy === y2) return false;
     if (hasSmoke && isTileSmoked(state, gx, gy)) return true;
     const tile = grid[gy]?.[gx];
-    if (!tile) return true;
+    if (!tile || tile.hasWreck) return true;
     const tt = tile.type;
     // RC4.2: Multi-story & solid buildings ALWAYS hard-block intermediate direct-fire LOS regardless of height difference.
     if (tt === 'urban_block' || tt === 'building') {
@@ -2171,7 +2225,7 @@ export function findLosBlocker(state, x1, y1, x2, y2) {
   const elevGrid = state.elevation;
   const isHardWallTile = (gx, gy) => {
     const t = grid[gy]?.[gx];
-    return !t || t.type === 'urban_block' || t.type === 'building';
+    return !t || t.hasWreck || t.type === 'urban_block' || t.type === 'building';
   };
   if (dx <= 1 && dy <= 1) {
     if (dx === 1 && dy === 1 && isHardWallTile(x1, y2) && isHardWallTile(x2, y1)) {
@@ -2192,6 +2246,7 @@ export function findLosBlocker(state, x1, y1, x2, y2) {
     if (hasSmoke && isTileSmoked(state, gx, gy)) return { x: gx, y: gy, kind: 'smoke' };
     const tile = grid[gy]?.[gx];
     if (!tile) return { x: gx, y: gy, kind: 'terrain' };
+    if (tile.hasWreck) return { x: gx, y: gy, kind: 'wreck' };
     const tt = tile.type;
     if (tt === 'urban_block' || tt === 'building') {
       return { x: gx, y: gy, kind: 'building' };
@@ -2514,7 +2569,7 @@ function getSupplyStepCost(state, team, x, y) {
   if (!tile || !terrain) return Infinity;
 
   const weather = WEATHER[state.weather] || WEATHER.clear;
-  if (tile.type === 'urban_block') return Infinity;
+  if (tile.type === 'urban_block' && !panelId(tile)) return Infinity;
   if (tile.type === 'water') {
     return weather.freezesWater ? 2.0 : Infinity;
   }
@@ -2560,6 +2615,7 @@ function runSupplyBfs(state, team, seeds) {
       const ny = cur.y + dy;
       if (!isInBounds(state, nx, ny)) continue;
 
+      if (!canTraverseCellEdge(state,cur.x,cur.y,nx,ny)) continue;
       const step = getSupplyStepCost(state, team, nx, ny);
       if (!Number.isFinite(step)) continue;
 
@@ -2670,7 +2726,7 @@ function runTileRadiusSupplyBfs(state, team, seeds, maxDist, ownBuffers = false)
       const tile = grid[ny][nx];
       if (!tile) continue;
       if (tile.type === 'water' && !frozenWater) continue;
-      if (tile.type === 'urban_block') continue;
+      if ((tile.type === 'urban_block' && !panelId(tile)) || !canTraverseCellEdge(state,cx,cy,nx,ny)) continue;
 
       // Enemy units physically sever supply corridors!
       if (occGrid[nKey] === -1) continue;
@@ -2731,7 +2787,7 @@ export function isTileInRearSupplyBand(state, team, tx, ty) {
   if (!inRearRows) return false;
   const tile = getTile(state, tx, ty);
   if (!tile) return false;
-  if (tile.type === 'urban_block') return false;
+  if (tile.type === 'urban_block' && !panelId(tile)) return false;
   if (tile.type === 'water' && state.weather !== 'winter_frost') return false;
   const occ = getUnitAt(state, tx, ty);
   if (occ && occ.alive && occ.team !== team) return false;
@@ -3453,6 +3509,7 @@ export const MapEngine = Object.freeze({
   screenToIsoWithElevation,
   generateMap,
   getMoveCost,
+  canTraverseCellEdge, getCellPortal,
   getStepCost,
   findPath,
   isInfantry3ApMoveBudgetUnit,

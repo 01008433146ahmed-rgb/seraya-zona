@@ -1,3 +1,4 @@
+import { visibleToPlayer } from './visibility.js?v=49d87ed6eef8';
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Isometric 2D Vector Canvas Renderer
 // Pure ES6 presentation module: reads state cleanly, ZERO state mutation,
@@ -15,7 +16,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js?v=7e041e77d854';
+} from '../core/config.js?v=49d87ed6eef8';
 import {
   isInBounds,
   getTile,
@@ -24,29 +25,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js?v=7e041e77d854';
+} from '../core/state.js?v=49d87ed6eef8';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js?v=7e041e77d854';
-import { CombatSystem } from '../core/combat.js?v=7e041e77d854';
-import { t } from '../i18n.js?v=7e041e77d854';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=7e041e77d854';
-import { hdAtlas } from './hdAssets.js?v=7e041e77d854';
-import { webglStrikeEngine } from './webglStrikeEngine.js?v=7e041e77d854';
-import { Renderer3D } from './engine3d/renderer3d.js?v=7e041e77d854';
+} from '../core/map.js?v=49d87ed6eef8';
+import { CombatSystem } from '../core/combat.js?v=49d87ed6eef8';
+import { t } from '../i18n.js?v=49d87ed6eef8';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=49d87ed6eef8';
+import { hdAtlas } from './hdAssets.js?v=49d87ed6eef8';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=49d87ed6eef8';
+import { Renderer3D } from './engine3d/renderer3d.js?v=49d87ed6eef8';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js?v=7e041e77d854';
-import { impactCutaway } from './impactCutaway.js?v=7e041e77d854';
-import { soundEngine } from './sound.js?v=7e041e77d854';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=7e041e77d854';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=7e041e77d854';
+} from './damageModel.js?v=49d87ed6eef8';
+import { impactCutaway } from './impactCutaway.js?v=49d87ed6eef8';
+import { soundEngine } from './sound.js?v=49d87ed6eef8';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=49d87ed6eef8';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=49d87ed6eef8';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -3893,6 +3894,26 @@ export class Renderer {
     let has3dDirectOrMissileContact = isHqCruiseMissile;
     for (const ev of events) {
       if (!ev) continue;
+      if (this.renderer3d?._lastState) {
+        const stCut = this.renderer3d._lastState;
+        if (ev.fromX != null && ev.fromY != null && stCut.grid?.[Math.round(ev.fromY)]?.[Math.round(ev.fromX)]?.buildingId) {
+          const attCut = ev.attackerId != null ? stCut.units?.find((u) => u && u.uid === ev.attackerId) : null;
+          if (!attCut || attCut.team === 'player' || visibleToPlayer(stCut, attCut, ev.fromX, ev.fromY)) {
+            this.renderer3d.openBuildingCutAtTile?.(stCut, ev.fromX, ev.fromY, 1550);
+          }
+        }
+        const tCutX = ev.toX ?? ev.x;
+        const tCutY = ev.toY ?? ev.y;
+        if (tCutX != null && tCutY != null && stCut.grid?.[Math.round(tCutY)]?.[Math.round(tCutX)]?.buildingId) {
+          const defCut = ev.unitId != null
+            ? stCut.units?.find((u) => u && u.uid === ev.unitId)
+            : stCut.units?.find((u) => u && u.x === Math.round(tCutX) && u.y === Math.round(tCutY));
+          if (!defCut || defCut.team === 'player' || ev.team === 'player' || visibleToPlayer(stCut, defCut, tCutX, tCutY)) {
+            this.renderer3d.openBuildingCutAtTile?.(stCut, tCutX, tCutY, 1550);
+          }
+        }
+      }
+      if (deferDamageToContact && ev.type !== 'projectile') continue;
       if (ev.type === 'projectile') {
         if (isHqArtySalvo || isHqCruiseMissile) continue;
         if (ev.fromX !== undefined && ev.fromY !== undefined) {
@@ -3934,11 +3955,11 @@ export class Renderer {
         let dur = isBomberDrop
           ? 1480
           : isFpvStrikeDrone
-            ? Math.round(clamp(1240 + tileDist * 65, 1280, 1740))
+            ? (opts?.fpvFlightMs || Math.round(clamp(380+tileDist*6,380,460)))
             : isDrone
               ? 2450
               : isMortar
-                ? Math.round(clamp(860 + tileDist * 38, 860, 1140))
+                ? Math.round(clamp(260+tileDist*8,260,350))
                 : isTankDirect
                   ? Math.round(clamp(145 + tileDist * 16, 145, 235))
                   : isBtrDirect
@@ -4115,9 +4136,12 @@ export class Renderer {
         }
         if (dmgVal > 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
           const hpLbl = t(lang, 'hud6a.hp_unit');
-          const hpTxt = ev.killed
-            ? `-${dmgVal} ${hpLbl} ✕`
-            : `-${dmgVal} ${hpLbl}`;
+          const parts = ['-'+dmgVal+' '+hpLbl];
+          if (ev.isCrit) parts.push(t(lang,'react.crit').replace(/!$/,''));
+          if (ev.suppressed || events.some(e=>e.type==='suppress' && e.x===ev.x && e.y===ev.y))
+            parts.push(t(lang,'hud6a.status_suppressed'));
+          if (ev.killed) parts.push(t(lang,'hud6a.roster_lost'));
+          const hpTxt = parts.join(' • ');
           this._pushDedupedFloatingText({
             kind: 'damage_hp',
             x: ev.x,
@@ -4126,21 +4150,10 @@ export class Renderer {
             gy: ev.y,
             text: hpTxt,
             severity: ev.killed ? 'kill' : 'hit',
-            color: ev.killed ? '#fecaca' : '#fff1f2',
-            borderColor: ev.killed ? '#ef4444' : '#f97316',
-            bgColor: ev.killed ? 'rgba(69, 10, 10, 0.96)' : 'rgba(54, 12, 10, 0.94)',
             delay,
             elapsed: 0,
             duration: ev.killed ? 2100 : 1850
           });
-          // Live compact combat micro-reaction pill (strictly i18n RU/EN, non-overlapping vertical slot, synced to impact frame)
-          if (ev.isCrit) {
-            this.spawnUnitReaction(ev.x, ev.y, 'crit', lang, delay);
-          } else if (ev.isRicochet) {
-            this.spawnUnitReaction(ev.x, ev.y, 'ricochet', lang, delay);
-          } else if (ev.coverSaved) {
-            this.spawnUnitReaction(ev.x, ev.y, 'cover_save', lang, delay);
-          }
         } else if (dmgVal <= 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
           this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, delay);
         }
@@ -4376,6 +4389,7 @@ export class Renderer {
       const hpVal = hpMatch ? Math.round(Number(hpMatch[1].replace(',', '.'))) : 0;
       if (!Number.isFinite(hpVal) || hpVal <= 0) return;
     }
+    if (/^(?:★|пуск\s+(?:дрон|fpv)|launch\s+(?:drone|fpv))/i.test(cleanText)) return;
     entry.text = cleanText;
     const prio =
       entry.kind === 'damage_hp'
@@ -4391,76 +4405,27 @@ export class Renderer {
                 : (entry.large ? 2 : 1);
     entry.priority = prio;
 
-    // 1. Suppress duplicate or stacked utility tags on the exact same tile `(gx, gy)`,
-    //    while STRICTLY GUARANTEEING every `damage_hp` popup (`-16 HP`) and compact `unit_reaction` badge
-    //    stack cleanly without overlapping each other!
-    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
-      const ex = this.floatingTexts[i];
-      if (!ex || ex.elapsed >= ex.duration) continue;
-      const sameTile = (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy;
-      const sameText = ex.text === cleanText;
-      if (entry.kind === 'damage_hp') {
-        if (sameTile && ex.kind !== 'damage_hp' && ex.kind !== 'move_halt' && ex.kind !== 'ambush_intercept' && ex.kind !== 'unit_reaction') {
-          this.floatingTexts.splice(i, 1);
-        }
-        continue;
-      }
-      if (entry.kind === 'unit_reaction') {
-        if (sameTile && ex.kind === 'unit_reaction') {
-          if (sameText || (ex.priority || 1) >= prio) {
-            return;
-          }
-          this.floatingTexts.splice(i, 1);
-        }
-        continue;
-      }
-      if (sameTile) {
-        if (ex.kind === 'damage_hp') {
-          if (entry.kind === 'move_halt' || entry.kind === 'ambush_intercept') continue;
-          return; // Keep guaranteed numeric HP damage popup uncluttered by secondary status text
-        }
-        if (ex.kind === 'unit_reaction') {
-          continue;
-        }
-        if (entry.kind === 'move_halt' && ex.kind !== 'move_halt') {
-          continue;
-        }
-        if (ex.kind === 'move_halt' && entry.kind !== 'move_halt') {
-          continue;
-        }
-        if (entry.kind === 'ambush_intercept' && ex.kind !== 'ambush_intercept') {
-          continue;
-        }
-        if (ex.kind === 'ambush_intercept' && entry.kind !== 'ambush_intercept') {
-          continue;
-        }
-        if (ex.kind === 'breach_tag' && entry.kind !== 'breach_tag') {
-          return; // Never stack secondary status texts on top of primary blast/breach outcome
-        }
-        if (sameText || (ex.priority || 1) >= prio) {
-          return; // Keep existing equal-or-higher-priority tag on this tile
-        }
-        this.floatingTexts.splice(i, 1); // Replace weaker tag with primary combat outcome
-      } else if (sameText && ex.kind !== 'damage_hp' && Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
-        return; // Avoid duplicate AOE utility text on adjacent tiles (never applied to damage_hp!)
-      }
+    // One outcome per cell. Secondary labels cannot cover an active damage report.
+    for (let i=this.floatingTexts.length-1;i>=0;i--) {
+      const other=this.floatingTexts[i];
+      if (!other || (other.gx ?? other.x)!==gx || (other.gy ?? other.y)!==gy) continue;
+      if (other.elapsed < other.duration && other.priority>prio) return;
+      this.floatingTexts.splice(i,1);
     }
+    entry.text = '[ '+cleanText.replace(/^\[\s*|\s*\]$/g,'').replace(/!$/,'')+' ]';
+    entry.color='#e6e2d8';
+    entry.borderColor='rgba(180,174,157,.40)';
+    entry.bgColor='rgba(10,14,18,.90)';
 
     // 2. Deterministic vertical slot allocation + time staggering so damage, status & reactions
     //    NEVER overlap on the same or adjacent tiles (`<= 1`)!
     const SLOT_STRIDE_PX = 36;
     let usedSlotsMask = 0;
-    let hasSameTileDmg = false;
-    let sameTileCount = 0;
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ex = this.floatingTexts[i];
       if (!ex || ex.elapsed >= ex.duration) continue;
       const exGx = ex.gx ?? ex.x;
       const exGy = ex.gy ?? ex.y;
-      if (exGx === gx && exGy === gy) {
-        sameTileCount++;
-        if (ex.kind === 'damage_hp') hasSameTileDmg = true;
-      }
       if (Math.abs(exGx - gx) <= 1 && Math.abs(exGy - gy) <= 1) {
         const sIdx = Number.isFinite(ex.slotIdx) ? ex.slotIdx : Math.round((ex.slotOffsetPx || 0) / SLOT_STRIDE_PX);
         if (sIdx >= 0 && sIdx < 8) usedSlotsMask |= (1 << sIdx);
@@ -4470,20 +4435,6 @@ export class Renderer {
     entry.duration = Math.max(entry.duration || 1400, (entry.delay || 0) + (entry.kind === 'damage_hp' ? 1350 : 1250));
     // Strict density cap in eye-level SquadCam: preserve both ambush_intercept & damage_hp without evicting either
     const inSqCamCap = Boolean(this.renderer3d?.isSquadCamActive?.());
-    if (inSqCamCap && sameTileCount >= 2 && entry.kind !== 'damage_hp' && entry.kind !== 'ambush_intercept') {
-      let evicted = false;
-      for (let i = 0; i < this.floatingTexts.length; i++) {
-        const ex = this.floatingTexts[i];
-        if (ex && (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy && ex.kind !== 'damage_hp' && ex.kind !== 'ambush_intercept') {
-          this.floatingTexts.splice(i, 1);
-          evicted = true;
-          break;
-        }
-      }
-      if (!evicted && sameTileCount >= 3) {
-        return;
-      }
-    }
     if (inSqCamCap && this.floatingTexts.length >= 5) {
       let evictIdx = -1;
       for (let i = 0; i < this.floatingTexts.length; i++) {
@@ -4501,6 +4452,17 @@ export class Renderer {
     }
     entry.slotIdx = freeSlot;
     entry.slotOffsetPx = freeSlot * SLOT_STRIDE_PX;
+    if (
+      this.renderer3d?._lastState &&
+      Number.isFinite(gx) &&
+      Number.isFinite(gy) &&
+      (entry.kind === 'damage_hp' || entry.kind === 'ambush_intercept' || entry.kind === 'move_halt' || entry.kind === 'unit_reaction' || entry.kind === 'breach_tag')
+    ) {
+      const stToast = this.renderer3d._lastState;
+      if (stToast.grid?.[Math.round(gy)]?.[Math.round(gx)]?.buildingId) {
+        this.renderer3d.openBuildingCutAtTile?.(stToast, gx, gy, (entry.duration || 1350) + 1100);
+      }
+    }
     this.floatingTexts.push(entry);
   }
 
@@ -5184,6 +5146,7 @@ export class Renderer {
 
     if (is3d) {
       try {
+        this.renderer3d.syncActiveToastCutaways?.(state, this.floatingTexts);
         this.renderer3d.render(state, uiState, dtMs, timeSec);
       } catch (err3d) {
         if (nowMs - (this._last3dErrWarnMs || 0) > 2000) {
@@ -6219,8 +6182,9 @@ export class Renderer {
       !revealAll
     );
 
-    // Floating red ambush facade shields disabled — spotted enemies use flat ground cell [ ] brackets only (`floatingEnemyIconsCount === 0`)
-    if (false && isSquadCamNow && !uiState?.cinemaDemoActive && !uiState?.isPanorama && this.renderer3d?.camera?.vpMat) {
+    // The facade anchor replaces the infantry shield for an active ambush.
+    this._ambushSignsDrawn = 0;
+    if (isSquadCamNow && !uiState?.cinemaDemoActive && !uiState?.isPanorama && this.renderer3d?.camera?.vpMat) {
       const ambAnchors = this.renderer3d.getActiveAmbushFacadeAnchors?.(state);
       const ambCount = this.renderer3d.getActiveAmbushFacadeAnchorCount?.() || 0;
       if (Array.isArray(ambAnchors) && ambCount > 0) {
@@ -6291,6 +6255,7 @@ export class Renderer {
           ctx.fillStyle = '#F8FAFC';
           ctx.fillRect(-1.0, -3.2, 2.0, 3.6);
           ctx.fillRect(-1.0, 1.4, 2.0, 1.8);
+          this._ambushSignsDrawn++;
           ctx.restore();
         }
       }
@@ -6672,11 +6637,7 @@ export class Renderer {
       const visHpHold = uiState?.visualHpOverrides?.get?.(u.uid);
       const effAlive = u.alive || Boolean(visHpHold?.holdPreImpact && (visHpHold.hp ?? 0) > 0);
       if (!effAlive) continue;
-      const vis =
-        revealAll ||
-        u.team === 'player' ||
-        u.spotted ||
-        (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
+      const vis = revealAll || visibleToPlayer(state,u);
       if (!vis) continue;
       if (u.team !== 'player' && strictSquadLos && !hasDirectSquadLos(u)) {
         markerStats.losHiddenEnemies++;
@@ -7263,17 +7224,7 @@ export class Renderer {
       }
 
       // Unified compact unit marker typography & sizing across ALL units (allies and enemies match cleanly)
-      const vetRec = (!isEnemy && u.alive && uiState.unitVeterancy?.get?.(u.uid)) || null;
-      const vetRank = vetRec?.rank || 0;
-      const plateLabel = vetRank >= 3
-        ? `${t(lang, 'vet.badge_guard')} ${classTag}`
-        : vetRank === 2
-          ? `★★ ${classTag}`
-          : vetRank === 1
-            ? `★ ${classTag}`
-            : classTag;
-      if (vetRank >= 1 && !uiState.cinemaDemoActive) markerStats.veteranRankPlatesCount++;
-      if (!isEnemy && vetRank >= 2 && !uiState.cinemaDemoActive) markerStats.goldBorderPlatesCount++;
+      const plateLabel = classTag;
       const compactEnemyTag = isCompactOverviewEnemy && plateLabel.length > 4
         ? plateLabel.slice(0, 3).toUpperCase()
         : plateLabel;
@@ -9655,7 +9606,7 @@ export class Renderer {
       const { line1, accentBorder } = hoverFireCardSpec;
       const { x: cx0, y: cy0, w: cw, h: ch } = hoverCardRect;
       ctx.save();
-      ctx.fillStyle = hoverFireCardSpec.compactAim ? 'rgba(18, 23, 26, 0.91)' : 'rgba(14, 11, 18, 0.94)';
+      ctx.fillStyle = 'rgba(10, 14, 18, 0.90)';
       roundRectPath(ctx, cx0, cy0, cw, ch, hoverFireCardSpec.compactAim ? 3 : 6);
       ctx.fill();
       ctx.strokeStyle = accentBorder || '#fb7185';
@@ -10121,7 +10072,7 @@ export class Renderer {
         else ctx.rect(drawX - tw * 0.5, drawY - th * 0.5, tw, th);
         ctx.fill();
         ctx.strokeStyle = ft.borderColor || ft.color || '#c8d2dc';
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 1;
         ctx.stroke();
         ctx.fillStyle = ft.color || '#fff1f2';
         ctx.textAlign = 'center';
@@ -13218,6 +13169,22 @@ export class Renderer {
       if (tNorm >= 1) continue;
 
       const p = this._tileToWorld(state, ft.gx, ft.gy);
+      if (
+        this._is3dActive &&
+        this.renderer3d &&
+        (ft.kind === 'damage_hp' || ft.kind === 'ambush_intercept' || ft.kind === 'unit_reaction') &&
+        state.grid?.[Math.round(ft.gy)]?.[Math.round(ft.gx)]?.buildingId
+      ) {
+        const recToast = this.renderer3d.getBuildingCutRec?.(Math.round(ft.gx), Math.round(ft.gy));
+        if (recToast && !recToast.isOutskirts) {
+          if (!recToast.wantCut || (recToast.currentCut || 0) < 0.99) {
+            this.renderer3d.openBuildingCutAtTile?.(state, ft.gx, ft.gy, Math.max(1100, (ft.duration - ft.elapsed) + 1100));
+            if (!recToast.wantCut || (recToast.currentCut || 0) < 0.99) {
+              this.renderer3d._closedRoofInteriorHitsCount = (this.renderer3d._closedRoofInteriorHitsCount || 0) + 1;
+            }
+          }
+        }
+      }
       const lift = tNorm * (ft.kind === 'breach_tag' ? 22 : 28);
       const alpha = tNorm < 0.72 ? 1 : (1 - tNorm) / 0.28;
       const slotY = ft.slotOffsetPx || 0;
@@ -13583,7 +13550,7 @@ export class Renderer {
     // Units (HQ Bunker highlighted in gold)
     for (const u of getAliveUnits(state)) {
       if (u.embarkedInId) continue;
-      if (u.team !== 'player' && !u.spotted && (state.fog?.player?.[u.y]?.[u.x] || u.concealedFor?.player)) continue;
+      if (!visibleToPlayer(state,u)) continue;
       if (u.typeId === 'hq_bunker') {
         mctx.fillStyle = u.team === 'player' ? '#fbbf24' : '#ff3b3b';
         mctx.fillRect(u.x * sx - 1.5, u.y * sy - 1.5, Math.max(5, sx + 3), Math.max(5, sy + 3));

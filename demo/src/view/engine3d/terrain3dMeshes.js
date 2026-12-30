@@ -4,8 +4,9 @@
 // ZERO Minecraft stepped tile cliffs, ZERO green cone trees, ZERO pool-blue!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { TILE_WORLD_SIZE, ELEV_WORLD_STEP } from './math3d.js?v=7e041e77d854';
-import { MeshBuilder3D, makeRng3D, shadeCol, mixCol } from './meshBuilder.js?v=7e041e77d854';
+import { canTraverseCellEdge, getCellPortal } from '../../core/map.js?v=49d87ed6eef8';
+import { TILE_WORLD_SIZE, ELEV_WORLD_STEP } from './math3d.js?v=49d87ed6eef8';
+import { MeshBuilder3D, makeRng3D, shadeCol, mixCol } from './meshBuilder.js?v=49d87ed6eef8';
 
 function getBiomePalette(weather = 'clear') {
   if (weather === 'winter_frost') {
@@ -1165,7 +1166,7 @@ function getBakhmutCellLocalBounds(cellInfo) {
   const edgeW = cellInfo?.abutSetbackW ? -seamEdge : (westCorner ? -0.77 : -sideHs);
   const edgeE = cellInfo?.seamEastToOutskirts ? 1.000 : (cellInfo?.abutSetbackE ? seamEdge : sideHs);
   // Reserve the cantilever inside the occupied tile, including the slab nose.
-  const panel = cl?.floors === 5 && !cl.isEastBackGutted;
+  const panel = cl?.panelFootprint;
   const edgeN = panel ? -0.52 : -hs;
   const edgeS = Number.isFinite(cellInfo?.customSouthZMax) ? cellInfo.customSouthZMax : (panel ? 0.52 : hs);
   const xMin = joinW ? -1.000 : edgeW;
@@ -1436,8 +1437,9 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     const isEastBackGutted = compDamageProfile === 'gutted_5f_south' || compBuildingId === 'east_back_gutted_3x2';
     const isCollapsed1x1Shell = isSingle1x1Cell && !isSingle1x1Tp && !isLowRuinShell;
     const isStepped1x2Wing = !isSingle1x1Cell && !isLowRuinShell && !isSteppedRuinBlock && nCells === 2;
-    const isLinear = !isSingle1x1Cell && (spanW === 1 || spanD === 1) && nCells === Math.max(spanW, spanD);
-    const shape = isSingle1x1Tp
+    // Use the surviving footprint, including fragments left after a breach.
+    const utility = Math.min(spanW, spanD) === 1;
+    const shape = utility ? 'utility' : isSingle1x1Tp
       ? 'single_tp'
       : isLowRuinShell
         ? 'low_ruin_shell'
@@ -1447,7 +1449,7 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
             ? 'collapsed_1x1_shell'
             : isStepped1x2Wing
               ? 'stepped_1x2_wing'
-              : (isLinear ? 'linear' : 'l_shape');
+              : 'l_shape';
     const cHash = ((minGx * 37 + minGy * 53 + nCells * 19 + cid * 11 + (rngBase & 0xffff) + (damageSeedXor & 0x7fff)) >>> 0);
 
     const isFrontRight4FEndCollapse = false;
@@ -1478,15 +1480,21 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       wallH = 3.76;
     }
 
+    // Keep the original setbacks for the room and portal coordinates.
+    const panelFootprint = floors === 5 && !isEastBackGutted;
+    if (utility) {
+      floors = 1;
+      wallH = 3.04 + (cHash % 4) * .05;
+    }
     if (isSingle1x1Tp) tpSubstation1x1Count++;
     else if (isCollapsed1x1Shell || isLowRuinShell) collapsedShell1x1Count++;
     else if (isStepped1x2Wing || isSteppedRuinBlock) steppedWing1x2Count++;
     else multiCellClusterCount++;
     if (shape === 'l_shape') lShapedClusterCount++;
-    if (!isCollapsed1x1Shell && !isStepped1x2Wing && !isLowRuinShell && !isSteppedRuinBlock) roofTypeCounts.flat_bitumen++;
+    if (utility || (!isCollapsed1x1Shell && !isStepped1x2Wing && !isLowRuinShell && !isSteppedRuinBlock)) roofTypeCounts.flat_bitumen++;
     else roofTypeCounts.tech_shed++;
 
-    const wantMainBar = floors >= 4 || isLowRuinShell || isSteppedRuinBlock;
+    const wantMainBar = utility || floors >= 4 || isLowRuinShell || isSteppedRuinBlock;
     clusters.push({
       id: cid,
       compId: ci,
@@ -1494,7 +1502,8 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       damageProfile: compDamageProfile,
       mainBarRect: wantMainBar ? findMainBarRect(comp, minGx, minGy, spanW, spanD) : null,
       shape,
-      archetype: isSingle1x1Tp
+      utility, panelFootprint,
+      archetype: utility ? 'utility_1f' : isSingle1x1Tp
         ? 'tp_substation_1x1'
         : isLowRuinShell
           ? 'low_ruin_shell'
@@ -1530,7 +1539,7 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       spanD,
       anyEnterable,
       anyDamaged,
-      roofType: (isCollapsed1x1Shell || isStepped1x2Wing || isLowRuinShell || (isSteppedRuinBlock && !isEastBackGutted)) ? 'collapsed_open' : 'flat_bitumen',
+      roofType: !utility && (isCollapsed1x1Shell || isStepped1x2Wing || isLowRuinShell || (isSteppedRuinBlock && !isEastBackGutted)) ? 'collapsed_open' : 'flat_bitumen',
       roofMat: 'bitumen',
       endStyle: 'flat',
       floors,
@@ -1568,7 +1577,6 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       const joinSW = cellToCluster.get(`${gx - 1},${gy + 1}`) === cid;
       const joinSE = cellToCluster.get(`${gx + 1},${gy + 1}`) === cid;
 
-      const highFirst = (cl.cHash & 1) === 0;
       const isSpur = Boolean(rect && !inMainBar(rect, gx, gy));
       const shell = rect && !isSpur ? {
         connW: gx > rect.minGx, connE: gx < rect.maxGx,
@@ -1592,7 +1600,10 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       let collapseMode = 'none';
       let cellFloors = cl.floors;
       let cellWallH = cl.wallH;
-      if (isSpur) {
+      if (cl.utility) {
+        if (cl.isLowRuinShell && gx === cl.maxGx && gy === cl.maxGy) customSouthZMax = .540;
+        else if (cl.isEastBackGutted && gy === cl.maxGy) customSouthZMax = .640;
+      } else if (isSpur) {
         cellFloors = 1;
         cellWallH = +(0.98 + (((gx * 5 + gy * 3) % 5) * 0.095)).toFixed(3);
       } else if (cl.isLowRuinShell) {
@@ -1630,11 +1641,8 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         minorParapetChip = 'SE';
       } else if (cl.isCompact5FC && rect && gx === rect.maxGx && gy === rect.maxGy) {
         upperRightRoofScar = true;
-      } else if (cl.isStepped1x2Wing) {
-        cellFloors = (idx === 0 ? highFirst : !highFirst) ? 4 : 2;
-        cellWallH = +(0.34 + cellFloors * 0.84 + 0.06).toFixed(3);
       }
-      const isLowOrOpenTop = isSpur || cl.isCollapsed1x1Shell || cl.isLowRuinShell || collapseMode !== 'none' || (cl.isStepped1x2Wing && cellFloors <= 2);
+      const isLowOrOpenTop = !cl.utility && (isSpur || cl.isLowRuinShell || collapseMode !== 'none');
       const roofAnchorY = isLowOrOpenTop ? 0.14 : (cellWallH + 0.015);
 
       const info = {
@@ -1695,7 +1703,7 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     }
   }
 
-  const fiveStoryClusters = clusters.filter((c) => !c.isSingle1x1Tp && !c.isLowRuinShell && !c.isCollapsed1x1Shell && !c.isStepped1x2Wing && (c.floors === 5 || c.isEastBackGutted || c.isGraffitiUpperBlind));
+  const fiveStoryClusters = clusters.filter(c => !c.utility && !c.isSingle1x1Tp && !c.isLowRuinShell && (c.floors === 5 || c.isEastBackGutted || c.isGraffitiUpperBlind));
 
   // Step 3/3: `СЕРАЯ ЗОНА` roof/parapet stencil completely removed (`0` letters in geometry & textures!).
   const graffitiAnchor = null;
@@ -2730,32 +2738,34 @@ function emitCableTube3D(mb, pts, rad, col, spec = 0.14, heat = 0.02) {
 // Closed continuous multi-loop SV-95 power/lighting network (0 orphan poles, 0 dead-end spans, 0 roof/ground contacts).
 const SV95_METRE = .84 / 2.8;
 const SV95_POLE_SPECS = [
-  // 1) North street (`y = 1..2`, `z = -0.46`, bracket facing south `+Z` toward carriageway)
-  ['N0',  -0.54, -0.46, .134, 'x',  1],
-  ['N1',   5.80, -0.46, .132, 'x',  1],
-  ['N2',  12.60, -0.46, .132, 'x',  1],
-  ['N3',  21.80, -0.46, .132, 'x',  1],
-  ['N4',  29.00, -0.46, .132, 'x',  1],
-  ['N5',  36.16, -0.46, .132, 'x',  1],
+  // At the perimeter run the bracket parallel to the narrow sidewalk,
+  // between the PO-2 footing cups and the playable lane.
+  ['N0',  -1.45,  0.64, .134, 'z',  1],
+  ['N1',   5.80, -0.14, .132, 'z',  1],
+  ['N2',  12.60, -0.14, .132, 'z',  1],
+  ['N3',  21.80, -0.14, .132, 'z',  1],
+  ['N4',  29.00, -0.14, .132, 'z',  1],
+  ['N5',  35.40, -0.14, .132, 'z',  1],
   // 2) East side street & open courtyard passage down to Main Avenue
-  ['E0',  39.88, -0.46, .118, 'z', -1],
-  ['E1',  39.88, 10.35, .118, 'z', -1],
-  ['E2',  46.08, 10.35, .118, 'z', -1],
+  ['E0',  39.48, -0.20, .132, 'z', -1],
+  ['E1',  39.88, 10.35, .132, 'z', -1],
+  ['E2',  45.78, 10.35, .132, 'z', -1],
   // 3) East Main Avenue closed loop (north & south sidewalks)
   ['EA1', 46.08, 20.34, .132, 'x',  1],
-  ['EA0', 38.28, 20.34, .132, 'x',  1],
-  ['EA2', 55.20, 20.34, .132, 'x',  1],
-  ['EA3', 64.40, 20.34, .132, 'x',  1],
+  ['EA0', 38.28, 20.44, .132, 'x',  1],
+  // Centre on blind bays between the projecting 1-464 balconies.
+  ['EA2', 57.40, 20.42, .132, 'x',  1],
+  ['EA3', 64.46, 20.42, .132, 'x',  1],
   ['ES3', 64.40, 26.25, .134, 'x', -1],
   ['ES2', 55.20, 26.25, .134, 'x', -1],
   ['ES1', 46.80, 26.25, .134, 'x', -1],
-  // 4) South Main Avenue perimeter line (`z = 28.42..28.48`, bracket facing north `-Z` toward carriageway)
-  ['S5',  38.28, 28.42, .134, 'x', -1],
-  ['S4',  30.80, 28.48, .016, 'x', -1],
-  ['S3',  21.50, 28.48, .016, 'x', -1],
-  ['S2',  12.20, 28.48, .016, 'x', -1],
-  ['S1',   3.20, 28.48, .016, 'x', -1],
-  ['S0',  -3.55, 28.48, .016, 'x', -1],
+  // 4) Paved strip in front of the south rail.
+  ['S5',  38.35, 27.52, .134, 'x', -1],
+  ['S4',  30.80, 28.13, .134, 'z',  1],
+  ['S3',  21.50, 28.13, .134, 'z',  1],
+  ['S2',  12.20, 28.13, .134, 'z',  1],
+  ['S1',   3.20, 28.13, .134, 'z',  1],
+  ['S0',  -3.55, 27.95, .134, 'x', -1],
   // 5) West side street closing back into N0
   ['WA0', -3.55, 20.28, .134, 'x',  1],
   ['W3',  -0.54, 19.45, .134, 'z',  1],
@@ -3003,6 +3013,8 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
   emitSouthIsland(-0.14, 27.96, 26.04, 28.04, 0.56, 0.56, 0);
   emitSouthIsland(30.04, SE_TURN_X, 25.87, 28.02, 0.52, 0.52, 0.42);
   sweepCurb(2.08, (s) => [27.96 + s, 28.04, 0, 1], 0.042, true);
+  patch(-.14,28.04,28.10,.21,.134,paving);
+  patch(30.04,28.02,8.84,.23,.134,paving);
 
   // 2) Northern PO-2 Sidewalk (`y = 0`, `wz = -0.26 .. +0.52 m`, `wy = 0.132 m`):
   //    - Left wing (`wx = 0.16 .. 15.84 m`) & Right wing up to the east wall, with radiused BR-100 corners
@@ -3067,6 +3079,11 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
     const hSw = 0.044, hCb = 0.056, rC = 0.38, SEGS_C = 10;
     const xOutW = bx0 - wW, xOutE = bx1 + wE;
     const zOutN = bz0 - wN, zOutS = bz1 + wS;
+    // Flare only the last metre beyond the zebra. Keep the roadway and
+    // the paving on the same polyline through the BR-100 return.
+    const flare = BAKHMUT_ROADS.alleyFlare;
+    const west = bz1 === 20 && bx0 >= 14 ? xOutW-flare : xOutW;
+    const east = bz1 === 20 && bx1 <= 28 ? xOutE+flare+(bx1===12 ? .08 : 0) : xOutE;
     const rNW = (wW > 0 && wN > 0) ? rC : 0;
     const rNE = (!openEast && wE > 0 && wN > 0) ? rC : 0;
     const rSE = (!openEast && wE > 0 && wS > 0) ? rC : 0;
@@ -3080,7 +3097,7 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
       emitPanelVerge(mb,'N',bz0+.48,xOutW+rNW,xOutE-rNE,hSw,[],.573);
     }
     const rear = doors ? .093 : -.04;
-    if (wS > 0) patch(xOutW+rSW,bz1+garden,xOutE-rSE-xOutW-rSW,wS-garden,hSw,paving);
+    if (wS > 0) patch(west+rSW,bz1+garden,east-rSE-west-rSW,wS-garden,hSw,paving);
     if (wN > 0) patch(xOutW+rNW,zOutN,xOutE-rNE-xOutW-rNW,wN-rear,hSw,paving);
     if (wW > 0) patch(xOutW, zOutN + rNW, wW + 0.04, (zOutS - rSW) - (zOutN + rNW), hSw, paving);
     if (!openEast && wE > 0) patch(bx1 - 0.04, zOutN + rNE, wE + 0.04, (zOutS - rSE) - (zOutN + rNE), hSw, paving);
@@ -3101,8 +3118,8 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
         else mb.addTri([cx, hSw - 0.0003, cz], p0, p1, paving, 0.09, -14);
       }
     };
-    if (rSW > 0) emitCornerFan(xOutW + rSW, zOutS - rSW, -1,  1);
-    if (rSE > 0) emitCornerFan(xOutE - rSE, zOutS - rSE,  1,  1);
+    if (rSW > 0) emitCornerFan(west + rSW, zOutS - rSW, -1,  1);
+    if (rSE > 0) emitCornerFan(east - rSE, zOutS - rSE,  1,  1);
     if (rNE > 0) emitCornerFan(xOutE - rNE, zOutN + rNE,  1, -1);
     if (rNW > 0) emitCornerFan(xOutW + rNW, zOutN + rNW, -1, -1);
 
@@ -3125,19 +3142,27 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
     };
 
     if (wS > 0 && (xOutE - rSE) > (xOutW + rSW)) {
-      sweepCurb((xOutE - rSE) - (xOutW + rSW), (s) => [xOutW + rSW + s, zOutS, 0, -1], hCb);
+      sweepCurb((east - rSE) - (west + rSW), (s) => [west + rSW + s, zOutS, 0, -1], hCb);
     }
     if (wN > 0 && (xOutE - rNE) > (xOutW + rNW)) {
       sweepCurb((xOutE - rNE) - (xOutW + rNW), (s) => [xOutE - rNE - s, zOutN, 0, 1], hCb);
     }
-    if (wW > 0 && (zOutS - rSW) > (zOutN + rNW)) {
-      sweepCurb((zOutS - rSW) - (zOutN + rNW), (s) => [xOutW, zOutN + rNW + s, 1, 0], hCb);
-    }
-    if (!openEast && wE > 0 && (zOutS - rSE) > (zOutN + rNE)) {
-      sweepCurb((zOutS - rSE) - (zOutN + rNE), (s) => [xOutE, zOutS - rSE - s, -1, 0], hCb);
-    }
-    if (rSW > 0) sweepArc(xOutW + rSW, zOutS - rSW, Math.PI, -Math.PI * 0.5);
-    if (rSE > 0) sweepArc(xOutE - rSE, zOutS - rSE, Math.PI * 0.5, -Math.PI * 0.5);
+    const sideCurb = (x, corner, start, end, sign) => {
+      if (end <= start) return;
+      const straight = corner === x ? end : BAKHMUT_ROADS.alleyStripeEnd;
+      sweepCurb(straight-start, s => [x,start+s,sign,0], hCb);
+      if (corner === x) return;
+      const turn = straight+.82;
+      const a=[x,hSw,straight], b=[corner,hSw,turn], c=[x,hSw,turn];
+      mb.addTri(a,sign>0 ? b : c,sign>0 ? c : b,paving,.09,-14);
+      patch(Math.min(x,corner),turn,Math.abs(x-corner),end-turn,hSw,paving);
+      sweepCurb(turn-straight, s => [x+(corner-x)*s/(turn-straight),straight+s,sign,0],hCb);
+      sweepCurb(end-turn,s => [corner,turn+s,sign,0],hCb);
+    };
+    if (wW > 0) sideCurb(xOutW,west,zOutN+rNW,zOutS-rSW,1);
+    if (!openEast && wE > 0) sideCurb(xOutE,east,zOutN+rNE,zOutS-rSE,-1);
+    if (rSW > 0) sweepArc(west + rSW, zOutS - rSW, Math.PI, -Math.PI * 0.5);
+    if (rSE > 0) sweepArc(east - rSE, zOutS - rSE, Math.PI * 0.5, -Math.PI * 0.5);
     if (rNE > 0) sweepArc(xOutE - rNE, zOutN + rNE, 0, -Math.PI * 0.5);
     if (rNW > 0) sweepArc(xOutW + rNW, zOutN + rNW, -Math.PI * 0.5, -Math.PI * 0.5);
   };
@@ -3236,39 +3261,86 @@ export const BAKHMUT_ROADS = {
   northAxis:(.52+7.66)/2,
   alleyCrossings:[13,21,29],
   alleyStripeEnd:18.80,
+  alleyFlare:.275,
+  alleyPostOffset:.68,
+  alleyPostZ:19.98,
+  sidewalkSurfaceY:.044,
   halfCrossing:.86,
   parkingLines:Array.from({length:6},(_,i)=>45.80+1.98*i),
   footpaths:[[-1.2,1.36,-1.2,4.54,.134], [58,5.4,66.9,5.4,.134], [51,27.13,61,27.13,.134]],
   nwFrameAtZ, nwEndZ: NW_END_Z, nwGrade: NW_GRADE,
   seX: SE_TURN_X+SE_BRANCH_WIDTH/2, seGrade:.42, seWidth:SE_BRANCH_WIDTH
 };
-// The continuous asphalt mesh supplies the bowl and its normals. Wedges
-// penetrate the outer slope so their broken edges never hover over the lip.
-export function emitRoadDetails3D(mb, craters, manholes, radiusAt, noise) {
+// Low broken slabs in two or three clusters at the lip. Fine aggregate is
+// part of the inner polar mesh, so no chips scatter onto the open roadway.
+export function emitRoadDetails3D(mb, craters, manholes, radiusAt, noise, recordRim) {
   const metal = [.122,.120,.116], oxide = [.070,.068,.065], iron = [.214,.212,.206];
-  let fragments=0;
-  for (const [i,cr] of craters.entries()) {
-    const n=Math.ceil(26*cr.rad);
-    const point=(a,r,h) => {
-      const d = radiusAt(cr,a)*r;
-      return [cr.cx+Math.cos(a)*d,h,cr.cz+Math.sin(a)*d];
-    };
-    for (let k=0;k<n*3;k++) {
-      const rand=s=>noise(i*97+k,s,877);
-      const big=k<n, a=(k+cr.seed+.36*rand(1))*2*Math.PI/n;
-      const half=(big ? .75+.59*rand(2) : .19+.36*rand(2))*Math.PI/n;
-      const r=big ? .94+.13*rand(3) : 1.10+.29*rand(3);
-      const rise=big ? .024+.037*rand(4) : .019+.014*rand(4);
-      const w=big ? .10 : .042;
-      const top=shadeCol([.264,.260,.252],.64+.57*rand(5));
-      const side=shadeCol(top,.53);
-      const p=point(a-half,r-w,rise), q=point(a+half,r-w*.58,rise*.87);
-      const b=point(a+.3*half,r+w*1.46,.016);
-      const l=point(a-half,r-w,-.051), u=point(a+half,r-w*.58,-.051);
-      mb.addTri(p,q,b,top,.08,-17);
-      mb.addQuad(l,u,q,p,side,.05,-17);
-      mb.addTri(p,b,l,side,.05,-17);
-      mb.addTri(q,u,b,side,.05,-17);
+  let fragments = 0;
+  const clampChunkXZ = (cr, px, pz) => {
+    let x = px, z = pz;
+    if (cr.cz >= 20.0) {
+      z = Math.max(20.80, Math.min(25.68, z));
+    } else if (cr.cz >= 8.0) {
+      const halfRoad = (cr.gy === 7 && cr.gx === 10) ? 0.56 : 0.54;
+      x = Math.max(cr.cx - halfRoad, Math.min(cr.cx + halfRoad, x));
+      z = Math.max(8.15, Math.min(19.55, z));
+    } else {
+      z = Math.max(0.82, Math.min(7.38, z));
+    }
+    return [x, z];
+  };
+
+  for (const [i, cr] of craters.entries()) {
+    const surfYAt = typeof cr.evalY === 'function' ? cr.evalY : () => 0.0135;
+    const nSectors = 2 + (i % 2); // 2..3 directional ejecta sectors (never uniform 360 deg!)
+    const baseBlastDir = Number.isFinite(cr.blastDir) ? cr.blastDir : (Math.PI * 2 * noise(i, 3, 601));
+    const sectorDirs = [
+      baseBlastDir,
+      baseBlastDir + 1.95 + (noise(i, 7, 607) - 0.5) * 0.55,
+      baseBlastDir - 1.82 + (noise(i, 11, 613) - 0.5) * 0.52
+    ];
+    // Stagger neighboring fragments along the broken contour. Each slab has a
+    // weathered top and a narrow fresh face on the side exposed by the blast.
+    const count = 7 + (i % 5);
+    for (let w = 0; w < count; w++) {
+      const rand = (s) => noise(i * 97 + w, s, 877);
+      const cluster = w % nSectors;
+      const index = Math.floor(w / nSectors);
+      const groupSize = Math.ceil((count - cluster) / nSectors);
+      const spacing = Math.min(0.40, 0.22 / cr.rad);
+      const a = sectorDirs[cluster] + (index - (groupSize - 1) * 0.5 + 0.28 * (rand(1) - 0.5)) * spacing;
+      const r = radiusAt(cr, a) * (1.01 + rand(2) * 0.10);
+      const length = 0.18 + 0.18 * rand(3) * Math.min(1, cr.rad);
+      const width = length * (0.42 + 0.21 * rand(4));
+      const lift = 0.028 + 0.024 * rand(5);
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const makePoint = (along, across, rise) => {
+        const d = r + across * width, t = along * length;
+        const [x, z] = clampChunkXZ(cr, cr.cx + ca * d - sa * t, cr.cz + sa * d + ca * t);
+        const edge = Math.min(Math.abs(x - 2 * Math.round(x / 2)), Math.abs(z - 2 * Math.round(z / 2)));
+        const y = surfYAt(x, z);
+        const height = Math.min(lift * rise, edge < 0.25 ? 0.024 : lift);
+        const top = [x, Math.min(0.0635, y + height), z];
+        recordRim?.(top);
+        return top;
+      };
+      const a0 = makePoint(-0.50, -0.28, 0.71);
+      const a1 = makePoint(0.36 + 0.14 * rand(6), -0.44, 1);
+      const a2 = makePoint(0.50, 0.32, 0.52);
+      const a3 = makePoint(-0.24 - 0.23 * rand(7), 0.56, 0.28);
+      const top = shadeCol([0.122, 0.108, 0.096], 0.88 + 0.20 * rand(8));
+      const face = shadeCol([0.244, 0.216, 0.186], 0.92 + 0.14 * rand(9));
+      mb.addTri(a0, a1, a2, top, 0.07, -17);
+      mb.addTri(a0, a2, a3, shadeCol(top, 0.91), 0.07, -17);
+      const corners = [a0, a1, a2, a3];
+      for (let s = 0; s < 4; s++) {
+        const p = corners[s], q = corners[(s + 1) % 4];
+        const bp = [p[0], surfYAt(p[0], p[2]) - 0.018, p[2]];
+        const bq = [q[0], surfYAt(q[0], q[2]) - 0.018, q[2]];
+        const color = s === 0 ? face : shadeCol(face, 0.76);
+        mb.addTri(p, bp, q, color, 0.04, -17);
+        mb.addTri(bp, bq, q, color, 0.04, -17);
+      }
       fragments++;
     }
   }
@@ -3311,8 +3383,9 @@ export function emitAvenueApproaches3D(mb) {
   const at = ([x,z,nx,nz],u) => [x+nx*u,z>=20 ? .015 : .0185,z+nz*u];
   for (let i=1; i<stations.length; i++) {
     const a=stations[i-1], b=stations[i];
-    const r=i===1 ? 5.35 : 3.16;
-    slab(at(a,-r),at(a,r),at(b,3.16),at(b,-3.16));
+    // Only the mouth flares into the rounded BR-100 kerbs.
+    const r=i===1 ? 4.02 : 3.12;
+    slab(at(a,-r),at(a,r),at(b,3.12),at(b,-3.12));
   }
   const se = (z,u) => [SE_TURN_X+(z-28.02)*BAKHMUT_ROADS.seGrade+u,z<=28.65 ? .015 : .018,z];
   slab(se(28.26,-.04),se(29.2,-.04),se(29.2,SE_BRANCH_WIDTH+.04),se(28.26,SE_BRANCH_WIDTH+.04));
@@ -3323,7 +3396,7 @@ export function emitAvenueApproaches3D(mb) {
 
 // Bakhmut, metres in world space. All ribbons are open underneath.
 export function emitSouthStreetscape3D(mb, grid, noise) {
-  const stone = [0.35,0.366,0.38], paving = [0.228,0.235,0.245];
+  const stone = [.323,.318,.305], paving = [.210,.206,.197];
   const shade = (col,k) => col.map(v => v*k);
   const patch = (x,z,w,d,h,col) => mb.addQuad([x,h,z],[x,h,z+d],[x+w,h,z+d],[x+w,h,z],col,0.09,-14);
   // BR-100 profile swept along the outer edge. The last 24 mm darken into each joint.
@@ -3449,6 +3522,10 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
         [x1 + nx1 * o0, 0.1335, z1 + nz1 * o0],
         westSwCol, 0.09, -14
       );
+      // Gravel shoulder covers the apron beyond the bend, below the sidewalk.
+      const verge = (x,z,nx,nz,d) => [x+nx*d,.020,z+nz*d];
+      mb.addQuad(verge(x0,z0,nx0,nz0,o0-.8), verge(x0,z0,nx0,nz0,o0),
+        verge(x1,z1,nx1,nz1,o0), verge(x1,z1,nx1,nz1,o0-.8), [.092,.083,.068], .03,-14);
     }
     // Single unbroken BR-100 curb sweeping from `WEST_LIMIT` around the 12-segment circular corner and up the smooth NW curve!
     const swCurveCum = [0];
@@ -3774,8 +3851,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     runOut(branchW, 1.45, 0.131, eastSwC);
   }
 
-  // Continuous muted overcast dark-grassy/mossy tactical lawn (`luma 17..26`, `G > R + 4`, `G > B + 6`) south of the cast-iron fence (`wz > 28.0 m`)
-  // and across outer left/right park verges (split cleanly around the SE exit road so 0 lawn ever covers asphalt!).
+  // Extend the dark service apron on both sides of the diagonal exit road.
   const bed = (x0, z0, x1, z1, y) => mb.addQuad([x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0], tacticalLawnCol, 0.02, -18);
   {
     const slp = 0.42, zS0 = 28.38, zS1 = SOUTH_LIMIT;
@@ -3783,8 +3859,9 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     const xWestLawn1 = SE_TURN_X - 1.42 + (zS1 - 28.02) * slp;
     const xEastLawn0 = SE_TURN_X + SE_BRANCH_WIDTH + 1.42 + (zS0 - 28.02) * slp;
     const xEastLawn1 = SE_TURN_X + SE_BRANCH_WIDTH + 1.42 + (zS1 - 28.02) * slp;
-    mb.addQuad([-140.0, 0.016, zS0], [-140.0, 0.016, zS1], [xWestLawn1, 0.016, zS1], [xWestLawn0, 0.016, zS0], tacticalLawnCol, 0.02, -18);
-    mb.addQuad([xEastLawn0, 0.016, zS0], [xEastLawn1, 0.016, zS1], [EAST_LIMIT, 0.016, zS1], [EAST_LIMIT, 0.016, zS0], tacticalLawnCol, 0.02, -18);
+    const apron=[.079,.072,.062];
+    mb.addQuad([-140.0, 0.016, zS0], [-140.0, 0.016, zS1], [xWestLawn1, 0.016, zS1], [xWestLawn0, 0.016, zS0], apron, 0.02, -25);
+    mb.addQuad([xEastLawn0, 0.016, zS0], [xEastLawn1, 0.016, zS1], [EAST_LIMIT, 0.016, zS1], [EAST_LIMIT, 0.016, zS0], apron, 0.02, -25);
   }
   bed(WEST_LIMIT,-6,-7.75,20.64,.008);
   bed(-7.75,10.16,-.04,20.64,.008);
@@ -3795,7 +3872,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   //   - Single uniform asphalt surface (`unifiedRoadAsph`) with ZERO grey tone bands or seam gaps;
   //   - Complete 4-side BR-100 sidewalk collar with circular radiused corners around the right-edge 5F block (`46.80..68.00 x 9.60..19.80`);
   //   - Unbroken 3-side BR-100 curb & walkway collar with circular corners around the 5-bay parking pocket (`45.35..56.35 x 2.00..8.20`)!
-  const yardAsph = [.099,.104,.108];
+  const yardAsph = [.106,.104,.098];
   const parkLineC = [0.225, 0.224, 0.222];
   const parkOilC  = [0.068, 0.072, 0.078];
   const mutePaving = shade(paving, 0.86);
@@ -3803,6 +3880,8 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   patch(24.75, -8.80, 20.60, 8.22, 0.116, yardAsph);
   patch(36.26,-.6,3.39,1.12,.118,yardAsph);
   patch(36.26,7.66,3.39,12.26,.118,yardAsph);
+  patch(36.70,-.55,3.16,.83,.132,mutePaving);
+  patch(39.54,9.99,6.82,.72,.132,mutePaving);
   patch(39.65,-.60,29.15,20.52,.118,yardAsph);
   // Continuous outer eastern tactical lawn verge (`wx = 68.8 .. 152 m, wz = -5.85 .. 20.64 m`) & north/east parking lawn surround!
   bed(68.8, -5.85, EAST_LIMIT, 20.64, 0.014);
@@ -4029,29 +4108,28 @@ export function emitTrafficLightPost3D(fullMb, plinthMb, opts = {}) {
 }
 
 // The crossing edges and stop offsets are shared with the asphalt atlas.
-export function emitCityTrafficLights3D(fullMb, plinthMb) {
+export function emitCityTrafficLights3D(fullMb, plinthMb, section = 'all') {
   const { crossings, alleyCrossings, alleyStripeEnd, halfCrossing } = BAKHMUT_ROADS;
   const posts = [];
   const startVert = fullMb.vertexCount;
-  const post = (wx,wz,baseY,height,face,pedYaw,distance,clampBox) => {
-    emitTrafficLightPost3D(fullMb,plinthMb,{wx,wz,baseY,height,vehYaw:face*Math.PI/2,pedYaw,clampBox});
-    posts.push({wx,wz,distance});
+  const post = (wx,wz,baseY,height,face,pedYaw,distance) => {
+    const start = fullMb.vertexCount;
+    emitTrafficLightPost3D(fullMb,plinthMb,{wx,wz,baseY,height,vehYaw:face*Math.PI/2,pedYaw});
+    posts.push({wx,wz,baseY,distance,start,end:fullMb.vertexCount,section});
   };
-  for (const [i,x] of crossings.entries()) {
+  if (section !== 'alley') for (const [i,x] of crossings.entries()) {
     const side = i===0 ? -1 : 1;
-    const wx = x+side*(halfCrossing+.94);
+    const wx = x+side*(halfCrossing+(i===0 ? .94 : 1.14));
     const distance = Math.abs(wx-x)-halfCrossing;
-    post(wx,20.24,i===0 ? .133 : .132,3.68,-side,0,distance);
+    post(wx,i===0 ? 20.24 : 20.43,i===0 ? .134 : .132,3.68,-side,0,distance);
     post(wx,26.38,.134,3.66,side,Math.PI,distance);
   }
-  for (const x of alleyCrossings) {
+  if (section !== 'avenue') for (const x of alleyCrossings) {
+    const {alleyPostZ:wz, alleyPostOffset, sidewalkSurfaceY} = BAKHMUT_ROADS;
     for (const side of [-1,1]) {
-      // Keep the entire housing inside the corner lot, including the visor.
-      const wx=x+side*1.19, wz=19.78;
-      post(wx,wz,.044,3.64,side,-side*Math.PI/2,wz-alleyStripeEnd,{
-        minX:side<0 ? wx-.38 : x+1.005, maxX:side<0 ? x-1.005 : wx+.38,
-        minZ:19.48,maxZ:19.995
-      });
+      // The visors point into the lane, away from the projecting balconies.
+      const offset = alleyPostOffset-(x===13 && side<0 ? .08 : 0);
+      post(x+side*offset,wz,sidewalkSurfaceY,3.04,-side,0,wz-alleyStripeEnd);
     }
   }
   return { count:posts.length, posts, startVert, endVert:fullMb.vertexCount };
@@ -6645,9 +6723,10 @@ function emitBrokenBay(mb, x, y, z, ends) {
 function emitGroundDeck(mb,x0,x1,z0,z1,y,entry) {
   const l=Math.max(x0,entry-.37), r=Math.min(x1,entry+.37);
   const strip=(a,b,c,d,col)=>{
-    if(b>a && d>c) mb.addQuad([a,y,c],[a,y,d],[b,y,d],[b,y,c],col,.05,-17);
+    // Indoor diffuse fill (-25) is independent of sun and wet exterior panels.
+    if(b>a && d>c) mb.addQuad([a,y,c],[a,y,d],[b,y,d],[b,y,c],col,0,-25);
   };
-  const room=[.164,.16,.151], hall=[.116,.118,.116], sill=[.203,.198,.181];
+  const room=[.148,.143,.133], hall=[.136,.131,.124], sill=[.164,.155,.139];
   strip(x0,l,z0,z1,room);
   strip(r,x1,z0,z1,room);
   strip(l,r,z0,z1-.11,hall);
@@ -7530,6 +7609,88 @@ export function addEastRuinSection3D(mb) {
   return { x: 38.65, z: 18.35, smokeY: y5F + 0.24, smokeOnly: true, smokeScale: 1.48, kind: 'crater5f' };
 }
 
+// A continuous utility roof, with coping only on the exposed edges. The
+// service door uses the same clear span as the walkable plan, even at seams.
+function emitUtilityBay(mb, info, bounds) {
+  const {gx,gy,cluster:cl,cellIdx} = info;
+  const {xMin,xMax,zMin,zMax,joinW,joinE,joinN,joinS,hs} = bounds;
+  const w=xMax-xMin, d=zMax-zMin, cx=(xMin+xMax)/2, cz=(zMin+zMax)/2, h=cl.wallH;
+  const brick = cl.cHash%2 ? [.336,.245,.193] : [.297,.259,.222];
+  const cast=[.317,.298,.265], steel=[.173,.166,.148], tar=[.114,.105,.094];
+  const box=(x,y,z,sx,sy,sz,col)=>mb.addBox(x,y,z,sx,sy,sz,col,{noBottom:true,heat:-14});
+  // Embed the foundation below grade so no fallback plinth batch is needed.
+  box(cx,.15,cz,w,.34,d,[.224,.211,.191]);
+  box(cx,h+.045,cz,w,.09,d,cast);
+  box(cx,h+.099,cz,w,.018,d,tar);
+  const room=info.planRooms?.[0];
+  let doorSide=null;
+  for (const [side,dx,dz] of roomSides) {
+    if (info['conn'+side]) continue;
+    const sign=dx+dz, face=dx ? (dx<0 ? xMin:xMax) : (dz<0 ? zMin:zMax);
+    const lo=dx?zMin:xMin, hi=dx?zMax:xMax, mid=(lo+hi)/2;
+    const strip=(u,y,v,len,height,depth,col)=>{
+      if (len<.001) return;
+      const k=face+v*sign;
+      box(dx?k:u,y,dx?u:k,dx?depth:len,height,dx?len:depth,col);
+    };
+    // Recessed masonry courses, alternating half-brick joints and steel slats.
+    const skin=(a,b,y,t,out,col)=>{
+      const pt=(u,h)=>dx?[face+sign*out,h,u]:[u,h,face+sign*out];
+      if (dz-dx<0) [a,b]=[b,a];
+      mb.addQuad(pt(a,y),pt(b,y),pt(b,t),pt(a,t),col,.04,-14);
+    };
+    const pier=(a,b)=>{
+      if (b-a<.002) return;
+      strip((a+b)/2,(h+.32)/2,-.09,b-a,h-.32,.18,brick);
+      for (let i=0;i<12;i++) {
+        const y=.36+.214*i;
+        skin(a,b,y,y+.012,.003,[.228,.193,.166]);
+        for (let u=a+.22+.21*(i%2);u<b-.025;u+=.45)
+          skin(u,u+.013,y+.012,y+.214,.003,[.245,.208,.177]);
+      }
+    };
+    const wall=room?.walls.find(s=>s.exterior && s.side===side);
+    const gap=wall?.gaps[0];
+    const offset=((dx?gy:gx)+.5)*TILE_WORLD_SIZE;
+    const center=gap ? (dx?gap.wz:gap.wx)-offset : mid;
+    const half=gap ? gap.width/2 : Math.min(.39,(hi-lo)*.32);
+    const a=Math.max(lo,center-half), b=Math.min(hi,center+half);
+    strip(mid,h+.15,-.045,hi-lo,.13,.09,cast);
+    if (gap || (!room && side==='S' && cellIdx===0)) {
+      doorSide=side;
+      pier(lo,a); pier(b,hi);
+      const head=ROOM_FLOOR_Y+2.06;
+      strip((a+b)/2,(h+head)/2,-.09,b-a,h-head,.18,cast);
+      // Fold the ribbed leaf back into the jamb of an open entrance.
+      if (gap) {
+        const hinge=hi-b> a-lo ? b+.02 : a-.02;
+        strip(hinge,1.34,-.43,.035,2.04,.84,steel);
+        strip(hinge,1.38,-.76,.085,.07,.07,cast);
+      } else strip(mid,1.35,-.06,b-a,2.06,.045,steel);
+      strip((a+b)/2,head+.07,.025,b-a+.10,.13,.05,steel);
+    } else {
+      pier(lo,hi);
+      skin(a-.04,b+.04,1.91,2.49,.009,cast);
+      skin(a,b,1.96,2.44,.013,[.071,.063,.054]);
+      for (let i=0;i<5;i++) skin(a,b,2+i*.09,2.035+i*.09,.018,steel);
+      strip(mid,1.92,.032,b-a+.12,.044,.064,cast);
+    }
+  }
+  const vent=cellIdx%2===0;
+  if (vent) {
+    box(cx,h+.22,cz,.46,.23,.36,steel);
+    box(cx,h+.352,cz,.54,.04,.44,cast);
+    for (const dy of [.17,.225,.28]) box(cx,h+dy,cz+.181,.37,.026,.012,tar);
+  }
+  const fullHeight=h+(vent ? .372 : .215);
+  return {fullHeight,floors:1,damage255:{doorSide,balconies1464Count:0,breachSides:[]},
+    facadeSpec:{xMin,xMax,zMin,zMax,hs,cxOff:cx,czOff:cz,w,d,h,yStart:.32,winH:.48,
+      floors:1,cols:1,clusterId:cl.id,utility:true,isSingle1x1Tp:cl.isSingle1x1Tp,
+      extW:!joinW,extE:!joinE,extN:!joinN,extS:!joinS,hasEntranceSouth:doorSide==='S',
+      balconies1464Count:0,roofType:'flat_bitumen',roofVentShafts:Number(vent),
+      roofSpec:{cxOff:cx,czOff:cz,w,d,yOff:h+.108}}};
+}
+
 function addBakhmutStitchedBuildingCell(
   mb,
   cellInfo,
@@ -7560,6 +7721,7 @@ function addBakhmutStitchedBuildingCell(
   const floors = cellInfo.cellFloors || cl.floors;
   const h = cellInfo.cellWallH || cl.wallH;
   const bBounds = getBakhmutCellLocalBounds(cellInfo);
+  if (cl.utility) return emitUtilityBay(mb, cellInfo, bBounds);
   const { hs, joinW, joinE, joinN, joinS, edgeW, edgeE, edgeN, edgeS, xMin, xMax, zMin, zMax } = bBounds;
 
   // Local variation in the precast concrete and repair patches.
@@ -11897,6 +12059,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const bakhmutUrbanPlan = (!isOpenSector && (isBakhmutMain || state.scenarioId === 'bakhmut_polygon'))
     ? buildBakhmutStitchedClusterMap(state, components, rngBase)
     : null;
+  if (bakhmutUrbanPlan) registerRoomPlans(state, bakhmutUrbanPlan);
   const rubbleBatcher = createInstancedRubbleBatcher3D(0.435);
 
   for (let gy = 0; gy < H; gy++) {
@@ -12571,7 +12734,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
 
           // The cold eastern ruin has neutral matte ash at the foot of its walls (`heat = -14` -> 0 blue tint, `coldHot = 0`).
-          if (clB?.isEastFrontCascade) {
+          if (clB.isEastFrontCascade || clB.utility) {
             for (let i = weatheringStart; i < bMb.data.length; i += 11) {
               const grey = bMb.data[i + 7] * 0.86;
               bMb.data[i + 6] = grey;
@@ -12593,7 +12756,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             }
           }
 
-          if (clB?.isCollapsed1x1Shell || bakhmutCellInfo.isSpur) {
+          if (clB.utility) {
+            // No collapsed panel debris across the service entrance.
+          } else if (clB?.isCollapsed1x1Shell || bakhmutCellInfo.isSpur) {
             const innerRuinClamp = {
               minX: cx - 0.94, maxX: cx + 0.94, minZ: cz - 0.94, maxZ: cz + 0.94, minY: bldgBaseY + 0.016
             };
@@ -12847,6 +13012,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           isBlockedCourtyard: !isEnterable,
           _bMb: bMb,
           data: null,
+          interiorData: bakhmutCellInfo?.planRooms ? buildFirstFloor(bakhmutCellInfo) : null,
           cutawayData,
           winGlowData: winGlowMb ? winGlowMb.build() : null
         });
@@ -13152,7 +13318,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     };
     const addAlleyWallSconce = (b, dirX, dirZ, isEmerg, isFlick) => {
       const bWallH = b.facadeSpec?.h || b.fullHeight || 2.4;
-      if (b.facadeSpec?.isSingle1x1Tp || bWallH < 1.85) return;
+      if (b.facadeSpec?.utility || b.facadeSpec?.isSingle1x1Tp || bWallH < 1.85) return;
       const mountY = b.wy + Math.min(2.42, Math.max(1.38, bWallH - 0.36));
       // Keep compact wall bulkhead strictly within <= 0.045m of facade face (<= 0.880m cell inset limit -> 0 accidental AABB squashing!)
       const [wallX, wallZ] = getBldgWallFaceXZ(b, dirX, dirZ);
@@ -13894,6 +14060,222 @@ export function buildAmbushApproachHatchStrip(cx, topY, cz, faceDx, faceDz, span
   return mb;
 }
 
+// One view-only plan per grid. Rebuild it with the stitched shells after damage.
+// All coordinates are world metres, including the shared east-ruin row meshes.
+const roomPlans = new WeakMap();
+const OUTER_WALL = .18, HALF_PARTITION = .07;
+export const ROOM_FLOOR_Y = .32;
+const roomSides = [['W',-1,0], ['E',1,0], ['N',0,-1], ['S',0,1]];
+
+function registerRoomPlans(state, plan) {
+  const rows = state.grid.map(() => []);
+  const entries = [];
+  for (const info of plan.cellMap.values()) {
+    const { gx, gy, cluster } = info;
+    if (!state.grid[gy][gx].buildingId) continue;
+    const bounds = getBakhmutCellLocalBounds(info);
+    const cx = (gx+.5)*TILE_WORLD_SIZE, cz = (gy+.5)*TILE_WORLD_SIZE;
+    // The collapsed eastern wing has one VBO per row, but three grid picks.
+    const east = cluster.isEastFrontCascade;
+    const westPorch = cluster.buildingId === 'front_left_6x2' && !info.connW && !info.connS;
+    const x0 = info.connW ? cx-1 : east ? 30.25 : westPorch ? 2.10 : cx+bounds.edgeW;
+    const x1 = info.connE ? cx+1 : cx+bounds.edgeE;
+    const z0 = info.connN ? cz-1 : cz+bounds.edgeN;
+    const z1 = info.connS ? cz+1 : east ? cz+.56 : cz+bounds.edgeS;
+    const room = {
+      gx, gy, x0, x1, z0, z1, floorY:ROOM_FLOOR_Y,
+      minX:x0+(info.connW ? HALF_PARTITION : OUTER_WALL),
+      maxX:x1-(info.connE ? HALF_PARTITION : OUTER_WALL),
+      minZ:z0+(info.connN ? HALF_PARTITION : OUTER_WALL),
+      maxZ:z1-(info.connS ? HALF_PARTITION : OUTER_WALL),
+      doors:{}, walls:[]
+    };
+    room.cx = (room.minX+room.maxX)/2;
+    room.cz = (room.minZ+room.maxZ)/2;
+    room.slots = Array.from({length:5}, (_,i) => roomSoldierSlot3D(room,i));
+    rows[gy][gx] = room;
+    for (const [side, dx, dz] of roomSides) {
+      const p = getCellPortal(state,gx,gy,gx+dx,gy+dz);
+      if (!p) continue;
+      const breach = east || cluster.isEastBackGutted || state.grid[gy+dz]?.[gx+dx]?.type === 'ruins';
+      const opening = { side, wx:cx+p.ox, wz:cz+p.oz, width:breach ? 1.44 : 1.08, exterior:true };
+      room.doors[side] = opening;
+      entries.push({cluster, opening});
+    }
+  }
+  for (const info of plan.cellMap.values()) {
+    const {gx, gy, cluster} = info;
+    const r = rows[gy][gx];
+    if (!r) continue;
+    info.planRooms = cluster.isEastFrontCascade ? rows[gy].slice(15,18) : [r];
+    for (const [side, dx, dz] of roomSides) {
+      const joined = info['conn'+side];
+      if (joined && (dx<0 || dz<0)) continue; // Emit each shared partition once.
+      const other = joined && rows[gy+dz][gx+dx];
+      const alongX = dx === 0;
+      const face = alongX ? (dz<0 ? r.z0 : r.z1) : (dx<0 ? r.x0 : r.x1);
+      const depth = joined ? 2*HALF_PARTITION : OUTER_WALL;
+      const axis = joined ? face : face-(dx+dz)*depth/2;
+      let lo = alongX ? r.x0 : r.z0, hi = alongX ? r.x1 : r.z1;
+      const gaps = [];
+      if (other) {
+        lo = alongX ? Math.max(r.minX,other.minX) : Math.max(r.minZ,other.minZ);
+        hi = alongX ? Math.min(r.maxX,other.maxX) : Math.min(r.maxZ,other.maxZ);
+        // Continue through the intersection of two perpendicular partitions.
+        if (alongX && info.connW) lo = r.x0;
+        if (alongX && info.connE) hi = r.x1;
+        if (canTraverseCellEdge(state,gx,gy,gx+dx,gy+dz)) {
+          // On the shallow panel bays leave a longer return at the central
+          // spine. The short jamb still meets the inside of the facade.
+          const shift = info.connS && !info.connN ? -.105 : info.connN && !info.connS ? .105 : 0;
+          const u = alongX ? (r.cx+other.cx)/2 : (r.cz+other.cz)/2 + shift;
+          const door = {wx:alongX ? u : face, wz:alongX ? face : u, width:alongX ? 1.02 : .97, exterior:false};
+          r.doors[side] = other.doors[dx ? 'W' : 'N'] = door;
+          gaps.push(door);
+        }
+      } else {
+        if (!alongX) {
+          if (!info.connN) lo = r.minZ;
+          if (!info.connS) hi = r.maxZ;
+        }
+        // Off-centre entrances can straddle a seam. Cut both neighbouring
+        // wall segments, without adding a second door or a cap across the gap.
+        for (const {cluster:owner, opening} of entries) {
+          if (owner !== cluster || opening.side !== side) continue;
+          const u = alongX ? opening.wx : opening.wz;
+          if (u+opening.width/2 > lo && u-opening.width/2 < hi) gaps.push(opening);
+        }
+      }
+      r.walls.push({side, alongX, axis, depth, lo, hi, gaps, exterior:!joined});
+    }
+  }
+  roomPlans.set(state.grid, rows);
+}
+
+export function getRoomInteriorBounds3D(state, gx, gy) {
+  const grid = state?.grid;
+  if (!grid?.[gy]?.[gx]?.buildingId || !['bakhmut','bakhmut_polygon'].includes(state.scenarioId)) return null;
+  if (!roomPlans.has(grid)) {
+    registerRoomPlans(state, buildBakhmutStitchedClusterMap(state, collectBuildingComponents(state)));
+  }
+  return roomPlans.get(grid)[gy]?.[gx] || null;
+}
+
+// Leave room for the longest rifle even when a torso turns independently.
+function roomSoldierSlot3D(r, index) {
+  const dx = [.23,-.23,.23,-.23,0][index] || 0;
+  const dz = [-.17,-.20,.20,.17,0][index] || 0;
+  return {
+    wx:Math.max(r.minX+.39,Math.min(r.maxX-.39,r.cx+dx)),
+    wz:Math.max(r.minZ+.39,Math.min(r.maxZ-.39,r.cz+dz+.045))
+  };
+}
+
+// Alternative range of the building VBO for a lens inside this component.
+// Walls are owned once, including partitions shared by two adjacent rooms.
+function buildFirstFloor(info) {
+  const mb=new MeshBuilder3D();
+  const ox=(info.gx+.5)*TILE_WORLD_SIZE, oz=(info.gy+.5)*TILE_WORLD_SIZE;
+  const y=ROOM_FLOOR_Y, top=y+2.48;
+  const plaster=[.38,.348,.301], concrete=[.322,.294,.257];
+  const reveal=[.269,.247,.214], head=[.135,.126,.112];
+  for (const r of info.planRooms) {
+    const l=r.x0-ox, h=r.x1-ox, n=r.z0-oz, s=r.z1-oz;
+    mb.addQuad([l,y,n],[l,y,s],[h,y,s],[h,y,n],[.17,.163,.15],0,-25);
+    for (const {alongX,axis,depth,lo,hi,gaps,exterior} of r.walls) {
+      if (hi<=lo) continue;
+      const p=(u,v,w)=>alongX ? [u-ox,v,axis+w-oz] : [axis-w-ox,v,u-oz];
+      const d=depth/2;
+      // The existing mineral finish uses world-space rain streaks and grain.
+      const quad=(a,b,c,e,col)=>{
+        const mineral=col===plaster || col===concrete;
+        mb.addQuad(a,b,c,e,col,mineral ? .10 : 0,mineral ? -17 : -25);
+      };
+      const horizontal=(a,b,v,col,up)=>{
+        const e=up?d:-d;
+        quad(p(a,v,-e),p(a,v,e),p(b,v,e),p(b,v,-e),col);
+      };
+      const faces=(a,b,bottom,end,col)=>{
+        if (b-a<.001) return;
+        quad(p(a,bottom,d),p(b,bottom,d),p(b,end,d),p(a,end,d),col);
+        quad(p(b,bottom,-d),p(a,bottom,-d),p(a,end,-d),p(b,end,-d),col);
+      };
+      const pier=(a,b)=>{
+        if (exterior) {
+          faces(a,b,y,y+.92,concrete);
+          faces(a,b,y+.92,top,plaster);
+        } else faces(a,b,y,top,concrete);
+      };
+      horizontal(lo,hi,top,reveal,true);
+      let start=lo;
+      const opening=(a,b,bottom,end)=>{
+        a=Math.max(start,a);
+        b=Math.min(hi,b);
+        if (b-a<.001) return;
+        pier(start,a);
+        if (bottom>y) faces(a,b,y,bottom,concrete);
+        faces(a,b,end,top,concrete);
+        horizontal(a,b,bottom>y ? bottom : y+.005,reveal,true);
+        horizontal(a,b,end,head,false);
+        // Only the true ends of a doorway get returns. A portal may span two bays.
+        if (a>lo+.001) quad(p(a,bottom,d),p(a,bottom,-d),p(a,end,-d),p(a,end,d),reveal);
+        if (b<hi-.001) quad(p(b,bottom,-d),p(b,bottom,d),p(b,end,d),p(b,end,-d),reveal);
+        start=b;
+      };
+      for (const door of gaps) {
+        const u=alongX?door.wx:door.wz;
+        opening(u-door.width/2,u+door.width/2,y,y+2.06);
+      }
+      if (exterior && !gaps.length && hi-lo>.65) {
+        const hw=Math.min(.46,(hi-lo)*.295), u=(lo+hi)/2;
+        opening(u-hw,u+hw,y+.92,y+1.95);
+      }
+      pier(start,hi);
+    }
+  }
+  return mb.build();
+}
+
+// The exposed cut has a real deck below the wall caps. Tag -25 uses the
+// existing unlit grain material. Keep -30 on the deck for the hover outline,
+// with constant distances in the open-floor region of the plan shader.
+function emitRoomCutaway(mb, info) {
+  const ox = (info.gx+.5)*TILE_WORLD_SIZE, oz = (info.gy+.5)*TILE_WORLD_SIZE;
+  const y = ROOM_FLOOR_Y, top = .45;
+  const floor = [3,3.4,3], concrete = [.135,.129,.119], sill = [.149,.143,.134];
+  for (const r of info.planRooms) {
+    const l = r.x0-ox, h = r.x1-ox, n = r.z0-oz, s = r.z1-oz;
+    mb.addQuad([l,y,n],[l,y,s],[h,y,s],[h,y,n],floor,3.4,-30);
+    for (const {alongX,axis,depth,lo,hi,gaps,exterior} of r.walls) {
+      const cap = exterior ? [.202,.194,.18] : [.208,.20,.186];
+      const segment = (a,b,threshold=false) => {
+        if (b-a < .001) return;
+        const u = (a+b)/2, span = b-a;
+        const bottom = exterior ? 0 : y, end = threshold ? y+.006 : top;
+        mb.addBox((alongX ? u : axis)-ox, (bottom+end)/2, (alongX ? axis : u)-oz,
+          alongX ? span : depth, end-bottom, alongX ? depth : span, concrete,
+          {topCol:threshold ? sill : cap, noBottom:true, spec:0, heat:-25});
+      };
+      let start = lo;
+      for (const opening of gaps) {
+        const c = alongX ? opening.wx : opening.wz;
+        const a = Math.max(start,c-opening.width/2), b = Math.min(hi,c+opening.width/2);
+        segment(start,a);
+        if (exterior) segment(a,b,true);
+        else {
+          const x = (alongX ? (a+b)/2 : axis)-ox, z = (alongX ? axis : (a+b)/2)-oz;
+          const dx = alongX ? (b-a)/2 : depth/2, dz = alongX ? depth/2 : (b-a)/2;
+          const h = y+.003;
+          mb.addQuad([x-dx,h,z-dz],[x-dx,h,z+dz],[x+dx,h,z+dz],[x+dx,h,z-dz],sill,0,-25);
+        }
+        start = b;
+      }
+      segment(start,hi);
+    }
+  }
+  return mb.build();
+}
+
 // The cap interpolates distances to exterior edges in the existing RGB/spec
 // channels. Joined edges have no bearing wall. Heat encodes the entrance.
 export function addFloorPlanCap3D(mb, x0, x1, z0, z1, joins = {}, door = null) {
@@ -13917,6 +14299,7 @@ export function addFloorPlanCap3D(mb, x0, x1, z0, z1, joins = {}, door = null) {
  */
 export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true, stitchInfo = null) {
   const mb = new MeshBuilder3D();
+  if (stitchInfo?.planRooms) return emitRoomCutaway(mb, stitchInfo);
   const wallH = 0.45;
   const capTopY = 0.412; // Clean solid dark-graphite horizontal cutaway cap (< 0.42m stencil partition threshold -> 0 hollow wells!)
   const isTp = Boolean(stitchInfo?.cluster?.isSingle1x1Tp);
@@ -13933,7 +14316,7 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true, st
       const zPlan0 = bounds.joinN ? -1.00 : -0.85;
       const zPlan1 = bounds.joinS ?  1.00 :  0.85;
       mb.addBox((xPlan0 + xPlan1) * 0.5, 0.22, (zPlan0 + zPlan1) * 0.5, xPlan1 - xPlan0, 0.44, zPlan1 - zPlan0,
-        [0.19, 0.20, 0.21], { noBottom: true });
+        [0.15, 0.145, 0.135], { noBottom: true, spec: 0 });
       addFloorPlanCap3D(mb, xPlan0, xPlan1, zPlan0, zPlan1, {
         joinW: false, joinE: true, joinN: Boolean(bounds.joinN), joinS: Boolean(bounds.joinS)
       });
@@ -13944,7 +14327,7 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true, st
       ? stitchInfo.assignedDoorSide || (!joinS ? 'S' : !joinN ? 'N' : !joinE ? 'E' : !joinW ? 'W' : null)
       : null;
     mb.addBox((xMin+xMax)/2, 0.22, (zMin+zMax)/2, xMax-xMin, 0.44, zMax-zMin,
-      [0.19, 0.20, 0.21], { noBottom: true });
+      [0.15, 0.145, 0.135], { noBottom: true, spec: 0 });
     addFloorPlanCap3D(mb, xMin, xMax, zMin, zMax, bounds, door);
     return mb.build();
   }
@@ -14260,6 +14643,66 @@ export function buildEwPulseRings3DMesh(radiusTiles = 4) {
 // 320 Crossed 3D Dry Olive-Straw Grass Tufts, 32 Underbrush Shrubs &
 // Multi-tier Scots pines and old spruces with crown-only distant rows (`outskirtsCuttable` СРЕЗ <= 0.450m)
 // ═══════════════════════════════════════════════════════════════════════════
+// The near edge of every tall block is behind the two overview eyes.
+// Use the same distance haze and storey coordinates as the northern skyline.
+export function emitSouthernDistrict3D(mb) {
+  const slate=[.163,.149,.129], brick=[.237,.188,.149], ash=[.107,.097,.084];
+  const box=(x,z,w,d,h,c)=>mb.addBox(x,h/2,z,w,h,d,c,{noBottom:true,heat:-21});
+  const front=(x,z,y,w,h,c)=>mb.addQuad([x+w/2,y,z],[x-w/2,y,z],
+    [x-w/2,y+h,z],[x+w/2,y+h,z],c,0,-21);
+  // Stagger garage doors, broken ends and tree crowns along the access lane.
+  for (const [x,z,w,h] of [[-48,47,9,2],[-33,49,12,2.4],[-18,45,8,1.8],[-9,46,7,2.3],
+    [3,49,6,1.5],[14,46,9,2.1],[29,48,13,2.4],[40,45,6,1.8],[61,47,9,2.1],[76,48,12,2.3]]) {
+    box(x,z,w,3,h,brick);
+    front(x,z-1.51,h-.17,w,.17,slate);
+    const bays=Math.floor(w/2.75);
+    for (let i=0;i<bays;i++) front(x+w*((i+.5)/bays-.5),z-1.52,0,2.25,h-.34,ash);
+  }
+  for (const [x,z,h] of [[-39,53,4],[-23,51,5],[-14,50,3.6],[-4,53,4.8],
+    [7,52,4],[9,51,5.4],[22,52,4.3],[38,54,5],[57,52,4.6],[69,54,5.4]]) {
+    mb.addCylinder(x,h*.24,z,.066,.13,h*.48,'y',3,ash,{noCaps:true,heat:-19});
+    for (const [dx,k,r] of [[-.46,.82,1.42],[.42,1,1.14]]) {
+      const rim=i=>[x+dx+r*Math.cos(i*Math.PI*.4),h*(k-.43)+.13*(i%5%2),z+r*Math.sin(i*Math.PI*.4)];
+      for (let i=0;i<5;i++) mb.addTri(rim(i+1),rim(i),[x+dx*.64,h*k,z],[.114,.108,.085],0,-19);
+    }
+  }
+  // Offsets leave a sightline between the rows to the factory chimneys.
+  const block=(x,z,w,floors,seed)=>{
+    const h=floors*1.17, d=4.2, a=x-w/2, b=x+w/2;
+    const wall=seed%2 ? [.295,.265,.226]:[.272,.243,.214];
+    // The general horizon mist starts beyond z=80. Carry its colour down
+    // to street level here, while retaining the roofline of each row.
+    const haze=Math.max(0,(z-53)/25);
+    const roof=mixCol(wall,[.56,.535,.488],.56*haze);
+    const foot=mixCol(roof,[.55,.535,.496],.32+.18*haze);
+    const face=(x0,z0,x1,z1,nx,nz)=>{
+      const v=(u,y,t)=>mb.pushVertex(u,y,t,nx,0,nz,y ? roof : foot,y/1.17,-20);
+      v(x0,0,z0); v(x1,0,z1); v(x1,h,z1);
+      v(x0,0,z0); v(x1,h,z1); v(x0,h,z0);
+    };
+    face(b,z,a,z,0,-1); face(a,z,a,z+d,-1,0);
+    face(a,z+d,b,z+d,0,1); face(b,z+d,b,z,1,0);
+    mb.addQuad([a,h,z],[a,h,z+d],[b,h,z+d],[b,h,z],ash,0,-21);
+    if (seed%3!==1) {
+      const cap=seed%2 ? w*.28:w*.67;
+      mb.addBox(a+cap*.5,h+.48,z+1.95,cap,.96,3.9,mixCol(slate,roof,.62),{noBottom:true,heat:-21});
+      front(a+cap+.4,z-.02,h-.92,.77,.92,ash);
+    }
+    if (seed%3===0) front(x-.58,z-.04,1.17*(floors-2)+.28,.42,.54,[.81,.472,.19]);
+  };
+  const lots=[[-92,70,16,7],[-75,73,14,8],[-57,63,12,6],[-44,72,15,7],[-30,68,10,9],
+    [-21,74,7,8],[-12,66,9,6],[-2,76,12,7],[12,71,14,9],[23,75,7,6],[35,63,11,7],
+    [47,70,10,8],[74,72,11,7],[89,62,14,6],[107,71,18,8],
+    [-63,56,12,5],[-38,58,11,5],[-22,55,9,5],[-6,58,8,5],[17,55,10,6],
+    [27,57,7,5],[43,54,8,5],[68,56,11,5],[82,55,9,6]];
+  lots.forEach(([x,z,w,f],i)=>block(x,z,w,f,i));
+  box(4,59,11,6,3.25,slate);
+  for (const [x,z,h] of [[.7,63,10.7],[2.8,64,8.6],[52,65,12.3],[-51,59,9.4]]) {
+    mb.addCylinder(x,h/2,z,.32,.64,h,'y',6,brick,{heat:-21,noCaps:true});
+    front(x,z-.39,h-.76,.74,.28,slate);
+  }
+}
+
 export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, outUnit, outHash }) {
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   const clampRange = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);

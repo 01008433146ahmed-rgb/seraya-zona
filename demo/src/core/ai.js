@@ -14,7 +14,7 @@ import {
   isBakhmutTacticalV2,
   getUnitType,
   getCombatDifficulty
-} from './config.js?v=7e041e77d854';
+} from './config.js?v=49d87ed6eef8';
 import {
   isInBounds,
   getTile,
@@ -23,10 +23,10 @@ import {
   getUnitById,
   getAliveUnits,
   addSummaryEvent
-} from './state.js?v=7e041e77d854';
-import { MapEngine, isCityStreet } from './map.js?v=7e041e77d854';
-import { UnitManager } from './units.js?v=7e041e77d854';
-import { CombatSystem } from './combat.js?v=7e041e77d854';
+} from './state.js?v=49d87ed6eef8';
+import { MapEngine, isCityStreet } from './map.js?v=49d87ed6eef8';
+import { UnitManager } from './units.js?v=49d87ed6eef8';
+import { CombatSystem } from './combat.js?v=49d87ed6eef8';
 
 function getUid(unit) {
   return unit ? (unit.uid ?? unit.id) : null;
@@ -927,7 +927,7 @@ function tacticalGrid(state) {
   if (!dirty) return g;
   for (let i = 0; i < n; i++) {
     const t = state.grid[(i/w)|0][i%w];
-    g.coverValueMap[i] = t.type === 'building' ? 72 : t.type === 'trench' || t.type === 'bunker' ? 60 :
+    g.coverValueMap[i] = t.type === 'building' || (t.type === 'urban_block' && t.buildingId) ? 72 : t.type === 'trench' || t.type === 'bunker' ? 60 :
       t.type === 'ruins' || t.hasSandbags ? 44 : t.type === 'crater' || t.hasWreck ? 22 : 0;
     let wallNeighbors = 0;
     for (const j of g.adjacent[i]) {
@@ -1066,8 +1066,7 @@ export function buildInfluenceMaps(state, team) {
 function reach(s,g,u,start,budget,retreat = false) {
   const cost = retreat ? g.retreatCost : g.cost;
   const q = retreat ? g.retreatQueue : g.queue;
-  const chassis = CHASSIS[getTypeDef(u).chassis];
-  const land = !chassis.isAir && !chassis.isNaval;
+  const vehicle = CHASSIS[getTypeDef(u).chassis].isVehicle;
   cost.fill(0x7fffffff);
   q[0] = start;
   cost[start] = 0;
@@ -1080,7 +1079,8 @@ function reach(s,g,u,start,budget,retreat = false) {
     if (cost[i] >= budget) continue;
     for (const j of g.adjacent[i]) {
       if (cost[j] <= cost[i] || g.occupied[j] < 0) continue;
-      const step = land && g.street[j] ? 1 : MapEngine.getStepCost(s,u,i%g.w,(i/g.w)|0,j%g.w,(j/g.w)|0,g.occupied,(budget-cost[i])/100);
+      if (vehicle && g.occupied[j] > 0 && g.occupied[j] !== u.uid) continue;
+      const step = MapEngine.getStepCost(s,u,i%g.w,(i/g.w)|0,j%g.w,(j/g.w)|0,g.occupied,(budget-cost[i])/100);
       const d = cost[i]+Math.round(step*100);
       if (d > budget || d >= cost[j]) continue;
       if (cost[j] === 0x7fffffff) q[count++] = j;
@@ -1249,7 +1249,22 @@ function findCrossingSmokeTarget(s,g,u,own,contacts,goal) {
   return bestTile;
 }
 
-function chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m) {
+const fireCrew = u => ['mor','fpv','fpv_fiber'].includes(u.typeId);
+const armorPair = u => u.typeId === 'tnk' || u.typeId === 'apc';
+const inCover = t => t.buildingId || t.hasSandbags || t.hasWreck ||
+  ['building','forest','ruins','trench','bunker','crater'].includes(t.type);
+const needsKit = (s,u) => UnitManager.canUseMedkit(u) && inCover(s.grid[u.y][u.x]) &&
+  (100*u.hp <= 65*u.maxHp || UnitManager.heavySuppression(u));
+
+function crewPosition(s,g,i,u) {
+  const x = i%g.w, y = (i/g.w)|0, t = s.grid[y][x];
+  if (g.directWatchMap[i] || g.narrowStreet[i]) return false;
+  if (t.type === 'road' || t.type === 'bridge') return false;
+  if (s.scenarioId !== 'bakhmut') return true;
+  return inCover(t) || (u.team === 'player' ? y >= 11 : y <= 3);
+}
+
+function chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m,stationary = false) {
   const easy = diff === 'easy', hard = diff === 'hard';
   const start = u.y*g.w+u.x, def = getTypeDef(u);
   const goal = goalFor(s,u.team,u,own,contacts,hq,easy,doctrine,doc);
@@ -1263,7 +1278,11 @@ function chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m) {
   const moved = u.moved && !retreat;
   const support = u.typeId === 'ew';
   const range = shoot ? CombatSystem.getEffectiveAttackRange(s,u) : null;
-  const count = budget ? reach(s,g,u,start,budget) : 1;
+  const crew = fireCrew(u), armor = armorPair(u);
+  const inside = s.grid[u.y][u.x].buildingId;
+  if (crew && u.attacked && !g.directWatchMap[start]) return null;
+  if (support && u.moved) return null;
+  const count = !stationary && budget ? reach(s,g,u,start,budget) : 1;
   const pressure = doc.pressure;
   // Keep one candidate and one winner per squad. Only the chosen route needs objects.
   let best = {scoreInt:-2147483648}, cand = {};
@@ -1271,6 +1290,7 @@ function chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m) {
     const i = k ? g.queue[k] : start;
     if (k && g.occupied[i]) continue;
     const x = i%g.w, y = (i/g.w)|0, cost = k ? g.cost[i] : 0;
+    if (k && crew && !crewPosition(s,g,i,u)) continue;
     const dist = Math.abs(x-goal.x)+Math.abs(y-goal.y);
     const risk = easy ? 0 : danger(g,u,i,diff);
     let soloArmorPen = 0;
@@ -1295,20 +1315,30 @@ function chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m) {
         (g.terrain[i] === 'building' || g.terrain[i] === 'trench' || g.terrain[i] === 'bunker')) {
       score += doc.strongpointHoldBonus;
     }
-    if (retreat && u.typeId === 'mor' && k) {
-      score += 28 + (cost/10|0) + (g.coverValueMap[i] >= 14 ? 14 : 0);
+    if (armor && g.narrowStreet[i]) score -= 320;
+    if (armor && u.attacked && k && cost > 200) continue;
+    if (crew) {
+      if (u.ammo === 0 && hq) score -= (Math.abs(x-hq.x)+Math.abs(y-hq.y))*145;
+      else if (u.team === 'player' && !s.grid[y][x].buildingId && y >= 11) score += (13-y)*35;
+      if (!k && !g.directWatchMap[i]) score += 28;
+    }
+    if (u.typeId === 'ass' || u.typeId === 'inf') {
+      if (s.grid[y][x].buildingId) {
+        score += 170;
+        if (inside && inside === s.grid[y][x].buildingId && g.armorThreatMap[start] && !g.armorThreatMap[i]) score += 300;
+      } else if (g.narrowStreet[i] || g.directWatchMap[i]) score -= 165;
     }
     if (u.typeId === 'fpv' && g.enemyEwDomeMap[i]) score -= 350;
     if (support) {
-      if (g.terrain[i] !== 'building') score += g.coverValueMap[i];
-      for (let aIdx = 0; aIdx < own.length; aIdx++) {
-        const ally = own[aIdx];
-        if (ally === u) continue;
-        if ((ally.typeId === 'hq_bunker' || isArmor(ally) || ally.typeId === 'mor') &&
-            Math.abs(ally.x - x) + Math.abs(ally.y - y) <= (def.ewRadius || 4)) {
-          score += ally.typeId === 'hq_bunker' || isArmor(ally) ? 22 : 10;
-        }
-      }
+      const radius = def.ewRadius || 4;
+      const front = own.filter(a => a !== u && (armorPair(a) || ['ass','inf','atg'].includes(a.typeId))
+        && Math.abs(a.x-x)+Math.abs(a.y-y) <= radius).length;
+      const exposed = contacts.some(e => armorPair(e) && clearLine(s,g,e.y*g.w+e.x,i));
+      const line = hq ? hq.y + (u.team === 'player' ? -2 : 2) : goal.y;
+      score = front*80 - Math.abs(y-line)*65 - Math.abs(x-goal.x)*9 - (exposed ? 800 : 0)
+        - g.directWatchMap[i]*5 - g.narrowStreet[i]*400 + (g.coverValueMap[i] ? 50 : 0);
+      if (!k && front >= 3 && !exposed && !g.directWatchMap[i] && Math.abs(y-line)<=1) score += 600;
+      if (!k) score += 35;
     }
     if ((!k || (!moved && (!hurt || hurtExposed))) && (!best || score >= best.scoreInt)) {
       cand.type = k ? 'move' : 'hold';
@@ -1333,14 +1363,13 @@ function chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m) {
         g.terrain[j] === 'bunker' || e.entrenched || e.ambushPosture || e.overwatchReady;
       const fortified = isArmor(e) || e.typeId === 'hq_bunker' || e.typeId === 'for';
       let mode = 'mg';
-      if (u.typeId === 'ass' && !easy) {
+      if (u.typeId === 'ass') {
         if (fortified && u.rpgAmmo > 0 && d <= GAME_CONSTANTS.ASSAULT_RPG_MAX_RANGE) mode = 'rpg';
-        else if (!fortified && room && u.grenadeAmmo > 0 && d <= GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE) mode = 'grenade';
-        else if (u.ammo === 0 && !fortified && u.grenadeAmmo > 0 && d <= GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE) mode = 'grenade';
+        else if (!fortified && u.grenadeAmmo > 0 && d <= GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE) mode = 'grenade';
       }
       if (mode === 'mg' && (u.ammo === 0 || d > range.maxRange)) continue;
       const splash = mode === 'grenade' || def.aoe > 0;
-      let priority = 0;
+      let priority = mode === 'rpg' && isArmor(e) ? 1100 : mode === 'grenade' ? 380 : 0;
       if (!easy) {
         if ((e.typeId === 'ew' || e.typeId === 'rer_station') && u.typeId === 'fpv_fiber') priority += 2800;
         else if (e.typeId === 'ew') priority += 380;
@@ -1365,9 +1394,13 @@ function chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m) {
           : safety;
       }
       let attack = 4000 + priority - d*5 + (k ? exit - 180 - cost : 250);
+      const peek = k && armor && cost === 100 && budget >= 200 && !g.directWatchMap[start] &&
+        !clearLine(s,g,j,start) && g.coverValueMap[start] >= 14;
+      if (peek) attack += 1600;
+      else if (k && armor && (g.narrowStreet[i] || cost > 100)) attack -= 2300;
       if (k && attack < best.scoreInt) continue;
-      if (!k) {
-        const p = CombatSystem.previewAttack(s,u,e.x,e.y,{weaponMode:mode});
+      {
+        const p = CombatSystem.previewAttack(s,k ? {...u,x,y} : u,e.x,e.y,{weaponMode:mode});
         if (!p.valid || p.ewJamChance > 0) continue;
         if (!easy) attack += Math.round(p.expectedDamage) + (p.isLethal ? 260 : 0);
       }
@@ -1377,17 +1410,22 @@ function chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m) {
       cand.toY = k ? y : e.y;
       cand.targetId = e.uid;
       cand.weaponMode = mode;
+      cand.peek = Boolean(peek);
       cand.scoreInt = attack;
       cand.endDangerInt = risk;
       cand.distToGoalInt = dist;
       if (better(cand,best)) { const tmp = best; best = cand; cand = tmp; }
     }
   }
+  if (stationary) return best.type === 'attack' ? best : null;
   if (hard && shoot && best.type !== 'attack' && !(best.type === 'move' && best.targetId)) {
     const blindStrike = chooseBlindIndirectStrike(s,g,u,own,m);
     if (blindStrike) return blindStrike;
   }
+  const activate = support && !u.ewActive && left >= GAME_CONSTANTS.EW_AP_COST &&
+    !u.acted && u.battery !== 0 && !u.cooldown && !u.deployCooldownLeft;
   if (best.type === 'move') {
+    if (activate) best.activateEw = true;
     const path = [];
     let i = best.toY*g.w+best.toX;
     while (i !== start) {
@@ -1399,22 +1437,23 @@ function chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m) {
     return best;
   }
   if (best.type === 'attack') return best;
-  if (!u.treatedThisTurn && UnitManager.canUseMedkit(u))
+  if (needsKit(s,u))
     return {type:'ability',ability:'medkit',unitId:u.uid,scoreInt:2200};
-  if (!easy && support && !u.ewActive && left >= 2 && !u.acted && u.battery !== 0 && !u.cooldown && !u.deployCooldownLeft)
+  if (activate)
     return {type:'ability',ability:'ew',unitId:u.uid,scoreInt:3200};
-  if ((!easy || hurt) && UnitManager.canUnitActivateDefend(s,u))
+  if (!support && (!easy || hurt) && UnitManager.canUnitActivateDefend(s,u))
     return {type:'defend',unitId:u.uid,scoreInt:900};
   return null;
 }
 
 function nextRotation(s,g,own,m) {
   for (const u of own) {
+    if (u.typeId === 'ew' || fireCrew(u) || armorPair(u)) continue;
     const hurt = u.hp*100 < 45*u.maxHp;
     if ((!hurt && !u.attacked) || !getAvailableMoveAp(u) || u.swappedThisTurn) continue;
     const i = u.y*g.w+u.x;
     for (const a of own) {
-      if (a === u || a.swappedThisTurn || a.hp*4 < a.maxHp*3 || getAvailableCombatAp(a) < 2 ||
+      if (a === u || a.typeId === 'ew' || fireCrew(a) || armorPair(a) || a.swappedThisTurn || a.hp*4 < a.maxHp*3 || getAvailableCombatAp(a) < 2 ||
           !getAvailableMoveAp(a) || !getTypeDef(a).damage || distance(u,a) > 3) continue;
       const pair = Math.min(u.uid,a.uid)+'/'+Math.max(u.uid,a.uid);
       if (m.swappedPairsTurn.includes(pair)) continue;
@@ -1432,10 +1471,9 @@ function phaseOf(u) {
   switch (u.typeId) {
     case 'rec': case 'sat': case 'rer_station': return 1;
     case 'ew': return 2;
-    case 'fpv_fiber': return 3;
-    case 'fpv': case 'mor': case 'mrl': case 'bmb': return 4;
-    case 'tnk': case 'apc': case 'ass': case 'atg': return 5;
-    default: return 6;
+    case 'fpv_fiber': case 'fpv': case 'mor': case 'mrl': case 'bmb': return 3;
+    case 'tnk': case 'apc': case 'ass': case 'atg': return 4;
+    default: return 5;
   }
 }
 
@@ -1448,14 +1486,7 @@ export function planNextTeamAction(state,team,{difficulty='normal',doctrine='bal
   const doc = getDoctrineProfile(doctrine);
   const {own,contacts} = visibleFor(state,team);
   const hq = own.find(u => u.typeId === 'hq_bunker');
-  const hasCombatStriker = own.some(u => !u.critWounded && getTypeDef(u).damage > 0 && getAvailableCombatAp(u) >= 2);
-  const hasHiddenIntelNeed = state.fogEnabled !== false && (
-    state.fog[getFogKey(team)].some(row => row.includes(1)) ||
-    Object.keys(m.lkpByUnitId).length > 0 ||
-    m.fireOriginTiles.length > 0 ||
-    m.unclearedAmbushRooms.some(i => !m.clearedRooms[i])
-  );
-  if (!easy && allowSatellite && hq && hasCombatStriker && hasHiddenIntelNeed &&
+  if (allowSatellite && hq && (!current || !m.actions) &&
       CombatSystem.canUseHqSupport(state,team,'hq_satellite')) {
     return {type:'satellite',toX:state.width>>1,toY:state.height>>1};
   }
@@ -1465,6 +1496,32 @@ export function planNextTeamAction(state,team,{difficulty='normal',doctrine='bal
   const g = influence(state,team,own,contacts,activeEwZones);
   const units = own.filter(u => !u.critWounded && !getTypeDef(u).staticObj &&
     (!current || !m.completed.includes(u.uid)) && (getAvailableMoveAp(u) || getAvailableCombatAp(u)));
+  // Keep both parts of a reserved withdrawal contiguous. Revalidate after
+  // each mutation (including mines, lost targets, ambushes and destroyed bays).
+  if (current && m.scoot) {
+    const {unitId,targetId,x,y} = m.scoot;
+    const u = units.find(v => v.uid === unitId);
+    const e = contacts.find(v => v.uid === targetId);
+    if (u && distance(u,{x,y}) === 1) {
+      if (!u.attacked && e && CombatSystem.previewAttack(s,u,e.x,e.y).valid)
+        return {type:'attack',unitId,targetId,toX:e.x,toY:e.y,weaponMode:'mg'};
+      if (getAvailableMoveAp(u) >= 1 && !g.occupied[y*g.w+x] &&
+          MapEngine.getStepCost(s,u,u.x,u.y,x,y) <= getAvailableMoveAp(u))
+        return {type:'move',unitId,toX:x,toY:y,path:[{x:u.x,y:u.y},{x,y}],withdraw:true};
+    }
+  }
+  for (const u of units) {
+    if (!fireCrew(u) || u.acted || u.ammo === 0) continue;
+    const fire = chooseOrder(s,g,u,own,contacts,hq,diff,doctrine,doc,m,true);
+    if (fire) return fire;
+  }
+  const jammer = units.find(u => u.typeId === 'ew');
+  if (jammer) {
+    const order = chooseOrder(s,g,jammer,own,contacts,hq,diff,doctrine,doc,m);
+    if (order) return order;
+  }
+  const patient = units.find(u => needsKit(s,u));
+  if (patient) return {type:'ability',ability:'medkit',unitId:patient.uid};
   if (hard && (!current || !m.activeUid)) {
     const swap = nextRotation(s,g,units,current ? m : {swappedPairsTurn:[]});
     if (swap) return swap;
@@ -1484,7 +1541,7 @@ export function planNextTeamAction(state,team,{difficulty='normal',doctrine='bal
           return {type:'ability',ability:'smoke',unitId:u.uid,toX:ally.x,toY:ally.y};
         }
       }
-      if (hard && doctrine !== 'defense') {
+      if (!easy && doctrine !== 'defense') {
         const goal = goalFor(s, team, u, own, contacts, hq, false, doctrine, doc);
         const crossing = findCrossingSmokeTarget(s, g, u, own, contacts, goal);
         if (crossing) {
@@ -1524,7 +1581,7 @@ export function planNextTeamAction(state,team,{difficulty='normal',doctrine='bal
 // Commit exactly one order. No pending route or attack survives a change in sight or an intercept.
 export function applyTeamAction(s,team,a) {
   const m = s.aiMemory[team];
-  if (m.turn !== s.turn) Object.assign(m,{turn:s.turn,actions:0,activeUid:null,completed:[],swappedPairsTurn:[]});
+  if (m.turn !== s.turn) Object.assign(m,{turn:s.turn,actions:0,activeUid:null,completed:[],swappedPairsTurn:[],scoot:null});
   if (!a || s.over || s.activeTeam !== team || m.actions >= maxAtomicActionsPerTurn) return null;
   const u = getUnitById(s,a.unitId);
   if (a.type !== 'satellite' && (!u?.alive || u.team !== team)) return null;
@@ -1539,7 +1596,9 @@ export function applyTeamAction(s,team,a) {
       result = CombatSystem.executeHqSupport(s,team,out.supportId,x,y);
       break;
     case 'move':
+      if (a.activateEw && !u.ewActive) CombatSystem.activateEw(s,u);
       result = UnitManager.moveUnit(s,u,x,y,a.path);
+      out.reverseGear = result.reverseGear;
       out.path = result.path;
       out.toX = u.x;
       out.toY = u.y;
@@ -1564,7 +1623,7 @@ export function applyTeamAction(s,team,a) {
       break;
     case 'ability':
       out.type = a.ability;
-      if (a.ability === 'medkit') result = UnitManager.executeFieldBandage(s,u);
+      if (a.ability === 'medkit' && needsKit(s,u)) result = CombatSystem.useMedkit(s,u);
       if (a.ability === 'ew') result = CombatSystem.activateEw(s,u);
       if (a.ability === 'smoke') result = CombatSystem.executeSmoke(s,u,x,y);
       if (a.ability === 'recon') result = CombatSystem.executeRecon(s,u,x,y);
@@ -1572,8 +1631,11 @@ export function applyTeamAction(s,team,a) {
   }
   if (!result?.ok || (u && u.ap >= before)) return null;
   m.actions++;
+  if (a.peek && !result.halted && u.alive && u.x === x && u.y === y)
+    m.scoot = {unitId:u.uid,targetId:a.targetId,x:out.fromX,y:out.fromY};
+  else if (a.type !== 'attack' || a.unitId !== m.scoot?.unitId) m.scoot = null;
   m.activeUid = a.type === 'swap' ? a.targetId : u?.uid ?? null;
-  if (u && (a.type === 'defend' || (a.type === 'move' && !a.targetId && !result.halted &&
+  if (u && (u.typeId === 'ew' || a.withdraw || a.type === 'defend' || (a.type === 'move' && !a.targetId && !result.halted &&
       (!getAvailableCombatAp(u) || u.attacked)))) m.completed.push(u.uid);
   if (u && (!u.ap || m.completed.includes(u.uid))) m.activeUid = null;
   out.events = result.events || [];
@@ -1839,7 +1901,7 @@ function coachBuildWalkDistMap(state, goalX, goalY, chassis = 'foot') {
     if (!td) return false;
     if (isNaval) return Boolean(td.navalPassable || t.type === 'water' || t.type === 'bridge');
     if (t.type === 'water' && !frozen) return false;
-    if (t.type === 'urban_block') return false;
+    if ((t.type === 'urban_block' && !t.buildingId) || (isVeh && t.hasWreck)) return false;
     if (isVeh && !td.vehiclePassable) {
       if (chassis === 'tracked' && (t.type === 'ruins' || t.type === 'crater')) return true;
       return false;
@@ -1893,7 +1955,7 @@ function coachBuildWalkDistMap(state, goalX, goalY, chassis = 'foot') {
       const ny = cy + dirs[i][1];
       if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
       if (dist[ny][nx] <= nd) continue;
-      if (!canEnter(nx, ny)) continue;
+      if (!canEnter(nx, ny) || (!isAir && !MapEngine.canTraverseCellEdge(state,cx,cy,nx,ny))) continue;
       dist[ny][nx] = nd;
       qx[tail] = nx;
       qy[tail] = ny;
@@ -4094,7 +4156,7 @@ export function buildTruckDistanceFieldToTarget(state, truck, targetX, targetY, 
       }
       const occ = getUnitAt(state, nx, ny);
       if (occ && occ.alive && getUid(occ) !== truckUid && occ.team !== team) continue;
-      const stepCost = MapEngine.getMoveCost(state, truck, nx, ny);
+      const stepCost = MapEngine.getStepCost(state, truck, ux, uy, nx, ny);
       if (!Number.isFinite(stepCost)) continue;
       const allyJamPen = (occ && occ.alive && getUid(occ) !== truckUid && occ.team === team) ? 0.12 : 0;
       const nd = bestD + stepCost + allyJamPen;

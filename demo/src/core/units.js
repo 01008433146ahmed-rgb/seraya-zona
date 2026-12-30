@@ -37,7 +37,7 @@ import {
   BAKHMUT_ENEMY_ARMOR_PROFILES,
   resolveEnemyDifficultyTier,
   isBakhmutTacticalV2
-} from './config.js?v=7e041e77d854';
+} from './config.js?v=49d87ed6eef8';
 import {
   createInitialState,
   nextRand,
@@ -51,8 +51,8 @@ import {
   syncTimeOfDay,
   syncAshStormState,
   initSecondaryObjective
-} from './state.js?v=7e041e77d854';
-import { MapEngine, manhattanDist } from './map.js?v=7e041e77d854';
+} from './state.js?v=49d87ed6eef8';
+import { MapEngine, manhattanDist } from './map.js?v=49d87ed6eef8';
 
 const CARDINAL_DIRS = Object.freeze([
   [0, -1],
@@ -2275,6 +2275,39 @@ function recordMoveCost(unit, cost) {
  * @param {Array<{ x: number, y: number }>|null} [pathOverride=null]
  * @returns {{ ok: boolean, reasonKey: string|null, path: Array<{x:number,y:number}>, cost: number, bogged: boolean, mineTriggered: boolean, mineDamage: number, killed: boolean }}
  */
+export function leaveVehicleWreck(state, unit, turretOff = false) {
+  const chassis = getUnitType(unit.typeId)?.chassis;
+  if (chassis !== 'tracked' && chassis !== 'wheeled') return;
+  const tile = getTile(state,unit.x,unit.y);
+  if (!tile || tile.type === 'water') return;
+  tile.hasWreck = tile.scorched = true;
+  state.wrecks ??= [];
+  if (state.wrecks.some(w => w.x === unit.x && w.y === unit.y)) return;
+  state.wrecks.push({
+    id: `wreck_${unit.uid}_t${state.turn}`, unitId: unit.uid, typeId: unit.typeId,
+    faction: unit.faction || (unit.team === 'player' ? state.playerFaction : state.aiFaction),
+    x: unit.x, y: unit.y, yaw: unit.facingYaw ?? (unit.team === 'player' ? 1 : -1)*Math.PI/2,
+    turretOff
+  });
+}
+
+function movementGear(state,u,path,unseen) {
+  if (!['tnk','apc','ew'].includes(u.typeId) || path.length > 3) return false;
+  const end = path.at(-1), dx = end.x-u.x, dy = end.y-u.y;
+  let threat = null, nearest = Infinity;
+  for (const e of state.units) {
+    if (!e.alive || e.team === u.team || e.embarkedInId != null || unseen(e) || !getUnitType(e.typeId)?.damage) continue;
+    const d = Math.abs(e.x-u.x)+Math.abs(e.y-u.y);
+    if (d < nearest) { nearest = d; threat = e; }
+  }
+  const yaw = u.attacked && Number.isFinite(u.aimYaw) ? u.aimYaw :
+    threat ? Math.atan2(u.y-threat.y,threat.x-u.x) : u.facingYaw;
+  const behind = a => dx*Math.cos(a) - dy*Math.sin(a) < -1e-5;
+  if (!behind(u.facingYaw) && !behind(yaw)) return false;
+  u.aimYaw = yaw;
+  return true;
+}
+
 export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   const fail = (reasonKey) => ({
     ok: false,
@@ -2406,6 +2439,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   let moveBudgetLeft = moveBudget;
   const chassis = CHASSIS[uType?.chassis || 'foot'];
   const walkedPath = [];
+  unit.reverseGear = movementGear(state,unit,pathResult.path,unseen);
   let mineTriggered = false;
   let mineDamage = 0;
   let overwatchTriggered = false;
@@ -2482,7 +2516,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
 
     const moveDx = step.x - prevX;
     const moveDy = step.y - prevY;
-    if (moveDx !== 0 || moveDy !== 0) {
+    if (!unit.reverseGear && (moveDx !== 0 || moveDy !== 0)) {
       unit.facingYaw = Math.atan2(-moveDy, moveDx);
     }
     unit.x = step.x;
@@ -2763,17 +2797,19 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     if (isTileOccupiedByOther(unit.x, unit.y)) {
       unit.x = lastSafeUnoccupied.x;
       unit.y = lastSafeUnoccupied.y;
+      while (walkedPath.length && (walkedPath.at(-1).x !== unit.x || walkedPath.at(-1).y !== unit.y)) walkedPath.pop();
     }
     // RC4.0: Auto-cover in buildings/ruins — infantry & assault squads automatically gain cover/entrenched defense on entry!
     const finalTile = getTile(state, unit.x, unit.y);
     if (
       finalTile &&
-      (finalTile.type === 'building' || finalTile.type === 'ruins') &&
+      (finalTile.type === 'building' || finalTile.type === 'ruins' || finalTile.buildingId) &&
       (unit.typeId === 'inf' || unit.typeId === 'ass' || uType?.category === 'infantry')
     ) {
       unit.entrenched = true;
     }
   }
+  if (killed) leaveVehicleWreck(state,unit);
   const actualCost = Math.round((moveBudget - moveBudgetLeft) * 100) / 100;
   recordMoveCost(unit, actualCost);
 
@@ -2866,7 +2902,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   return {
     ok: true,
     reasonKey: null,
-    path: walkedPath,
+    path: walkedPath, reverseGear: unit.reverseGear,
     cost: actualCost,
     bogged,
     mineTriggered,
@@ -2995,7 +3031,8 @@ function checkSwapRoute(state, unitA, unitB, route) {
   if (costA > budget + 1e-6 || MapEngine.getRemainingMoveApBudget(unitB) < costB) {
     return { ok: false, reason: 'no_ap', reasonKey: 'swap.err_no_ap', costA, costB };
   }
-  if (route.path.length > 4) {
+  if (route.path.length > 4 || route.path.slice(1).some((p,i) =>
+    !Number.isFinite(MapEngine.getStepCost(state,unitB,p.x,p.y,route.path[i].x,route.path[i].y)))) {
     return { ok: false, reason: 'not_adjacent', reasonKey: 'swap.err_not_adjacent', costA, costB };
   }
   return { ok: true, reason: null, reasonKey: null, costA, costB, path: route.path };
@@ -3070,7 +3107,7 @@ export function swapUnits(state, unitA, unitB) {
     const finalTile = getTile(state, u.x, u.y);
     if (
       finalTile &&
-      (finalTile.type === 'building' || finalTile.type === 'ruins') &&
+      (finalTile.type === 'building' || finalTile.type === 'ruins' || finalTile.buildingId) &&
       (u.typeId === 'inf' || u.typeId === 'ass' || def?.category === 'infantry')
     ) {
       u.entrenched = true;
@@ -4722,6 +4759,7 @@ export function startTeamTurn(state, team) {
     unit.acted = false;
     unit.attacked = false;
     unit.treatedThisTurn = false;
+    unit.reverseGear = false;
     unit.moved = false;
     unit.drilledThisTurn = false;
 
@@ -5104,10 +5142,15 @@ export function canPlaceFieldEngineering(state, unit, tx, ty, mode) {
 }
 
 /**
- * Step 5: Stop active bleeding via Field Bandage (1 AP, restores +6 HP and +6 morale).
+ * The combat model uses both scalar shock and discrete concussion.
  */
+export function heavySuppression(unit) {
+  return (unit?.suppression ?? 0) >= 65 || unit?.status === 'concussed' ||
+    (unit?.suppressed && (unit.suppressedApPenalty ?? 0) >= 2);
+}
+
 export function canUseMedkit(unit) {
-  return Boolean(unit?.alive && !unit.critWounded && unit.hp < unit.maxHp &&
+  return Boolean(unit?.alive && !unit.critWounded && !unit.treatedThisTurn && (unit.hp < unit.maxHp || heavySuppression(unit)) &&
     ['ass','inf','mor','eng','par'].includes(unit.typeId) && (unit.bandageCharges ?? 1) > 0 &&
     getAvailableCombatAp(unit) >= 1);
 }
@@ -5125,7 +5168,10 @@ export function executeFieldBandage(state, unit) {
   if (typeof unit.bandageCharges === 'number') {
     unit.bandageCharges = Math.max(0, unit.bandageCharges - 1);
   }
-  const heal = Math.min(6, Math.max(0, (unit.maxHp || 100) - (unit.hp || 0)));
+  const heal = Math.min(Math.ceil(unit.maxHp * .35), Math.max(0, unit.maxHp - unit.hp));
+  if (unit.status === 'suppressed' || unit.status === 'concussed') unit.status = unit.inSupply === false ? 'out_of_supply' : 'combat_ready';
+  unit.suppressed = unit.turnStartSuppressed = false;
+  unit.suppression = unit.suppressedApPenalty = unit.suppressedTurns = unit.turnStartApPenalty = 0;
   unit.hp = Math.min(unit.maxHp || 100, (unit.hp || 1) + heal);
   spendCombatAp(unit, 1);
   unit.didActionThisTurn = true;
@@ -5740,7 +5786,7 @@ export const UnitManager = Object.freeze({
   moveUnit,
   getMovementOptions,
   canSwapUnits,
-  getAvailableMoveAp, getAvailableCombatAp, executeDefend, canUseMedkit,
+  getAvailableMoveAp, getAvailableCombatAp, executeDefend, canUseMedkit, heavySuppression, leaveVehicleWreck,
   swapUnits,
   trimUnusableFractionalAp,
   deployParatrooper,
