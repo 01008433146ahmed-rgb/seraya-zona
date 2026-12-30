@@ -47,10 +47,10 @@ import {
   archFireMat, emitDeepEmberCrevice3D, emitSootPlumeFan3D, emitBreachRebarRod3D,
   addTornBitumenRoofEdge3D, addCoarse3DRubbleCone3D, addStreetDustBed3D,
   clampMbRangeXZ, emitNorthernFrontlineForest3D, emitSouthernDistrict3D,
-  emitBusShelter3D, emitSouthStreetscape3D, emitStreetNetwork3D, emitCityTrafficLights3D,
+  emitBusShelter3D, emitSouthStreetscape3D, emitStreetNetwork3D, BAKHMUT_TRAFFIC_LIGHT_SPECS, buildBakhmutTrafficLight3D,
   BAKHMUT_ROADS, emitAvenueApproaches3D, emitRoadDetails3D,
   evalBakhmutSidewalkSurfaceY3D, emitPlayableAvenueAndPo2Curbs3D, emitAvenueBarrierNet3D, emitNorthernPo2Perimeter3D, EAST_PO2_X, EAST_AVE_PO2_X, SOUTH_RAIL_SPANS,
-  addFloorPlanCap3D, getRoomInteriorBounds3D, ROOM_FLOOR_Y,
+  finishBakhmutMasonry, isBakhmutBattleShell, addOutskirtsRooms3D, getRoomInteriorBounds3D, ROOM_FLOOR_Y,
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
@@ -460,39 +460,6 @@ function wreckPose(rig, x, y, z, yaw, turretYaw, terrainPitch = 0, terrainRoll =
     timeSec: 0,
     seed: 19
   });
-}
-
-// The frozen terrain builder reads two block-local road hashes again after
-// the block ends. Supply those bindings only for the synchronous build. Use
-// a view of the grid so neither the game state nor its tiles acquire getters.
-function buildSceneTerrain(state, bridges) {
-  if (state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon') {
-    return buildBattlefieldTerrain3D(state, bridges);
-  }
-  const base = ((state.rngSeed || 1337)&0xffff)+state.width*31+state.height*97;
-  const hashes = {dressHash:0,crackHash:0};
-  const grid = state.grid.map((row,z)=>row.map((tile,x)=>{
-    if (tile.type !== 'road') return tile;
-    return {...tile, get antiDroneNet() {
-      // Last tile read before the roadside prop pass.
-      hashes.dressHash = (x*13+z*17+base)%19;
-      hashes.crackHash = (x*19+z*31+base)>>>0;
-      return tile.antiDroneNet;
-    }};
-  }));
-  const saved = new Map();
-  try {
-    for (const name of Object.keys(hashes)) {
-      saved.set(name,Object.getOwnPropertyDescriptor(globalThis,name));
-      Object.defineProperty(globalThis,name,{configurable:true,get:()=>hashes[name]});
-    }
-    return buildBattlefieldTerrain3D({...state,grid},bridges);
-  } finally {
-    for (const [name,descriptor] of saved) {
-      if (descriptor) Object.defineProperty(globalThis,name,descriptor);
-      else delete globalThis[name];
-    }
-  }
 }
 
 // CPU surface shared by ground contacts and tactical ink. Only the two walkable
@@ -7320,16 +7287,10 @@ export class Renderer3D {
   /**
    * Stage 2.56 (?v=256a): Static low-poly Russian urban assault street props packed directly into `terrain:streetPoles`
    * (0 new shaders, 0 new texture samplers, 0 extra rAF draw calls, 0 `src/core/` changes, 0 unit AABB or cell-center overlaps!):
-   *   1) 4..6 Russian intersection L-arm 3-section traffic lights (1..2 blast-tilted 6..10 deg; dark lenses + 1..2 dim standby amber);
    *   2) 6..8 muted nocturnal GOST road signs (~2.2m height, ~0.55m shield: 5.19.1 Pedestrian Crossing, 2.1 Priority Road, 2.4 Yield; luma <= 95);
    *   3) 3..4 shifted pairs of chipped cold-grey precast FBS-24 concrete blocks at block corners / alley mouths;
    *   4) 2..3 slumped windowless low-poly charred sedan/hatchback wrecks in cold matte ash-charcoal (#1C2026..#2A3038, 0% orange-brown rust).
    */
-  _updateTrafficLightTelemetry() {
-    const posts = [...(this._avenueLights?.posts || []), ...(this._alleyLights || [])];
-    this._trafficLightsTelemetry = { ...this._avenueLights, posts, count:posts.length };
-  }
-
   _buildAssaultStreetProps256a(state, actualBldgMask = null) {
     if (!state) return null;
     const isFullUrban = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
@@ -7494,96 +7455,6 @@ export class Renderer3D {
 
     const mb = new MeshBuilder3D();
     const Y_GROUND = BAKHMUT_ROADS.sidewalkSurfaceY;
-
-    // ── Mesh Emitter #1: Russian L-Arm 3-Section Intersection Traffic Light (`светофор Т.1`, arm screenLuma 30..40, 1-2px standby dot 95..125) ──
-    const emitRussianTrafficLight3D = (px, pz, armYaw, tiltDeg = 0, standbyMode = 'off') => {
-      const tiltRad = (tiltDeg * Math.PI) / 180;
-      const poleSteel = [0.122, 0.136, 0.156];
-      const baseCol   = [0.112, 0.125, 0.144];
-      const boxBlack  = [0.052, 0.060, 0.074];
-      const shieldCol = [0.108, 0.122, 0.140];
-      const lensOff   = [0.020, 0.024, 0.030];
-      // Tiny unbloomed standby amber / red signal dot -> post-shader screenLuma = 98..122 (zero blurry glow ball!)
-      const lensAmber = [0.640, 0.470, 0.135];
-      const lensRed   = [0.680, 0.185, 0.140];
-
-      const ca = Math.cos(armYaw), sa = Math.sin(armYaw);
-      const pt = (alongArm, yH, lat = 0) => {
-        const tiltShift = Math.sin(tiltRad) * yH;
-        const a = alongArm + tiltShift * 0.65;
-        const l = lat + tiltShift * 0.35;
-        return [
-          px + a * ca + l * sa,
-          Y_GROUND + yH * Math.cos(tiltRad),
-          pz - a * sa + l * ca
-        ];
-      };
-
-      const poleH = 1.98;
-      mb.addCylinder(px, Y_GROUND + 0.09, pz, 0.032, 0.040, 0.18, 'y', 6, baseCol, { spec: 0.16 });
-      const [midX, midY, midZ] = pt(0, poleH * 0.5, 0);
-      mb.addCylinder(midX, midY, midZ, 0.015, 0.018, poleH, 'y', 6, poleSteel, {
-        rotX: -sa * tiltRad * 0.65,
-        rotZ: -ca * tiltRad * 0.65,
-        spec: 0.22
-      });
-
-      const armLen = 0.72;
-      const armY = 1.88;
-      const [armCx, armCy, armCz] = pt(armLen * 0.5, armY, 0);
-      mb.addCylinder(armCx, armCy, armCz, 0.014, 0.016, armLen, 'x', 6, poleSteel, { rotY: armYaw, spec: 0.22 });
-      const [brCx, brCy, brCz] = pt(0.16, armY - 0.13, 0);
-      mb.addBox(brCx, brCy, brCz, 0.36, 0.016, 0.016, poleSteel, { rotY: armYaw, rotZ: 0.62, spec: 0.20 });
-
-      // Helper to emit a 3-section Russian traffic light head with backing contrast frame & 3 curved top visors (`козырьки`)
-      const emitHead3Sec = (alongArm, headY, scale = 1.0, allowDot = true) => {
-        const faceYaw = armYaw + Math.PI * 0.5;
-        const [hx, hy, hz] = pt(alongArm, headY, 0);
-        const bw = 0.136 * scale, bh = 0.415 * scale, bd = 0.114 * scale;
-        mb.addBox(hx, hy, hz, bw + 0.048 * scale, bh + 0.048 * scale, 0.016, shieldCol, { rotY: faceYaw, spec: 0.14 });
-        mb.addBox(hx, hy, hz, bw, bh, bd, boxBlack, { rotY: faceYaw, topCol: poleSteel, spec: 0.16 });
-        const fDx = sa, fDz = ca;
-        const offsetsY = [0.128 * scale, 0.0, -0.128 * scale];
-        for (let si = 0; si < 3; si++) {
-          const ly = hy + offsetsY[si];
-          const isAmberOn = (standbyMode === 'amber' || standbyMode === true) && si === 1;
-          const lx = hx + fDx * (bd * 0.5 + 0.008);
-          const lz = hz + fDz * (bd * 0.5 + 0.008);
-          mb.addCylinder(lx, ly, lz, 0.038 * scale, 0.038 * scale, 0.010, 'z', 8, lensOff, {
-            rotY: faceYaw,
-            spec: 0.14,
-            heat: 0.0
-          });
-          if (isAmberOn) {
-            // Live ~1 Hz emergency blinking amber middle lens (`RGB [1.0, 0.74, 0.14]`, `heat = -24.0`, red & green stay dark!)
-            const amberCol = [1.0, 0.74, 0.14];
-            const rxL = ca, rzL = -sa;
-            const rLens = 0.036 * scale;
-            const cxL = hx + fDx * (bd * 0.5 + 0.017);
-            const czL = hz + fDz * (bd * 0.5 + 0.017);
-            for (let k = 0; k < 6; k++) {
-              const a0 = (k / 6) * Math.PI * 2, a1 = ((k + 1) / 6) * Math.PI * 2;
-              const p0 = [cxL + rxL * Math.cos(a0) * rLens, ly + Math.sin(a0) * rLens, czL + rzL * Math.cos(a0) * rLens];
-              const p1 = [cxL + rxL * Math.cos(a1) * rLens, ly + Math.sin(a1) * rLens, czL + rzL * Math.cos(a1) * rLens];
-              mb.pushVertex(cxL + fDx * 0.004, ly, czL + fDz * 0.004, fDx, 0, fDz, amberCol, 1.0, -24.0);
-              mb.pushVertex(p0[0], p0[1], p0[2], fDx, 0, fDz, amberCol, 0.45, -24.0);
-              mb.pushVertex(p1[0], p1[1], p1[2], fDx, 0, fDz, amberCol, 0.45, -24.0);
-            }
-          }
-          const vx = hx + fDx * (bd * 0.5 + 0.030 * scale);
-          const vz = hz + fDz * (bd * 0.5 + 0.030 * scale);
-          mb.addBox(vx, ly + 0.040 * scale, vz, 0.094 * scale, 0.014 * scale, 0.058 * scale, boxBlack, {
-            rotY: faceYaw,
-            rotX: 0.16,
-            spec: 0.14
-          });
-        }
-        void allowDot; void lensRed; void lensAmber;
-      };
-
-      emitHead3Sec(armLen - 0.10, armY - 0.24, 1.0, true);
-      emitHead3Sec(0.05, 1.32, 0.86, true);
-    };
 
     // ── Mesh Emitter #2: Muted Nocturnal Russian GOST Road Sign (`~2.2m` post, `~0.55m` shield, screenSignFaceLuma = 50..78 <= 88) ──
     const emitGostRoadSign3D = (sx, sz, faceYaw, signKind, tiltDeg = 0) => {
@@ -7757,7 +7628,6 @@ export class Renderer3D {
     // - Max 2 burned cars ONLY in upper-right alley & northern enemy street shoulder
     // - 1-2 low dark-grey FBS fragments flush against northern/mid wall corners
     // - Miniature GOST signs (1 small blue pedestrian sign at far-left zebra behind БТР + 2-3 small priority/yield signs)
-    // - Thin dark L-arm traffic lights with tiny 1-2px standby dots
     // ══════════════════════════════════════════════════════════════════════════════════
     const corrLeft = nsCorridors[0] || { minWx: 8.0, maxWx: 12.0, centerWx: 10.0 };
     const corrRight = nsCorridors[nsCorridors.length - 1] || { minWx: 24.0, maxWx: 28.0, centerWx: 26.0 };
@@ -7850,37 +7720,26 @@ export class Renderer3D {
     // Keep signs on the widened footways, behind the kerb returns.
     const northCurbSpots = [6.6,11.4,14.6,19.4,22.6,27.4,30.6].map(x=>[x,8.15]);
 
-    // Keep signal arms on the avenue, clear of the north street.
-    // These six fittings belong to the playable sidewalk. Keep them in the
-    // same VBO as its signs, visible even when the outskirts are cut globally.
-    this._alleyLights = emitCityTrafficLights3D(mb, null, 'alley').posts;
-    this._updateTrafficLightTelemetry();
-    const trafficLightRecords = [];
-    const tlSpecs = [
-      { zone: 'south', targetX: 8.24, armYaw: 0, tiltDeg: 0, standbyMode: 'amber' },
-      { zone: 'south', targetX: 27.76, armYaw: 0, tiltDeg: 0, standbyMode: 'amber' },
-    ];
-    for (let ti = 0; ti < tlSpecs.length; ti++) {
-      const sp = tlSpecs[ti];
-      const basePool = (sp.zone === 'south' ? southCurbSpots : northCurbSpots)
-        .slice()
-        .sort((a, b) => Math.abs(a[0] - sp.targetX) - Math.abs(b[0] - sp.targetX));
-      for (let ci = 0; ci < basePool.length; ci++) {
-        const [px, pz] = basePool[ci];
-        if (porches.some(d => d.wx > px && d.wx - px < 1.85)) continue; // +X cantilever
-        if (canPlacePropObb(px, pz, 0.14, 0.14, sp.armYaw, 0.14, 0.56, 1.35)) {
-          const start = mb.vertexCount;
-          emitRussianTrafficLight3D(px, pz, sp.armYaw, sp.tiltDeg, sp.standbyMode);
-          trafficLightRecords.push(registerProp('traffic_light', px, pz, 0.14, 0.14, sp.armYaw, {
-            zone: sp.zone, start, end:mb.vertexCount,
-            tiltDeg: sp.tiltDeg,
-            standbyMode: sp.standbyMode,
-            standbyAmber: sp.standbyMode !== 'off'
-          }));
-          break;
-        }
-      }
+    // South footway. The full arm and hood stay behind the kerb at z=26.04.
+    const footwayLamps = [];
+    if (state.scenarioId==='bakhmut') for (const x of [4,12,22,32]) {
+      const z=26.38, base=evalBakhmutSidewalkSurfaceY3D(x,z);
+      const start=mb.vertexCount, steel=[.214,.203,.188];
+      mb.addCylinder(x,base+1.54,z,.027,.052,3.08,'y',8,[.31,.297,.275],{heat:-16});
+      mb.addCylinder(x,base+.12,z,.062,.078,.25,'y',8,steel,{heat:-16});
+      mb.addBox(x,base+3.03,z+.17,.032,.034,.39,steel,{rotX:-.13,heat:-16});
+      mb.addBox(x,base+3.055,z+.39,.116,.057,.205,steel,
+        {botCol:[.44,.415,.36],taperTopX:.72,taperTopZ:.73,heat:-16});
+      footwayLamps.push({x,z,base,start,end:mb.vertexCount});
     }
+    const trafficLightRecords = [];
+    for (const spec of BAKHMUT_TRAFFIC_LIGHT_SPECS) {
+      const start = mb.vertexCount;
+      for (const v of buildBakhmutTrafficLight3D(spec)) mb.data.push(v);
+      trafficLightRecords.push(registerProp('traffic_light',spec.x,spec.z,.14,.14,spec.yaw,
+        {wx:spec.x,wz:spec.z,start,end:mb.vertexCount}));
+    }
+    this._trafficLightsTelemetry = {posts:trafficLightRecords, count:trafficLightRecords.length};
 
     // ── D. Place 4 Miniature Nocturnal Russian GOST Road Signs (1 small blue pedestrian sign at far-left zebra + 3 small priority/yield signs) ──
     const gostSignRecords = [];
@@ -7958,7 +7817,7 @@ export class Renderer3D {
 
     const meta256 = {
       stage: '256a',
-      trafficLightsCount: trafficLightRecords.length,
+      footwayLamps, trafficLightsCount: trafficLightRecords.length,
       tiltedTrafficLightsCount: trafficLightRecords.filter((t) => Math.abs(t.tiltDeg) >= 6.0 && Math.abs(t.tiltDeg) <= 10.0).length,
       standbyAmberTrafficLightsCount: trafficLightRecords.filter((t) => t.standbyAmber).length,
       northTrafficLightsCount: trafficLightRecords.filter((t) => t.zone === 'north').length,
@@ -22834,7 +22693,8 @@ export class Renderer3D {
         const fs = this._facadeScars[i];
         if (!fs.active) continue;
         const scarTile = state.grid?.[fs.by]?.[fs.bx];
-        if (!scarTile || (scarTile.type !== 'building' && scarTile.type !== 'urban_block') || scarTile.breachedWall) {
+        if (!scarTile || (scarTile.type !== 'building' && scarTile.type !== 'urban_block') || scarTile.breachedWall ||
+            (state.scenarioId==='bakhmut' && isBakhmutBattleShell(scarTile))) {
           fs.active = false;
           fs.bRec = null;
           continue;
@@ -22853,7 +22713,8 @@ export class Renderer3D {
         if (frustum && !frustumIntersectsSphere(frustum, fs.wx, fs.wy, fs.wz, 1.2)) continue;
         if (!boundBreach) {
           this._bindPbrAttribs(P, breachBuf);
-          gl.uniform3f(P.u.uTint, 1, 1, 1);
+          if (state.scenarioId==='bakhmut') gl.uniform3f(P.u.uTint, 1.19, .98, .71);
+          else gl.uniform3f(P.u.uTint, 1, 1, 1);
           boundBreach = true;
         }
         const sc = fs.scale;
@@ -22863,6 +22724,7 @@ export class Renderer3D {
         gl.uniformMatrix4fv(P.u.uMvp, false, this._scarMvp);
         gl.drawArrays(gl.TRIANGLES, 0, breachBuf.count);
       }
+      if (boundBreach) gl.uniform3f(P.u.uTint, 1, 1, 1);
     }
 
     // 3. Compact brass casings & micro-debris at firing positions (0 GC, 0 raycast, strict 12m close-LOD + 1.42m near-cam guard!)
@@ -24697,7 +24559,7 @@ export class Renderer3D {
         const code =
           (tl.type?.charCodeAt(0) || 0) +
           (tl.type?.charCodeAt(1) || 0) * 7 +
-          (tl.damaged ? 31 : 0) +
+          (tl.damaged || (state.scenarioId==='bakhmut' && isBakhmutBattleShell(tl)) ? 31 : 0) +
           (tl.scorched ? 67 : 0) +
           (tl.felledTrees ? 131 : 0) +
           (tl.antiDroneNet ? 257 : 0) +
@@ -24715,6 +24577,8 @@ export class Renderer3D {
   // Apply the constraint after aim, recoil, defence and IK, before caching or
   // batching. Translate each articulated soldier as a whole, including his kit.
   _seatRoomRig(room, rig, mats, root) {
+    const footY = this._roomFootY ??= new Float32Array(5);
+    footY.fill(Infinity);
     const offsets = this._roomOffsets ??= new Float32Array(10);
     const sMinX = this._roomSoldMinX ??= new Float32Array(5);
     const sMaxX = this._roomSoldMaxX ??= new Float32Array(5);
@@ -24749,6 +24613,8 @@ export class Renderer3D {
       if (!a?.length) continue;
       for (let j=0; j<a.length; j+=11) {
         const x = m[0]*a[j]+m[4]*a[j+1]+m[8]*a[j+2]+m[12];
+        const y = m[1]*a[j]+m[5]*a[j+1]+m[9]*a[j+2]+m[13];
+        if (y < footY[s]) footY[s] = y;
         const z = m[2]*a[j]+m[6]*a[j+1]+m[10]*a[j+2]+m[14];
         if (x < sMinX[s]) sMinX[s] = x;
         if (x > sMaxX[s]) sMaxX[s] = x;
@@ -24771,6 +24637,10 @@ export class Renderer3D {
       offsets[2 * s] = px;
       offsets[2 * s + 1] = pz;
       if (px !== 0 || pz !== 0) needPush = true;
+    }
+    for (let i = 0; i < rig.nodes.length; ++i) {
+      const s = rig.nodes[i].soldierIdx;
+      if (s >= 0 && s < 5 && Number.isFinite(footY[s])) mats[i][13] += room.floorY - footY[s];
     }
     if (needPush) {
       for (let i = 0; i < rig.nodes.length; ++i) {
@@ -25125,7 +24995,7 @@ export class Renderer3D {
       if (srcData[ci] > maxCutY) maxCutY = srcData[ci];
       // Floor-plan cap tags -30 through -34 include the four doorway orientations.
       const tag = srcData[ci + 9];
-      if (tag <= -30 && tag >= -34) {
+      if ((tag <= -30 && tag >= -34) || (tag === -25 && Math.abs(srcData[ci]-ROOM_FLOOR_Y)<.001)) {
         minX = Math.min(minX, srcData[ci - 1]);
         maxX = Math.max(maxX, srcData[ci - 1]);
         minZ = Math.min(minZ, srcData[ci + 1]);
@@ -25242,7 +25112,7 @@ export class Renderer3D {
     this._buildingCutMap.clear();
     if (this._buildingCutGrid) this._buildingCutGrid.fill(null);
     const tTerrain3d0 = performance.now();
-    const { solid, streetWires, snowRim, water, foliage, steppeGrid, instancedRubble, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, streetPoles, danglingCables, stage3Anchors, fireAnchors, vehicleObstacles, terrainVisualMeta } = buildSceneTerrain(state, this._destroyedBridges);
+    const { solid, streetWires, snowRim, water, foliage, steppeGrid, instancedRubble, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, streetPoles, danglingCables, stage3Anchors, fireAnchors, vehicleObstacles, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._perfStartup.buildTerrain3DMs = +(performance.now() - tTerrain3d0).toFixed(1);
     const tSolid0 = performance.now();
     this._terrainVisualMeta = terrainVisualMeta || null;
@@ -26617,8 +26487,10 @@ export class Renderer3D {
         };
         scanBoundsXZ(b.data, true);
         if (b.winGlowData && b.winGlowData.length > 0) scanBoundsXZ(b.winGlowData, false);
-        const needInsetX = curMinX < limMinX - 1e-4 || curMaxX > limMaxX + 1e-4;
-        const needInsetZ = curMinZ < limMinZ - 1e-4 || curMaxZ > limMaxZ + 1e-4;
+        // A shared party wall straddles two occupied cells by half its
+        // thickness. Scaling the shell to the cell would open a floor seam.
+        const needInsetX = !b.facadeSpec?.battleShell && (curMinX < limMinX - 1e-4 || curMaxX > limMaxX + 1e-4);
+        const needInsetZ = !b.facadeSpec?.battleShell && (curMinZ < limMinZ - 1e-4 || curMaxZ > limMaxZ + 1e-4);
         if (needInsetX || needInsetZ) {
           if (isMultiAnchor) {
             // Hard-clamp 3D ruin vertices (`ly >= 0.029`) to safe cluster perimeter WITHOUT rescaling stitched cell-border facade seams,
@@ -26678,7 +26550,7 @@ export class Renderer3D {
         // Stage 2.22c Node 2.1: Guarantee CCW upward-facing winding on all building roofs (zero back-face-culled #000000 roof holes!)
         for (let bi = 0; bi + 32 < b.data.length; bi += 33) {
           const by0 = b.data[bi + 1], by1 = b.data[bi + 12], by2 = b.data[bi + 23];
-          if (by0 > 1.5 && Math.abs(by0 - by1) < 0.05 && Math.abs(by0 - by2) < 0.05) {
+          if (b.data[bi+4] > .99 && by0 > 1.5 && Math.abs(by0 - by1) < 0.05 && Math.abs(by0 - by2) < 0.05) {
             const bx0 = b.data[bi], bz0 = b.data[bi + 2];
             const bx1 = b.data[bi + 11], bz1 = b.data[bi + 13];
             const bx2 = b.data[bi + 22], bz2 = b.data[bi + 24];
@@ -28122,9 +27994,7 @@ export class Renderer3D {
       const longSpan = Math.max(w, d);
 
       if (plinthTargetMb) {
-        addFloorPlanCap3D(plinthTargetMb, cx-w/2, cx+w/2, cz-d/2, cz+d/2, { joinW:tornRoof });
-        const plBot = gy - 0.36;
-        plinthTargetMb.addBox(cx, (plBot + 0.44) * 0.5, cz, w, 0.44 - plBot, d, plinthC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
+        addOutskirtsRooms3D(plinthTargetMb,cx-w/2,cx+w/2,cz-d/2,cz+d/2,{joinW:tornRoof});
       }
       const hasRightEndBreach = northBreach || upperEastBreach || leftEastBreach;
       // Exact 2-axis breach on NE-1 (`northBreach`, 7 cols -> 2.40m = 2 right cols!) & front-left 2x2 bay breach on perpendicular NE-2 (`wideNeShell`)
@@ -28732,8 +28602,7 @@ export class Renderer3D {
       emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, bodyX, cz, w - gap, d, PANEL_WALL_H, 3, seed, false, null, false, true, false, false, avenueCorner, false);
 
       // Continue the architectural floor-plan blueprint cleanly across the unified `east_front_ruin` (`<= 0.450m`).
-      addFloorPlanCap3D(cutPlinthMb, x0, x0 + gap, cz - d / 2, cz + d / 2, { joinW: avenueCorner, joinE: true });
-      cutPlinthMb.addBox(x0 + gap * 0.5, (gy + 0.42) / 2, cz, gap, 0.44 - gy, d, [0.19, 0.20, 0.21], { noBottom: true });
+      addOutskirtsRooms3D(cutPlinthMb,x0,x0+gap,cz-d/2,cz+d/2,{joinW:avenueCorner,joinE:true});
 
       if (!avenueCorner) {
         const bStart = cutFullMb.data.length;
@@ -28832,9 +28701,7 @@ export class Renderer3D {
       const parSide  = wallW;
       const parTop   = wallS;
 
-      addFloorPlanCap3D(plinthMb, x0, x1, z0, z1, {});
-      const plBotE = gy - 0.36;
-      plinthMb.addBox(cx, (plBotE + 0.44) * 0.5, cz, w, 0.44 - plBotE, d, plinthC, { topCol: tarBase, noBottom: true, spec: 0.05, heat: -14 });
+      addOutskirtsRooms3D(plinthMb,x0,x1,z0,z1);
 
       emitCourtFacades3D(fullMb,x0,x1,z0,z1,gy+plinthTop,floorStep,yRoof);
 
@@ -28955,9 +28822,12 @@ export class Renderer3D {
       const fixture = (emit, minRadius = 0) => {
         const vboStartVert = cutFullMb.vertexCount, plinthStartVert = cutPlinthMb.vertexCount;
         emit();
+        registerFixture(vboStartVert, cutFullMb.vertexCount, plinthStartVert, cutPlinthMb.vertexCount, minRadius);
+      };
+      const registerFixture = (vboStartVert, end, plinthStartVert, plinthEnd, minRadius = 0) => {
         const data = cutFullMb.data;
         let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
-        for (let i = vboStartVert * 11; i < data.length; i += 11) {
+        for (let i = vboStartVert * 11; i < end * 11; i += 11) {
           x0 = Math.min(x0, data[i]);
           x1 = Math.max(x1, data[i]);
           y0 = Math.min(y0, data[i + 1]);
@@ -28966,17 +28836,17 @@ export class Renderer3D {
           z1 = Math.max(z1, data[i + 2]);
         }
         fixtures.push({
-          vboStartVert, vboVertCount: cutFullMb.vertexCount - vboStartVert,
-          plinthStartVert, plinthVertCount: cutPlinthMb.vertexCount - plinthStartVert,
+          vboStartVert, vboVertCount: end - vboStartVert,
+          plinthStartVert, plinthVertCount: plinthEnd - plinthStartVert,
           x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2,
           radius: Math.max(minRadius, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2)
         });
       };
-      fixture(() => { this._roofLineRange = emitStreetNetwork3D(cutFullMb, cutPlinthMb); });
-      fixture(() => {
-        this._avenueLights = emitCityTrafficLights3D(cutFullMb, cutPlinthMb, 'avenue');
-        this._updateTrafficLightTelemetry();
-      });
+      // Poles and overhead spans have very different close-camera bounds.
+      const base = cutPlinthMb.vertexCount;
+      const net = this._roofLineRange = emitStreetNetwork3D(cutFullMb, cutPlinthMb);
+      registerFixture(net.start, net.spansStart, base, cutPlinthMb.vertexCount);
+      registerFixture(net.spansStart, net.end, cutPlinthMb.vertexCount, cutPlinthMb.vertexCount);
       fixture(() => emitAvenueBarrierNet3D(cutFullMb, cutPlinthMb, EAST_PO2_X));
       fixture(() => emitAvenueBarrierNet3D(cutFullMb, cutPlinthMb));
       // Padded 3D frustum culling sphere on the relocated SW bus shelter (`wx ~ -10.1..-5.4, wz ~ 27.3..28.9`)
@@ -29033,6 +28903,13 @@ export class Renderer3D {
       if (sp.avenueCorner) {
         const source=addEastRuinSection3D(cutFullMb);
         if (westStreet) this._citySmokeSources.push(source);
+      }
+      finishBakhmutMasonry(cutFullMb.data, shellStart);
+      // Recess the outer court into the same shade as the far skyline.
+      if (sp.eastOutskirtsBlock) {
+        for (let i=shellStart; i<cutFullMb.data.length; i+=11) {
+          for (let c=6; c<=8; c++) cutFullMb.data[i+c]*=.71;
+        }
       }
       const vboVertCount = Math.floor(cutFullMb.data.length / 11) - vboStartVert;
       const plinthVertCount = Math.floor(cutPlinthMb.data.length / 11) - plinthStartVert;
@@ -29150,7 +29027,7 @@ export class Renderer3D {
     // Distant blasted shells in the north-east fade into the existing perimeter haze.
     const emitRuinSilhouette = (x, z, w, d, seed) => {
       const base = outerGroundY(x, z);
-      const ash = tintOut([0.22, 0.23, 0.24], x, z, 0.012);
+      const ash = tintOut([.338,.282,.211], x, z, 0.012);
       const soot = shadeCol(ash, 0.72);
       registerStructure(x, z, w / 2, d / 2);
       const width = w / 3;
@@ -29158,10 +29035,8 @@ export class Renderer3D {
         const sx = x + (i - 1) * width;
         const h = 1.18 + ((seed + i * 2) % 3) * 0.84;
         mb.addBox(sx, base + h / 2, z, width, h, d, soot, { noBottom: true, topCol: ash });
-        mb.addBox(sx, base + h + 0.51, z - d * 0.31, width, 1.02, 0.14, ash, { noBottom: true });
-        mb.addBox(sx + width * 0.24, base + h + 0.41, z, 0.11, 0.82, d * 0.72, ash, { noBottom: true });
-        mb.addBox(sx, base + h + 0.54, z, width * 0.82, 0.10, d * 0.64, ash,
-          { noBottom: true, rotX: 0.17, rotZ: i % 2 ? 0.22 : -0.19 });
+        mb.addBox(sx, base+h+.51, z-d*.31, width, 1.02, .25, ash, {topCol:soot});
+        mb.addBox(sx+width*.24, base+h+.41, z+.125, .16, .82, d*.62, ash, {topCol:soot});
       }
     };
     this._southRailSpan = null;
@@ -38721,9 +38596,12 @@ export class Renderer3D {
           : (tile.type === 'ruins' ? 'gar:red:ruin' : 'gar:red:bldg');
         const gBuf = this.cache._map.get(gKey);
         const bCutRec = this.getBuildingCutRec(u.x, u.y);
-        const bwy = (bCutRec && tile.type !== 'ruins' && Number.isFinite(bCutRec.wy)) ? bCutRec.wy : bwyRaw;
+        const bwy = bCutRec?.wy ?? bwyRaw;
         const bCutFactor = bCutRec ? bCutRec.currentCut : 0;
-        showInteriorSquad = Boolean(isGarrison && tile.type !== 'ruins' && bCutFactor >= 0.35);
+        // The same four articulated fighters occupy the deck before, during
+        // and after a cut. A collapsed bay no longer has a roof to stand on.
+        const onRoomFloor = state.scenarioId==='bakhmut' && tile.buildingId && def?.chassis==='foot';
+        showInteriorSquad = Boolean(isGarrison && (onRoomFloor || (tile.type !== 'ruins' && bCutFactor >= .35)));
         const isClosedPolygonAmbushHouse = Boolean(
           (tile.type === 'building' || tile.type === 'urban_block') &&
           u.team === 'enemy' &&

@@ -1308,6 +1308,12 @@ export function createInstancedRubbleBatcher3D(cutawayY = 0.435) {
   };
 }
 
+// maxHp=0 is the normal value for an intact, non-enterable urban block.
+export function isBakhmutBattleShell(tile) {
+  return Boolean(tile?.buildingId && (tile.type==='ruins' || tile.destroyed ||
+    tile.damaged || (tile.maxHp>0 && tile.hp<tile.maxHp)));
+}
+
 function collectBuildingComponents(state) {
   const W = state?.width || 18;
   const H = state?.height || 14;
@@ -1315,11 +1321,16 @@ function collectBuildingComponents(state) {
   const isUrban = (gx, gy) => {
     if (gx < 0 || gy < 0 || gx >= W || gy >= H) return false;
     const tt = grid[gy]?.[gx]?.type;
-    return tt === 'building' || tt === 'urban_block';
+    return tt === 'building' || tt === 'urban_block' ||
+      (state.scenarioId==='bakhmut' && tt==='ruins' && !!grid[gy][gx].buildingId);
   };
   const getBldgId = (gx, gy) => {
     const tl = grid[gy]?.[gx];
-    return tl?.buildingId || tl?.urbanBlockId || null;
+    const id = tl?.buildingId || tl?.urbanBlockId || null;
+    // This facade spans both rows and shares a single mesh across three bays.
+    // Keep its footprint on impact, including the non-playable rubble cells.
+    if (id === 'east_front_ruin_3x2') return id;
+    return state.scenarioId==='bakhmut' && isBakhmutBattleShell(tl) ? id+':breach' : id;
   };
 
   // 1. Collect 4-connected urban block footprints grouped strictly by explicit tile.buildingId when present
@@ -1408,7 +1419,7 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       if (c.gy > maxGy) maxGy = c.gy;
       const t = grid[c.gy]?.[c.gx];
       if (t?.type === 'building') anyEnterable = true;
-      if (t?.damaged || (t?.hp != null && t.hp < (t.maxHp || 100))) anyDamaged = true;
+      if (isBakhmutBattleShell(t)) anyDamaged = true;
       if ((t?.buildingId || t?.urbanBlockId) && !compBuildingId) compBuildingId = t.buildingId || t.urbanBlockId;
       if ((t?.bldgArchetype || t?.urbanArchetype) && !compArchetype) compArchetype = t.bldgArchetype || t.urbanArchetype;
       if (t?.urbanCollapse && !compCollapse) compCollapse = t.urbanCollapse;
@@ -1434,7 +1445,8 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     const isCompact5FC = compDamageProfile === 'compact_5f_c_corner_scar' || compBuildingId === 'back_right_5f_3x2';
     const isEastFrontCascade = (compDamageProfile === 'east_front_cascade' || compBuildingId === 'east_front_ruin_3x2') &&
       nCells === 6 && spanW === 3 && spanD === 2;
-    const isEastBackGutted = compDamageProfile === 'gutted_5f_south' || compBuildingId === 'east_back_gutted_3x2';
+    const isEastBackGutted = (compDamageProfile === 'gutted_5f_south' || compBuildingId === 'east_back_gutted_3x2') &&
+      nCells === 6 && spanW === 3 && spanD === 2;
     const isCollapsed1x1Shell = isSingle1x1Cell && !isSingle1x1Tp && !isLowRuinShell;
     const isStepped1x2Wing = !isSingle1x1Cell && !isLowRuinShell && !isSteppedRuinBlock && nCells === 2;
     // Use the surviving footprint, including fragments left after a breach.
@@ -1544,7 +1556,7 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       endStyle: 'flat',
       floors,
       wallH,
-      paletteKind: (cHash & 1) === 0 ? 'panel_slate' : 'panel_grey',
+      paletteKind: 'panel_ochre',
       hasBattleBreach: false,
       penthouseCellIdx: -1,
       breachCellIdx: -1,
@@ -1557,7 +1569,11 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
 
   for (let cid = 0; cid < clusters.length; cid++) {
     const cl = clusters[cid];
-    const rect = cl.mainBarRect;
+    // After a hit the surviving floor can be L-shaped. The largest rectangle
+    // would classify undamaged rooms outside it as detached 1x1 ruins and
+    // build extra plinths. Follow the actual neighbours on those floors.
+    const fragmented = state.scenarioId==='bakhmut' && cl.cells.length!==cl.spanW*cl.spanD;
+    const rect = fragmented ? null : cl.mainBarRect;
     for (let idx = 0; idx < cl.cells.length; idx++) {
       const { gx, gy } = cl.cells[idx];
       const nW = cellToCluster.get(`${gx - 1},${gy}`);
@@ -1865,9 +1881,26 @@ export function addPanelBalcony(mb, isZ, sign, plane, mid, base, width, seed, ch
 // Same factory palette on both sides of the map boundary. Batch-to-batch
 // variation is independent of the soot and rain layers in the wall material.
 export function panelConcrete1464(seed) {
-  const tone = 1 + ((seed >>> 8) % 21 - 10) * .01;
-  const ochre = (seed & 8) ? .017 : 0;
-  return [(.364+ochre)*tone, .328*tone, (.274-ochre)*tone];
+  const tone = 1 + ((seed >>> 8) % 21 - 10) * .009;
+  const ochre = seed & 8 ? .014 : 0;
+  return [(.534+ochre)*tone, .45*tone, (.344-ochre)*tone];
+}
+
+// Bake the same mineral finish into playable, perimeter and debris buffers.
+// Preserve the value gradient of cast shadows, soot, joints and window recesses.
+// The shader uses negative spec for fire and packed distances for floor plans.
+export function finishBakhmutMasonry(data, start = 0) {
+  for (let i=start; i<data.length; i+=11) {
+    const tag = data[i+10];
+    if (tag <= -30 || data[i+9] === archFireMat || tag === -25) continue;
+    const g = Math.max(.012, data[i+7]);
+    const r = data[i+6], b = data[i+8];
+    if (r >= g*1.17 && b <= g*.79) continue;
+    const value = Math.min(.51, g * (g > .16 && g < .38 ? 1.15 : 1));
+    data[i+6] = Math.max(r, value*1.22);
+    data[i+7] = value;
+    data[i+8] = Math.min(b, value*.74);
+  }
 }
 
 export function addPanelRoofRolls(mb, x0, x1, z0, z1, y, color, alongZ, far = false) {
@@ -4107,32 +4140,16 @@ export function emitTrafficLightPost3D(fullMb, plinthMb, opts = {}) {
   }
 }
 
-// The crossing edges and stop offsets are shared with the asphalt atlas.
-export function emitCityTrafficLights3D(fullMb, plinthMb, section = 'all') {
-  const { crossings, alleyCrossings, alleyStripeEnd, halfCrossing } = BAKHMUT_ROADS;
-  const posts = [];
-  const startVert = fullMb.vertexCount;
-  const post = (wx,wz,baseY,height,face,pedYaw,distance) => {
-    const start = fullMb.vertexCount;
-    emitTrafficLightPost3D(fullMb,plinthMb,{wx,wz,baseY,height,vehYaw:face*Math.PI/2,pedYaw});
-    posts.push({wx,wz,baseY,distance,start,end:fullMb.vertexCount,section});
-  };
-  if (section !== 'alley') for (const [i,x] of crossings.entries()) {
-    const side = i===0 ? -1 : 1;
-    const wx = x+side*(halfCrossing+(i===0 ? .94 : 1.14));
-    const distance = Math.abs(wx-x)-halfCrossing;
-    post(wx,i===0 ? 20.24 : 20.43,i===0 ? .134 : .132,3.68,-side,0,distance);
-    post(wx,26.38,.134,3.66,side,Math.PI,distance);
-  }
-  if (section !== 'avenue') for (const x of alleyCrossings) {
-    const {alleyPostZ:wz, alleyPostOffset, sidewalkSurfaceY} = BAKHMUT_ROADS;
-    for (const side of [-1,1]) {
-      // The visors point into the lane, away from the projecting balconies.
-      const offset = alleyPostOffset-(x===13 && side<0 ? .08 : 0);
-      post(x+side*offset,wz,sidewalkSurfaceY,3.04,-side,0,wz-alleyStripeEnd);
-    }
-  }
-  return { count:posts.length, posts, startVert, endVert:fullMb.vertexCount };
+// Explicit world coordinates only. Crosswalks never spawn signals.
+export const BAKHMUT_TRAFFIC_LIGHT_SPECS = [];
+
+export function buildBakhmutTrafficLight3D({x, z, yaw}) {
+  const mb = new MeshBuilder3D();
+  emitTrafficLightPost3D(mb, null, {
+    wx:x, wz:z, baseY:evalBakhmutSidewalkSurfaceY3D(x,z),
+    vehYaw:yaw, pedYaw:yaw+Math.PI/2
+  });
+  return mb.build();
 }
 
 // Southern sidewalk bus shelter (`wx ~ -10.10..-5.40 m, wz ~ 27.34..28.92 m`), open front & passenger bench facing NORTH (`-Z`) toward Main Avenue!
@@ -5031,11 +5048,10 @@ export function weatherRuin3D(mb, start, cold=false) {
     if (a[i+10]>0) a[i+10]=0;
     const g=a[i+7];
     if(cold || g>.21) {
-      const ash=Math.min(.248,g*.88);
-      // The exposed concrete catches skylight, recessed faces remain sooty.
-      a[i+6]=ash*.96;
+      const ash=Math.min(.34,g*.94);
+      a[i+6]=ash*1.21;
       a[i+7]=ash;
-      a[i+8]=ash*1.05;
+      a[i+8]=ash*.76;
       a[i+9]=.02;
       a[i+10]=g>.21 ? -17 : 0;
     }
@@ -5739,17 +5755,17 @@ export function addScallopedRubbleMound3D(fullMb, plinthMb, opts = {}) {
 //   - Compound-tilted (pitch 12°..26° + roll 3°..9°) ribbed PK slabs with soot undersides & rebar + chipped stepped room partitions
 //   - Deep multi-layered ember crevices behind charred rafters & wide oblique gunpowder soot fans (ZERO flat orange rectangles!)
 
-const archFloorAsh   = [0.214, 0.224, 0.238]; // matte ash-concrete floor slab surface
-const archFloorEdge  = [0.248, 0.258, 0.272]; // soot-dusted precast 0.22 m PK slab fracture cross-section (no harsh white bars!)
-const archFloorAo    = [0.032, 0.036, 0.042]; // deep corner/rear vertex AO
-const archSoffitDark = [0.022, 0.025, 0.030]; // #111316 soot-blackened slab underside
-const archConcWall   = [0.096, 0.104, 0.116]; // #2d3136 soot-charred grey concrete partition
-const archConcMid    = [0.168, 0.178, 0.192]; // dusty interior concrete plaster partition
+const archFloorAsh   = [.324,.285,.232];
+const archFloorEdge  = [.383,.335,.277];
+const archFloorAo    = [.074,.064,.053];
+const archSoffitDark = [.096,.082,.066];
+const archConcWall   = [.296,.252,.204];
+const archConcMid    = [.363,.314,.258];
 const archBrickMatte = [0.212, 0.124, 0.090]; // #5c3c2e .. #774d3b dusty fractured clay brick
 const archBeamChar   = [0.024, 0.019, 0.015]; // #191512 charred dark-brown/black timber rafter/beam
-const archRebarDark  = [0.030, 0.034, 0.040]; // #1d2024 bent dark steel rebar
-const archSootDeep   = [0.020, 0.023, 0.028]; // #0b0d10 dense gunpowder soot core
-const archSootMid    = [0.048, 0.053, 0.062]; // #16181c mid soot transition
+const archRebarDark  = [.095,.073,.052];
+const archSootDeep   = [.116,.101,.087];
+const archSootMid    = [.158,.135,.110];
 const archFlameBase = [1, 196 / 255, 92 / 255];
 const archFlameEdge = [1, 145 / 255, 35 / 255];
 const archFlameTip  = [1, 123 / 255, 28 / 255];
@@ -6042,9 +6058,7 @@ function emitArchFloorDeck3D(mb, x0, x1, z0, z1, yTop, opts = {}) {
       col = mixCol(col, archAmberRefl, 0.18);
       ht = (amberBox.heat || 0.08) * 0.65;
     }
-    // Slight downward sag (2..5 cm) right on the U-breach fracture lip
-    const sagY = atBreach && !nearWall ? -0.028 * (0.5 + breachHash01(seed, ix * 11 + iz, 457)) : 0.0;
-    return { p: [px, yTop + sagY, pz], b: [px, yBot + sagY, pz], c: col, ht };
+    return { p: [px, yTop, pz], b: [px, yBot, pz], c: col, ht };
   };
 
   for (let j = 0; j < NZ; j++) {
@@ -6177,13 +6191,10 @@ function emitArchPartitionWall3D(mb, alongX, fixedC, u0, u1, yBot, yTop, opts = 
   } = opts;
   const span = u1 - u0, hFull = yTop - yBot;
   if (span < 0.16 || hFull < 0.14) return;
-  const plasterWarmGrey = [0.216, 0.212, 0.208];
-  const plasterCoolGrey = [0.192, 0.200, 0.212];
-  const baseCol = material === 'char'
-    ? [0.118, 0.125, 0.136]
-    : (material === 'brick' || material === 'plaster' ? plasterWarmGrey : plasterCoolGrey);
+  const baseCol = material === 'char' ? archSootMid :
+    material === 'concrete' ? archConcWall : archConcMid;
   const faceSpec = 0.05;
-  const topCapC = mixCol(archFloorEdge, archSootDeep, 0.38);
+  const topCapC = [.232,.205,.171];
   void fireHeat;
 
   const normal = alongX ? [0, 0, 1] : [1, 0, 0];
@@ -6206,13 +6217,14 @@ function emitArchPartitionWall3D(mb, alongX, fixedC, u0, u1, yBot, yTop, opts = 
     ruinQuadWound(mb, b,f,g,c, br,br,topCapC,topCapC, faceSpec, 0, end);
     ruinQuadWound(mb, e,a,d,h, bl,bl,topCapC,topCapC, faceSpec, 0, start);
     ruinQuadWound(mb, d,c,g,h, topCapC,topCapC,topCapC,topCapC, 0.05, 0, [0, 1, 0]);
+    ruinQuadWound(mb, a,e,f,b, base,base,base,base, faceSpec, 0, [0,-1,0]);
   };
 
   const emitRun = (a0, a1, yb, ytStart, ytEnd, chipOuter = false) => {
     const len = a1 - a0;
     if (len < 0.04) return;
     if (!chipOuter || len < 0.32 || Math.abs(ytEnd - ytStart) < 0.05) {
-      emitSegRaw(a0, a1, yb, ytStart, 0.42, 0.36, ytEnd);
+      emitSegRaw(a0, a1, yb, ytStart, 0.42, 0.36);
       return;
     }
     const nSteps = Math.max(2, Math.min(4, Math.round(len / 0.38)));
@@ -6224,7 +6236,7 @@ function emitArchPartitionWall3D(mb, alongX, fixedC, u0, u1, yBot, yTop, opts = 
       const chip1 = s === nSteps - 1 ? 0 : (breachHash01(seed + Math.round(fixedC * 10), s + 1, 509) - 0.5) * 0.09;
       const yL = Math.max(yb + 0.14, Math.min(yTop, ytStart + (ytEnd - ytStart) * t0 + chip0));
       const yR = Math.max(yb + 0.14, Math.min(yTop, ytStart + (ytEnd - ytStart) * t1 + chip1));
-      emitSegRaw(s0, s1, yb, yL, s === 0 ? 0.48 : 0.18, s === nSteps - 1 ? 0.38 : 0.18, yR);
+      emitSegRaw(s0, s1, yb, (yL+yR)/2, s === 0 ? 0.48 : 0.18, s === nSteps - 1 ? 0.38 : 0.18);
     }
   };
 
@@ -6233,7 +6245,7 @@ function emitArchPartitionWall3D(mb, alongX, fixedC, u0, u1, yBot, yTop, opts = 
     ? Math.max(yBot + 0.22, yBot + stepRightH)
     : (stump ? Math.max(yBot + 0.26, yBot + hFull * 0.46)
       : (fractured ? Math.max(yBot + 0.30, yBot + hFull * 0.58)
-        : (chipped ? yTop - Math.min(0.08, hFull * 0.12) : yTop)));
+        : yTop));
 
   if (doorU != null && span >= doorW + 0.30 && hFull >= 0.46) {
     const d0 = Math.max(u0 + 0.15, Math.min(u1 - 0.15 - doorW, doorU - doorW * 0.5));
@@ -6244,7 +6256,7 @@ function emitArchPartitionWall3D(mb, alongX, fixedC, u0, u1, yBot, yTop, opts = 
     emitRun(d1, u1, yBot, outerStartTop, rTopEnd, fractured || stump || stepRightH != null);
     const lintelTop = Math.min(yTop, outerStartTop);
     if (lintelTop - dTop >= 0.065) {
-      emitSegRaw(d0 - 0.04, d1 + 0.04, dTop, yTop, 0.55, 0.55, lintelTop);
+      emitSegRaw(d0, d1, dTop, lintelTop, 0.55, 0.55);
     }
     const jambDark = [0.028, 0.031, 0.036];
     const jThick = thick + 0.012;
@@ -6263,111 +6275,6 @@ function emitArchPartitionWall3D(mb, alongX, fixedC, u0, u1, yBot, yTop, opts = 
   }
 }
 
-// Physically supported inclined collapsed 0.22 m hollow-core PK floor slab ramp:
-//   - Upper hinge (`u = 0`, `yHinge`) embedded directly into a bearing wall or upper slab ledge (0 gap!)
-//   - Lower broken edge (`u = 1`, `yDrop`) resting directly on the floor slab below (0 mid-air floating!)
-//   - Cohesive 0.22 m precast slab geometry with longitudinal PK panel seams, oval hollow-core channels & short rebar!
-function emitSaggedPrecastSlab3D(mb, opts = {}) {
-  const {
-    x0 = 0, x1 = 1.2, z0 = 0, z1 = 1.2,
-    hinge = 'W', // 'W' | 'E' | 'N' | 'S'
-    yHinge = 2.96,
-    yDrop = 2.20,
-    thick = 0.22,
-    rollDeg = null,
-    tarTop = false,
-    warmSoffit = false,
-    seed = 301
-  } = opts;
-  const alongX = (hinge === 'W' || hinge === 'E');
-  const width = alongX ? Math.max(0.40, z1 - z0) : Math.max(0.40, x1 - x0);
-  const yLowCenter = Math.min(yHinge - 0.16, yDrop);
-  const yFloorRest = yLowCenter - thick;
-  const rollSign = ((seed & 1) ? 1 : -1);
-  const rollRad = ((rollDeg != null ? rollDeg : (2.6 + 2.8 * breachHash01(seed, 3, 601))) * Math.PI / 180) * rollSign;
-  const halfRoll = Math.min(0.08, Math.tan(Math.abs(rollRad)) * width * 0.5) * Math.sign(rollRad);
-
-  const NW = 4;
-  const topHi = tarTop ? [0.048, 0.054, 0.064] : archFloorAsh;
-  const topLo = tarTop ? [0.026, 0.030, 0.036] : mixCol(archFloorAsh, archSootDeep, 0.44);
-  const eC = tarTop ? [0.195, 0.205, 0.220] : archFloorEdge;
-  const coreVoidC = [0.006, 0.008, 0.011];
-  const warmUnderC = [0.56, 0.24, 0.08];
-
-  const stripPt = (uFrac, wIdx, jagSpan = 0) => {
-    const vFrac = wIdx / NW;
-    const rollOff = (vFrac - 0.5) * 2.0 * halfRoll * (0.20 + 0.80 * uFrac);
-    const fClamp = Math.max(0.0, Math.min(1.02, uFrac + jagSpan));
-    const ySurf = Math.max(yFloorRest + thick, yHinge + (yLowCenter - yHinge) * fClamp + rollOff);
-    if (hinge === 'W') return [x0 + (x1 - x0) * fClamp, ySurf, z0 + (z1 - z0) * vFrac];
-    if (hinge === 'E') return [x1 - (x1 - x0) * fClamp, ySurf, z0 + (z1 - z0) * vFrac];
-    if (hinge === 'N') return [x0 + (x1 - x0) * vFrac, ySurf, z0 + (z1 - z0) * fClamp];
-    return [x0 + (x1 - x0) * vFrac, ySurf, z1 - (z1 - z0) * fClamp];
-  };
-
-  const outDir = hinge === 'W' ? [1, -0.25, 0] : hinge === 'E' ? [-1, -0.25, 0] : hinge === 'N' ? [0, -0.25, 1] : [0, -0.25, -1];
-  const sideNPos = alongX ? [0, 0, 1] : [1, 0, 0];
-  const sideNNeg = alongX ? [0, 0, -1] : [-1, 0, 0];
-
-  for (let w = 0; w < NW; w++) {
-    const tipJag0 = (w === 0 ? 0 : (breachHash01(seed, w, 613) - 0.45) * 0.055);
-    const tipJag1 = (w === NW - 1 ? 0 : (breachHash01(seed, w + 1, 613) - 0.45) * 0.055);
-    const tA0 = stripPt(0.0, w, 0);
-    const tA1 = stripPt(0.0, w + 1, 0);
-    const tB1 = stripPt(0.96, w + 1, tipJag1);
-    const tB0 = stripPt(0.96, w, tipJag0);
-    const bA0 = [tA0[0], tA0[1] - thick, tA0[2]];
-    const bA1 = [tA1[0], tA1[1] - thick, tA1[2]];
-    const bB1 = [tB1[0], Math.max(yFloorRest, tB1[1] - thick), tB1[2]];
-    const bB0 = [tB0[0], Math.max(yFloorRest, tB0[1] - thick), tB0[2]];
-
-    const stripShade = 0.92 + 0.12 * ((w & 1) ? 1 : 0);
-    const cHi = shadeCol(topHi, stripShade), cLo = shadeCol(topLo, stripShade);
-    ruinQuadWound(mb, tA0, tA1, tB1, tB0, cHi, cHi, cLo, cLo, 0.06, 0.0, [0, 1, 0]);
-    ruinQuadWound(mb, bA0, bB0, bB1, bA1, archSoffitDark, warmSoffit ? warmUnderC : archSoffitDark,
-      warmSoffit ? warmUnderC : archSoffitDark, archSoffitDark, warmSoffit ? archFireMat : 0.02, warmSoffit ? 0.24 : 0, [0, -1, 0]);
-
-    if (w === 2) {
-      const offX = alongX ? 0 : 0.018, offZ = alongX ? 0.018 : 0;
-      ruinQuadWound(mb,
-        [tA0[0] - offX, tA0[1] + 0.003, tA0[2] - offZ],
-        [tA0[0] + offX, tA0[1] + 0.003, tA0[2] + offZ],
-        [tB0[0] + offX, tB0[1] + 0.003, tB0[2] + offZ],
-        [tB0[0] - offX, tB0[1] + 0.003, tB0[2] - offZ],
-        archSootMid, archSootMid, archSootDeep, archSootDeep, 0.02, 0.0, [0, 1, 0]
-      );
-    }
-
-    const fShade = shadeCol(eC, 0.86 + 0.20 * breachHash01(seed, w, 631));
-    ruinQuadWound(mb, bB0, bB1, tB1, tB0, mixCol(fShade, archSootDeep, 0.42), mixCol(fShade, archSootDeep, 0.42), fShade, fShade, 0.09, 0.0, outDir);
-    if (w === 0) ruinQuadWound(mb, bA0, bB0, tB0, tA0, mixCol(fShade, archSootDeep, 0.48), mixCol(fShade, archSootDeep, 0.48), fShade, fShade, 0.07, 0.0, sideNNeg);
-    if (w === NW - 1) ruinQuadWound(mb, bB1, bA1, tA1, tB1, mixCol(fShade, archSootDeep, 0.48), mixCol(fShade, archSootDeep, 0.48), fShade, fShade, 0.07, 0.0, sideNPos);
-
-    const xm = (tB0[0] + tB1[0]) * 0.5 + outDir[0] * 0.006;
-    const zm = (tB0[2] + tB1[2]) * 0.5 + outDir[2] * 0.006;
-    const ym = (tB0[1] + bB0[1] + tB1[1] + bB1[1]) * 0.25;
-    const dxW = (tB1[0] - tB0[0]) * 0.26, dzW = (tB1[2] - tB0[2]) * 0.26;
-    const hhC = Math.min(0.048, thick * 0.24);
-    ruinQuadWound(mb,
-      [xm - dxW, ym, zm - dzW],
-      [xm - dxW * 0.5, ym - hhC, zm - dzW * 0.5],
-      [xm + dxW * 0.5, ym - hhC, zm + dzW * 0.5],
-      [xm + dxW, ym, zm + dzW],
-      coreVoidC, coreVoidC, coreVoidC, coreVoidC, 0.01, 0.0, outDir
-    );
-    ruinQuadWound(mb,
-      [xm - dxW, ym, zm - dzW],
-      [xm + dxW, ym, zm + dzW],
-      [xm + dxW * 0.5, ym + hhC, zm + dzW * 0.5],
-      [xm - dxW * 0.5, ym + hhC, zm - dzW * 0.5],
-      coreVoidC, coreVoidC, coreVoidC, coreVoidC, 0.01, 0.0, outDir
-    );
-    if (w === 1 || w === 3) {
-      emitBreachRebarRod3D(mb, xm, ym, zm, outDir[0], -0.22, outDir[2], 0.14 + 0.06 * (w & 1), -0.10, 0.11);
-    }
-  }
-}
-
 // Procedural stepped L/U-shaped 1-464 exterior panel fracture edge with half-blown window jambs, 0.24 m concrete teeth & bent rebar!
 export function emitStepped1464BreachEdge3D(mb, face, fixedCoord, baseU, dirU, plinthY, flStep, floorReachArr, seed = 801) {
   const isZ = face === 'S' || face === 'N';
@@ -6378,8 +6285,8 @@ export function emitStepped1464BreachEdge3D(mb, face, fixedCoord, baseU, dirU, p
   const wallT = 0.26;
   const backCoord = fixedCoord - sgn * wallT;
   const pt = (u, y, plane) => isZ ? [u, y, plane] : [plane, y, u];
-  const panelC = [0.285, 0.294, 0.306];
-  const spallC = [0.355, 0.366, 0.380];
+  const panelC = panelConcrete1464(seed);
+  const spallC = archFloorEdge;
   const frameC = [0.245, 0.240, 0.228];
 
   for (let fl = 0; fl < floorReachArr.length; fl++) {
@@ -6402,11 +6309,14 @@ export function emitStepped1464BreachEdge3D(mb, face, fixedCoord, baseU, dirU, p
       ruinQuadWound(mb, pt(hi, yb, backCoord), pt(lo, yb, backCoord), pt(lo, yt, backCoord), pt(hi, yt, backCoord), archConcWall, archConcWall, archSootMid, archSootMid, 0.04, 0.0, inN);
       ruinQuadWound(mb, pt(dirU > 0 ? hi : lo, yb, fixedCoord), pt(dirU > 0 ? hi : lo, yb, backCoord), pt(dirU > 0 ? hi : lo, yt, backCoord), pt(dirU > 0 ? hi : lo, yt, fixedCoord), mixCol(spallC, archSootDeep, 0.35), mixCol(spallC, archSootDeep, 0.35), spallC, spallC, 0.12, 0.0, edgeN);
       ruinQuadWound(mb, pt(lo, yt, fixedCoord), pt(hi, yt, fixedCoord), pt(hi, yt, backCoord), pt(lo, yt, backCoord), spallC, spallC, mixCol(spallC, archSootDeep, 0.40), mixCol(spallC, archSootDeep, 0.40), 0.10, 0.0, [0, 1, 0]);
+      const heel = dirU > 0 ? lo : hi;
+      ruinQuadWound(mb, pt(heel,yb,fixedCoord),pt(heel,yt,fixedCoord),pt(heel,yt,backCoord),pt(heel,yb,backCoord),spallC,spallC,spallC,spallC,.08,0,edgeN.map(n=>-n));
+      ruinQuadWound(mb, pt(lo,yb,fixedCoord),pt(lo,yb,backCoord),pt(hi,yb,backCoord),pt(hi,yb,fixedCoord),archSoffitDark,archSoffitDark,archSoffitDark,archSoffitDark,.04,0,[0,-1,0]);
     };
 
     // Toothed 0.26 m precast outer panel framing: spandrel sill + window pier + overhanging window lintel stub!
     emitBlock(uA, uSillEnd, y0, wy0);
-    emitBlock(uA, uPierEnd, wy0, y1 - 0.04);
+    emitBlock(uA, uPierEnd, wy0, y1);
     if ((fl + seed) % 2 === 0 && reach >= 0.42) {
       emitBlock(uPierEnd, baseU + dirU * (reach * 0.78), wy1, y1 - 0.02);
     }
@@ -6551,38 +6461,6 @@ export function emitOutskirtsArchitecturalBreach3D(mb, opts = {}) {
     });
   }
 
-  const y5F = baseY + plinthTop + (floors - 1) * floorStep;
-  const y4F = baseY + plinthTop + (floors - 2) * floorStep;
-  const y3F = baseY + plinthTop + Math.max(minOpenFloor, floors - 3) * floorStep;
-  emitSaggedPrecastSlab3D(mb, {
-    x0: x0 + 0.10, x1: x1 - 0.12, z0: z0 + 0.14, z1: zm - 0.02,
-    hinge: sagDir === 'W' ? 'E' : 'W',
-    yHinge: yRoof - 0.04,
-    yDrop: y5F + 0.22,
-    tarTop: true,
-    seed: seed + 107
-  });
-  emitSaggedPrecastSlab3D(mb, {
-    x0: sagDir === 'W' ? (x0 + 0.12) : xm + 0.06,
-    x1: sagDir === 'W' ? (xm - 0.06) : (x1 - 0.10),
-    z0: zm + 0.06, z1: z1 - 0.12,
-    hinge: 'N',
-    yHinge: y4F - 0.02,
-    yDrop: y3F + 0.22,
-    tarTop: false,
-    warmSoffit: withFire,
-    seed: seed + 113
-  });
-  emitBentStructuralBeam3D(mb,
-    [sagDir === 'W' ? (x1 - 0.10) : (x0 + 0.10), y5F - 0.08, zm + 0.12],
-    [xm, y4F + 0.06, z1 - 0.24],
-    { kind: 'ibeam', seed: seed + 131 }
-  );
-  emitBentStructuralBeam3D(mb,
-    [xm, y3F + floorStep * 0.62, zm],
-    [sagDir === 'W' ? (x0 + 0.24) : (x1 - 0.24), y3F + 0.06, z1 - 0.22],
-    { kind: 'rc_girder', seed: seed + 139 }
-  );
   if (fires.length) bakeBreachBounce(mb, interiorStart, fires);
   return fireHearths;
 }
@@ -6650,17 +6528,6 @@ export function emitRoofBurn3D(mb, roof) {
   emitRoofStub(x0 - 0.02, x0 + 0.38, z0 + 0.34, z1 - 0.56, false, false, true, false, 851);
   emitRoofStub(x1 - 0.30, x1 + 0.02, z0 + 0.64, z1 - 0.28, false, false, false, true, 861);
 
-  // 3) 2 sleek 1.05 m wide collapsed 0.20 m PK hollow-core roof planks wedged on rim ledges & resting on 5F concrete floor + 2 bent steel I-beams!
-  emitSaggedPrecastSlab3D(mb, {
-    x0: x0 + 0.34, x1: x + 0.38, z0: z0 + 0.32, z1: z - 0.30,
-    hinge: 'N', yHinge: roof - 0.05, yDrop: floor + 0.22, thick: 0.20, tarTop: true, warmSoffit: true, seed: 889
-  });
-  emitSaggedPrecastSlab3D(mb, {
-    x0: x0 + 0.36, x1: x + 0.12, z0: z - 0.14, z1: z + 0.88,
-    hinge: 'W', yHinge: roof - 0.06, yDrop: floor + 0.22, thick: 0.20, tarTop: true, warmSoffit: true, seed: 891
-  });
-  emitBentStructuralBeam3D(mb, [x1 - 0.28, roof - 0.14, z - 0.28], [x + 0.08, floor + 0.08, z + 0.14], { kind: 'ibeam', seed: 895 });
-  emitBentStructuralBeam3D(mb, [x + 0.18, roof - 0.16, z1 - 0.28], [x - 0.10, floor + 0.08, z + 0.04], { kind: 'rc_girder', seed: 897 });
 
   // 4) Flush dark soot-charred concrete slab-joint cracks from which living VFX flames erupt cleanly (ZERO brown mounds!)
   emitDeepEmberCrevice3D(mb, x + 0.12, floor + 0.022, z + 0.10, 0.56, 0.62, 1.88, 887);
@@ -6726,7 +6593,7 @@ function emitGroundDeck(mb,x0,x1,z0,z1,y,entry) {
     // Indoor diffuse fill (-25) is independent of sun and wet exterior panels.
     if(b>a && d>c) mb.addQuad([a,y,c],[a,y,d],[b,y,d],[b,y,c],col,0,-25);
   };
-  const room=[.148,.143,.133], hall=[.136,.131,.124], sill=[.164,.155,.139];
+  const room=[.164,.141,.117], hall=[.143,.126,.106], sill=[.175,.153,.125];
   strip(x0,l,z0,z1,room);
   strip(r,x1,z0,z1,room);
   strip(l,r,z0,z1-.11,hall);
@@ -6748,27 +6615,7 @@ function scatterChips(mb,x,y,z,count,seed) {
 }
 
 function emitCollapseDebris(mb,x,y,z,seed) {
-  scatterChips(mb,x,y,z,46,seed);
-  const panel=(from,to,w,kind,slope,k)=>addIrregularSlabShard3D(mb,{
-    from,to,width:w,kind,thick:.194,crossSlope:slope,shadowDrop:0,seed:seed+k,
-    topCol:[.273,.267,.254],edgeCol:[.228,.227,.221],rebars:3
-  });
-  panel([x-.58,y+.14,z+.15],[x+.41,y+.35,z-.21],.78,'slab',.13,1);
-  panel([x-.19,y+.31,z+.29],[x+.38,y+.73,z-.22],.57,'panel_jamb',-.16,2);
-  // Interrupted flight with a continuous saw-tooth edge and exposed rods.
-  const point=(k,side,dy=0)=>[x-.69+.097*k+side*.42,y+.066+.082*k+dy,z-.42+.105*k-side*.12];
-  const face=(a,b,c,d,n,col)=>ruinQuadWound(mb,a,b,c,d,col,col,col,col,.05,-17,n);
-  for (let i=0;i<5;i++) {
-    face(point(i,0),point(i,1),point(i,1,.082),point(i,0,.082),[0,0,-1],archConcMid);
-    face(point(i,0,.082),point(i,1,.082),point(i+1,1),point(i+1,0),[0,1,0],archFloorEdge);
-    for(const side of [0,1]) {
-      const n=[side ? 1 : -1,0,0];
-      face(point(i,side,-.16),point(i+1,side,-.16),point(i+1,side),point(i,side),n,archConcMid);
-      ruinTriWound(mb,point(i,side),point(i,side,.082),point(i+1,side),archConcMid,archConcMid,archConcMid,.04,-17,n);
-    }
-  }
-  for(const side of [.14,.82]) emitBreachRebarRod3D(mb,...point(5,side,-.08),.4,.48,1,.17,-.20,.14);
-  emitBentStructuralBeam3D(mb,[x+.62,y+.07,z+.39],[x-.48,y+.57,z-.21],{seed});
+  scatterChips(mb,x,y,z,24,seed);
 }
 
 function addApartmentBreach(mb) {
@@ -6776,8 +6623,6 @@ function addApartmentBreach(mb) {
   //   - Toothed 0.26 m outer precast panel shell framing the diagonal breach
   //   - Crisp 0.22 m horizontal PK hollow-core floor slabs on all 5 tiers (with oval hollow-core channels on broken fascias)
   //   - Full-height floor-to-ceiling muted soot-stained plaster/concrete room partitions with rectangular doorways & lintels
-  //   - 3 physically grounded inclined PK slab ramps + 3 thin bent steel I-beams / RC girders
-  //   - ZERO floating mid-air triangles, ZERO unsupported piano-key cantilevers, ZERO brown mounds under flames!
   const pTop = 0.51;
   const fStep = PANEL_STEP; // 0.816 m
   const zN = -2.52, zS = 0.52;
@@ -6801,16 +6646,16 @@ function addApartmentBreach(mb) {
   // Outer toothed 0.26 m precast panel framing along South breach face & rear/east interior bearing wall linings
   emitStepped1464BreachEdge3D(mb, 'S', zS - 0.02, -3.00, 1, pTop + fStep, fStep, [1.52, 0.86, 0.44], 1223);
   emitArchPartitionWall3D(mb, true, zN + 0.12, -2.96, xE - 0.08, pTop, pTop + 3 * fStep - 0.04, {
-    thick: 0.16, material: 'plaster', chipped: false, seed: 1225
+    thick: 0.24, material: 'plaster', chipped: false, seed: 1225
   });
   emitArchPartitionWall3D(mb, true, zN + 0.12, -2.96, -0.35, pTop + 3 * fStep, roof - 0.20, {
-    thick: 0.16, material: 'concrete', stepRightH: fStep * 0.72, seed: 1226
+    thick: 0.24, material: 'concrete', stepRightH: fStep * 0.72, seed: 1226
   });
   emitArchPartitionWall3D(mb, false, xE - 0.10, zN + 0.12, zS - 0.14, pTop, pTop + 2 * fStep - 0.04, {
-    thick: 0.16, material: 'concrete', doorU: -1.78, stepRightH: fStep * 0.72, seed: 1227
+    thick: 0.24, material: 'concrete', doorU: -1.78, stepRightH: fStep * 0.72, seed: 1227
   });
   emitArchPartitionWall3D(mb, false, xE - 0.10, zN + 0.12, zMid + 0.12, pTop + 2 * fStep, pTop + 3 * fStep + 0.44, {
-    thick: 0.16, material: 'plaster', stepRightH: fStep * 0.48, seed: 1229
+    thick: 0.24, material: 'plaster', stepRightH: fStep * 0.48, seed: 1229
   });
 
   // 2) Terraced 0.22 m hollow-core PK floor slabs across all 5 tiers (1F..5F) — stepped back upward like city_approved_ref.jpeg
@@ -6898,30 +6743,6 @@ function addApartmentBreach(mb) {
     }
   }
 
-  // 4) 3 sleek (`1.05..1.18 m` single PK-60-12 plank width!) physically grounded inclined collapsed 0.22 m PK floor slab ramps + 3 bent I-beams!
-  //   (a) 5F -> 4F plank wedged into 5F partition (-1.58) and resting on 4F rear-center slab
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -1.58, x1: -0.52, z0: zN + 0.22, z1: zMid - 0.06,
-    hinge: 'W', yHinge: pTop + 4 * fStep - 0.04, yDrop: pTop + 3 * fStep + 0.22,
-    rollDeg: 3.8, tarTop: false, seed: 1423
-  });
-  //   (b) 4F -> 3F plank wedged into 4F rear deck (zMid) and resting on 3F eastern floor bay (warm fire glow on soffit!)
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -0.44, x1: xE - 0.16, z0: zMid - 0.02, z1: zS - 0.22,
-    hinge: 'N', yHinge: pTop + 3 * fStep - 0.04, yDrop: pTop + 2 * fStep + 0.22,
-    rollDeg: -4.2, tarTop: false, warmSoffit: true, seed: 1429
-  });
-  //   (c) 3F -> 2F plank on front-west corner wedged into -2.28 bearing wall and resting on 2F slab
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -2.26, x1: -1.32, z0: -0.78, z1: zS - 0.20,
-    hinge: 'W', yHinge: pTop + 2 * fStep - 0.04, yDrop: pTop + 1 * fStep + 0.22,
-    rollDeg: 3.6, tarTop: false, warmSoffit: true, seed: 1433
-  });
-
-  emitBentStructuralBeam3D(mb, [-1.92, roof - 0.10, -1.14], [-1.06, pTop + 3 * fStep + 0.06, -1.48], { kind: 'ibeam', seed: 1439 });
-  emitBentStructuralBeam3D(mb, [-1.58, pTop + 3 * fStep - 0.06, -0.42], [-0.82, pTop + 2 * fStep + 0.06, -0.68], { kind: 'ibeam', seed: 1441 });
-  emitBentStructuralBeam3D(mb, [xE - 0.12, pTop + 2 * fStep - 0.06, -0.35], [-0.22, pTop + 1 * fStep + 0.06, -1.58], { kind: 'rc_girder', seed: 1443 });
-
   bakeBreachBounce(mb, interiorStart, [
     [hearth2[0], hearth2[1] + 0.18, hearth2[2]],
     [hearth2b[0], hearth2b[1] + 0.16, hearth2b[2]],
@@ -6945,7 +6766,6 @@ function addApartmentBreach(mb) {
 
 function addGuttedCourt(mb) {
   // Clean 1-464 gutted apartment bowl for `east_back_gutted_3x2` (`x = 15..17, y = 5..6`):
-  //   - 0.22 m horizontal PK floor slabs, full-height room partitions with doorways, 3 grounded roof/floor slab ramps, 0 floating soot triangles!
   const pTop = 0.51;
   const fStep = PANEL_STEP;
   const xL = -2.76, xR = 2.76;
@@ -7006,22 +6826,6 @@ function addGuttedCourt(mb) {
     material: 'plaster', doorU: -1.55, stepRightH: fStep * 0.42, seed: 2237
   });
 
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -2.05, x1: -0.68, z0: -2.45, z1: -1.18,
-    hinge: 'W', yHinge: pTop + 3 * fStep - 0.04, yDrop: pTop + 2 * fStep + 0.22,
-    rollDeg: 4.5, tarTop: true, seed: 2267
-  });
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -0.35, x1: 1.08, z0: -2.35, z1: -1.18,
-    hinge: 'E', yHinge: yRoof4 - 0.12, yDrop: pTop + 2 * fStep + 0.22,
-    rollDeg: -4.8, tarTop: true, seed: 2273
-  });
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -0.45, x1: 0.88, z0: -0.95, z1: 0.34,
-    hinge: 'E', yHinge: pTop + 3 * fStep - 0.04, yDrop: pTop + 1 * fStep + 0.22,
-    rollDeg: 4.2, tarTop: false, seed: 2281
-  });
-  emitBentStructuralBeam3D(mb, [-0.84, pTop + 2 * fStep - 0.06, -1.12], [-0.12, pTop + 1 * fStep + 0.06, 0.18], { kind: 'ibeam', seed: 2291 });
 
   return { x: -0.14, y: pTop + 1.85 * fStep, z: -1.08, phase: 0.69, scale: 0.96, kind: 'smolder' };
 }
@@ -7034,12 +6838,11 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
   const inN  = isZ ? [0, 0, -sgn] : [-sgn, 0, 0];
   const wallT = 0.24;
   const backCoord = fixedCoord - sgn * wallT;
-  const pAshA = [0.336, 0.346, 0.360];
-  const pAshB = [0.362, 0.372, 0.386];
-  const plinthC = [0.192, 0.198, 0.208];
-  const seamC = [0.104, 0.110, 0.118];
-  const sillC = [0.352, 0.362, 0.376];
-  const spallC = [0.268, 0.278, 0.292];
+  const pAshA = panelConcrete1464(seed);
+  const plinthC = [.205,.167,.126];
+  const seamC = [.128,.103,.079];
+  const sillC = [.426,.356,.268];
+  const spallC = archFloorEdge;
   const frameWeath = [0.275, 0.272, 0.264];
   const ptAt = (u, y, plane) => isZ ? [u, y, plane] : [plane, y, u];
 
@@ -7063,6 +6866,7 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
     const nNeg = isZ ? [-1, 0, 0] : [0, 0, -1];
     ruinQuadWound(mb, ptAt(ub, yb, fixedCoord), ptAt(ub, yb, backCoord), ptAt(ub, yt, backCoord), ptAt(ub, yt, fixedCoord), mixCol(spallC, archSootDeep, 0.35), mixCol(spallC, archSootDeep, 0.35), spallC, spallC, 0.11, 0.0, nPos);
     ruinQuadWound(mb, ptAt(ua, yb, backCoord), ptAt(ua, yb, fixedCoord), ptAt(ua, yt, fixedCoord), ptAt(ua, yt, backCoord), mixCol(spallC, archSootDeep, 0.35), mixCol(spallC, archSootDeep, 0.35), spallC, spallC, 0.11, 0.0, nNeg);
+    ruinQuadWound(mb, ptAt(ua,yb,fixedCoord),ptAt(ua,yb,backCoord),ptAt(ub,yb,backCoord),ptAt(ub,yb,fixedCoord),archSoffitDark,archSoffitDark,archSoffitDark,archSoffitDark,.05,0,[0,-1,0]);
   };
 
   for (let c = 0; c < nCols; c++) {
@@ -7077,7 +6881,7 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
     for (let fl = 0; fl < nFull; fl++) {
       const y0 = plinthY + fl * flStep;
       const y1 = y0 + flStep;
-      const pCol = mixCol(pAshA,pAshB,.46);
+      const pCol = panelConcrete1464(seed + c*613 + fl*401);
       const nearCrown = fl === nFull - 1 && maxFl < 4.85;
       const topTone = nearCrown ? mixCol(pCol, archSootDeep, 0.36) : pCol;
 
@@ -7120,7 +6924,18 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
     joint.rect(c0-.018,c0+.018,plinthY,plinthY+nFull*flStep,-.009,seamC);
     if (c===nCols-1) joint.rect(c1-.018,c1+.018,plinthY,plinthY+nFull*flStep,-.009,seamC);
 
-    // Jagged L/U-shaped half-window breach crown + 0.24 m concrete fracture teeth + bent #1d2024 rebar (ZERO flat horizontal cut!)
+    // Solid ends at changes of storey count and exposed sides of the bay.
+    const returnFace = (u,sign,adjacent) => {
+      const bottom = adjacent < 0 || adjacent >= nCols ? -.025 :
+        plinthY + Math.floor(maxFloorsFn(adjacent,cMid+sign*colW))*flStep;
+      const top = plinthY+nFull*flStep;
+      if (top<=bottom) return;
+      ruinQuadWound(mb,ptAt(u,bottom,fixedCoord),ptAt(u,bottom,backCoord),
+        ptAt(u,top,backCoord),ptAt(u,top,fixedCoord),archConcWall,archConcWall,spallC,spallC,
+        .09,0,isZ?[sign,0,0]:[0,0,sign]);
+    };
+    returnFace(c0,-1,c-1);
+    returnFace(c1,1,c+1);
     const yBase = plinthY + nFull * flStep;
     if (jaggedCrown && maxFl < 4.88) {
       const nextFl = c + 1 < nCols ? maxFloorsFn(c + 1, cMid + colW) : maxFl;
@@ -7369,27 +7184,23 @@ function addRuinLoggias(mb, face, plane, bays) {
   const south = face==='S', sign = face==='W' ? -1 : 1;
   const p=(u,y,d)=>south ? [u,y,plane+d] : [plane+sign*d,y,u];
   const n=south ? [0,0,1] : [sign,0,0];
-  const ash=[.307,.319,.336], steel=[.116,.128,.146], dark=[.049,.054,.068];
+  const ash=archFloorEdge, steel=archSootMid, dark=archSootDeep;
   for (const [u,f,kind] of bays) {
     if (kind==='entry') continue;
     const broken=kind==='broken', y=.50+.816*f, half=.457;
-    const x0=u-half, x1=u+half, drop=broken ? .113 : .009;
-    const edge=broken ? u+.20 : x1;
-    const a=p(x0,y,-.015), b=p(x1,y,-.015), c=p(edge,y-drop,.268), d=p(x0,y,.268);
-    const low=([x,h,z])=>[x,h-.082,z];
-    const shade=[.194,.205,.224];
-    ruinQuadWound(mb,a,b,c,d,steel,steel,ash,ash,.06,0,[0,1,0]);
-    ruinQuadWound(mb,low(a),low(b),low(c),low(d),dark,dark,steel,steel,.06,0,[0,-1,0]);
-    for (const [l,r] of [[a,d],[d,c],[c,b]]) {
-      ruinQuadWound(mb,low(l),low(r),r,l,shade,shade,ash,ash,.08,0,n);
-    }
+    // A broken loggia loses the last section. The surviving cantilever is
+    // horizontal, with a sealed soffit and returns on both short edges.
+    const x0=u-half, edge=broken ? u+.20 : u+half;
+    const shade=[.303,.257,.202];
+    mb.addBox(...p((x0+edge)/2,y-.041,.1265),south ? edge-x0 : .283,.082,
+      south ? .283 : edge-x0,shade,{topCol:ash,botCol:dark,heat:-17,spec:.06});
     const strip=(l,r,h,k,depth,col,tilt=0)=>{
       const at=(s,t)=>p(s,t+tilt*(s-u),depth);
       ruinQuadWound(mb,at(l,h),at(r,h),at(r,k),at(l,k),col,col,col,col,.09,0,n);
     };
-    const tilt=broken ? -drop/(edge-x0) : -.01;
+    const tilt=broken ? -.095 : 0;
     const top=y+(broken ? .24 : .38)+tilt*half;
-    if(kind==='panel') strip(x0,x1,y+.008,top-.063,.245,shade,tilt);
+    if(kind==='panel') strip(x0,edge,y,top-.063,.245,shade,tilt);
     const bars=kind==='panel' ? 2 : broken ? 4 : 7;
     for(let j=0;j<bars;j++) {
       const x=x0+.015+(edge-x0-.03)*j/(bars-1);
@@ -7401,7 +7212,7 @@ function addRuinLoggias(mb, face, plane, bays) {
       const e=broken ? .11 : 0;
       ruinQuadWound(mb,p(x,h-.028,e),p(x,h-.028,.253),p(x,h,.253),p(x,h,e),steel,steel,steel,steel,.08,0,[0,1,0]);
     }
-    if(broken) emitBreachRebarRod3D(mb,...p(edge,y-drop-.05,.21),.58,-.65,.04,.12,-.1,.086);
+    if(broken) emitBreachRebarRod3D(mb,...p(edge,y-.05,.21),.58,-.65,.04,.12,-.1,.086);
   }
   return bays;
 }
@@ -7428,7 +7239,6 @@ function addEastSlope(mb, outer) {
   addRuinPlinth(mb,-4.47,1,zS,-2.87);
   emitGroundDeck(mb,xW+.16,xE,zN+.12,zS-.12,pTop,-2.87);
   emitCollapseDebris(mb,-3.53,pTop+2*fStep,-1.92,3213);
-  emitCollapseDebris(mb,-2.48,pTop+2*fStep,-.44,3239);
   const frontBays=addRuinLoggias(mb,'S',zS,[
     [-3.97,1,'rail'],[-3.97,2,'broken'],[-2.87,0,'entry'],
     [-1.76,1,'panel'],[-1.76,2,'broken'],[.44,1,'rail'],[.44,2,'panel'],[.44,3,'broken']
@@ -7502,24 +7312,6 @@ function addEastSlope(mb, outer) {
     material: 'plaster', doorU: -1.85, stepRightH: hCeil * 0.64, seed: 3299
   });
 
-  // 5) 3 physically grounded inclined 0.22 m PK floor slab ramps + 2 thin bent steel I-beams / RC girders in cold ash-charcoal (`heat = 0.0`)!
-  //   (a) 4F -> 3F rear-left slab ramp wedged into x = -1.82 bearing partition and resting directly on 3F rear deck
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -3.14, x1: -1.82, z0: zN + 0.26, z1: zSpine - 0.04,
-    hinge: 'E', yHinge: y4F - 0.04, yDrop: y3F + 0.22, rollDeg: 4.4, tarTop: false, seed: 3313
-  });
-  //   (b) 4F -> 3F central-front slab ramp wedged into x = -0.28 partition and resting directly on 3F front deck
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -1.72, x1: -0.30, z0: zSpine + 0.06, z1: zS - 0.26,
-    hinge: 'E', yHinge: y4F - 0.04, yDrop: y3F + 0.22, rollDeg: -4.2, tarTop: false, seed: 3319
-  });
-  //   (c) 5F -> 4F upper-right tar-roof slab ramp wedged into eastern seam (xE) and resting directly on 4F rear deck
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -0.24, x1: xE - 0.04, z0: zN + 0.24, z1: zSpine - 0.04,
-    hinge: 'E', yHinge: y4F + fStep - 0.06, yDrop: y4F + 0.22, rollDeg: 4.6, tarTop: true, seed: 3323
-  });
-  emitBentStructuralBeam3D(mb, [-1.82, y4F - 0.08, zSpine], [-2.95, y3F + 0.06, -0.32], { kind: 'ibeam', seed: 3327 });
-  emitBentStructuralBeam3D(mb, [-0.28, y4F + hCeil * 0.80, -0.25], [-1.18, y3F + 0.06, 0.22], { kind: 'rc_girder', seed: 3331 });
 }
 
 export function addEastRuinSection3D(mb) {
@@ -7533,7 +7325,6 @@ export function addEastRuinSection3D(mb) {
   const zN = 16.15, zS = 19.56;
   addRuinPlinth(mb,36,40.40,zS,38.48);
   emitGroundDeck(mb,36,45.15,zN+.12,zS-.12,pTop,38.48);
-  emitCollapseDebris(mb,37.74,y5F,17.08,3781);
   const frontBays=addRuinLoggias(mb,'S',zS,[
     [37.2,1,'panel'],[37.2,2,'rail'],[37.2,3,'broken'],[38.48,0,'entry'],
     [39.76,1,'rail'],[39.76,2,'panel'],[39.76,3,'broken']
@@ -7573,17 +7364,6 @@ export function addEastRuinSection3D(mb) {
     material: 'concrete', doorU: 17.12, stepRightH: fStep * 0.44, seed: 3793
   });
 
-  // 2 physically grounded inclined 0.22 m PK roof/5F slab ramps + 2 thin bent steel I-beams!
-  emitSaggedPrecastSlab3D(mb, {
-    x0: 36.88, x1: 38.48, z0: 16.40, z1: 17.88,
-    hinge: 'N', yHinge: 4.84, yDrop: y5F + 0.22, rollDeg: 4.4, tarTop: true, seed: 3797
-  });
-  emitSaggedPrecastSlab3D(mb, {
-    x0: 38.62, x1: 40.34, z0: 18.02, z1: zS - 0.24,
-    hinge: 'E', yHinge: 4.88, yDrop: y4F + 0.22, rollDeg: -4.8, tarTop: true, seed: 3803
-  });
-  emitBentStructuralBeam3D(mb, [38.55, y5F - 0.06, 17.95], [37.45, y4F + 0.06, 19.12], { kind: 'ibeam', seed: 3809 });
-  emitBentStructuralBeam3D(mb, [40.32, 4.78, 18.05], [38.95, y5F + 0.06, 17.25], { kind: 'ibeam', seed: 3813 });
 
   // Standing right 5F dark tar roof (`wx = 40.36..45.54` full width + rear anchor bay `wx = 39.28..40.38, wz = 16.22..17.75` under Site 7 [39.62, 16.72]!)
   // Finished with crisp 0.20 m hollow-core PK concrete slab fracture edges (ZERO hanging black origami roof_tear triangles!)
@@ -7615,8 +7395,8 @@ function emitUtilityBay(mb, info, bounds) {
   const {gx,gy,cluster:cl,cellIdx} = info;
   const {xMin,xMax,zMin,zMax,joinW,joinE,joinN,joinS,hs} = bounds;
   const w=xMax-xMin, d=zMax-zMin, cx=(xMin+xMax)/2, cz=(zMin+zMax)/2, h=cl.wallH;
-  const brick = cl.cHash%2 ? [.336,.245,.193] : [.297,.259,.222];
-  const cast=[.317,.298,.265], steel=[.173,.166,.148], tar=[.114,.105,.094];
+  const panel=panelConcrete1464(cl.cHash+cellIdx*823);
+  const cast=[.393,.335,.264], steel=[.173,.146,.111], tar=[.108,.093,.078];
   const box=(x,y,z,sx,sy,sz,col)=>mb.addBox(x,y,z,sx,sy,sz,col,{noBottom:true,heat:-14});
   // Embed the foundation below grade so no fallback plinth batch is needed.
   box(cx,.15,cz,w,.34,d,[.224,.211,.191]);
@@ -7633,7 +7413,7 @@ function emitUtilityBay(mb, info, bounds) {
       const k=face+v*sign;
       box(dx?k:u,y,dx?u:k,dx?depth:len,height,dx?len:depth,col);
     };
-    // Recessed masonry courses, alternating half-brick joints and steel slats.
+    // Precast bays with recessed services above a continuous dark plinth.
     const skin=(a,b,y,t,out,col)=>{
       const pt=(u,h)=>dx?[face+sign*out,h,u]:[u,h,face+sign*out];
       if (dz-dx<0) [a,b]=[b,a];
@@ -7641,13 +7421,10 @@ function emitUtilityBay(mb, info, bounds) {
     };
     const pier=(a,b)=>{
       if (b-a<.002) return;
-      strip((a+b)/2,(h+.32)/2,-.09,b-a,h-.32,.18,brick);
-      for (let i=0;i<12;i++) {
-        const y=.36+.214*i;
-        skin(a,b,y,y+.012,.003,[.228,.193,.166]);
-        for (let u=a+.22+.21*(i%2);u<b-.025;u+=.45)
-          skin(u,u+.013,y+.012,y+.214,.003,[.245,.208,.177]);
-      }
+      strip((a+b)/2,(h+.32)/2,-.13,b-a,h-.32,.26,panel);
+      for (const y of [.40,1.67,h-.18]) skin(a,b,y,y+.026,.004,steel);
+      skin(a,Math.min(b,a+.024),.32,h,.006,steel);
+      skin(Math.max(a,b-.012),b,.32,h,.006,steel);
     };
     const wall=room?.walls.find(s=>s.exterior && s.side===side);
     const gap=wall?.gaps[0];
@@ -7655,12 +7432,13 @@ function emitUtilityBay(mb, info, bounds) {
     const center=gap ? (dx?gap.wz:gap.wx)-offset : mid;
     const half=gap ? gap.width/2 : Math.min(.39,(hi-lo)*.32);
     const a=Math.max(lo,center-half), b=Math.min(hi,center+half);
-    strip(mid,h+.15,-.045,hi-lo,.13,.09,cast);
+    strip(mid,h+.15,-.065,hi-lo,.13,.13,steel);
+    strip(mid,.19,.012,hi-lo,.23,.032,steel);
     if (gap || (!room && side==='S' && cellIdx===0)) {
       doorSide=side;
       pier(lo,a); pier(b,hi);
       const head=ROOM_FLOOR_Y+2.06;
-      strip((a+b)/2,(h+head)/2,-.09,b-a,h-head,.18,cast);
+      strip((a+b)/2,(h+head)/2,-.13,b-a,h-head,.26,cast);
       // Fold the ribbed leaf back into the jamb of an open entrance.
       if (gap) {
         const hinge=hi-b> a-lo ? b+.02 : a-.02;
@@ -7672,7 +7450,8 @@ function emitUtilityBay(mb, info, bounds) {
       pier(lo,hi);
       skin(a-.04,b+.04,1.91,2.49,.009,cast);
       skin(a,b,1.96,2.44,.013,[.071,.063,.054]);
-      for (let i=0;i<5;i++) skin(a,b,2+i*.09,2.035+i*.09,.018,steel);
+      for (const u of [a+.04,mid,b-.04]) strip(u,2.2,.022,.024,.48,.024,steel);
+      strip(mid,2.48,.035,b-a+.13,.075,.07,cast);
       strip(mid,1.92,.032,b-a+.12,.044,.064,cast);
     }
   }
@@ -10868,6 +10647,9 @@ function addConformingRoadQuad(solid, x0, z0, x1, z1, halfW, getY, yBias, col, s
  * crossed alpha-cutout branch-card trees & reeds, murky river, war-torn bridges,
  * conforming roads with mud ruts & puddles, textured concrete cities & fire anchors.
  */
+const dressHash = (x, z, seed) => (x * 13 + z * 17 + seed) % 19;
+const crackHash = (x, z, seed) => (x * 19 + z * 31 + seed) >>> 0;
+
 export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const solid = new MeshBuilder3D();
   const streetWiresMb = new MeshBuilder3D();
@@ -12260,6 +12042,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           ? [0.106, 0.112, 0.122]
           : (weather === 'winter_frost' ? [0.34, 0.35, 0.36] : [0.21, 0.20, 0.17]);
         const shoulderSpec = isBakhmutMain ? 0.33 : 0.08;
+        const dress = dressHash(gx, gy, rngBase);
+        const crack = crackHash(gx, gy, rngBase);
         if (!skipLegacyUrbanGroundEmit) {
         // Stage 3 + Stage 2.1e: Darkened wet graphite asphalt & weathered road markings on bakhmut (~30-35% darker)
         // so green movement cells & dark soldier silhouettes read cleanly and scorches at yOffset <= 0.048m never float!
@@ -12380,21 +12164,20 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 
         // Strict monotonic road decal Y-stack (0 Z-fighting, strictly below live craters +0.118!):
         // asphalt 0.050/0.056 < cracks 0.064/0.068 < oldMortarPit 0.071 < armorTracks 0.076 < puddles 0.082(top 0.085) < markings/ruts 0.086..0.096
-        const crackHash = (gx * 19 + gy * 31 + rngBase) >>> 0;
-        if (crackHash % 3 !== 0) {
-          solid.addGroundCracks3D(cx, cz, sampleGroundY, isIntersection ? 0.026 : 0.024, crackHash, 0.72, false);
+        if (crack % 3 !== 0) {
+          solid.addGroundCracks3D(cx, cz, sampleGroundY, isIntersection ? 0.026 : 0.024, crack, 0.72, false);
         }
 
         // Baked tank & heavy BTR turning tracks across intersections & off-road shoulder turnouts (0 Z-fighting!)
         if (isIntersection) {
-          const turnDir = (crackHash & 1) === 0 ? 1 : -1;
+          const turnDir = (crack & 1) === 0 ? 1 : -1;
           addArmorTrackPair3D(
             solid,
             cx - hs * 0.78, cz + turnDir * 0.14,
             cx + turnDir * 0.14, cz + turnDir * hs * 0.78,
             sampleGroundY, 0.028, 0.32, 0.084, true, true
           );
-          if ((crackHash % 3) === 0) {
+          if ((crack % 3) === 0) {
             addArmorTrackPair3D(
               solid,
               cx + hs * 0.74, cz - turnDir * 0.16,
@@ -12405,21 +12188,21 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         } else {
           // Off-asphalt shoulder & courtyard turnout tracks where road meets open ground/ruins
           if (horiz && !vert) {
-            if (isType(gx, gy - 1, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 0)) {
+            if (isType(gx, gy - 1, ['grass', 'ruins', 'trench']) && (crack % 3 === 0)) {
               addArmorTrackPair3D(solid, cx - 0.56, cz - 0.22, cx + 0.32, cz - hs * 0.96, sampleGroundY, 0.028, 0.31, 0.084, true, false);
-            } else if (isType(gx, gy + 1, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 1)) {
+            } else if (isType(gx, gy + 1, ['grass', 'ruins', 'trench']) && (crack % 3 === 1)) {
               addArmorTrackPair3D(solid, cx - 0.42, cz + 0.22, cx + 0.44, cz + hs * 0.96, sampleGroundY, 0.028, 0.28, 0.076, false, false);
             }
           } else if (vert && !horiz) {
-            if (isType(gx - 1, gy, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 0)) {
+            if (isType(gx - 1, gy, ['grass', 'ruins', 'trench']) && (crack % 3 === 0)) {
               addArmorTrackPair3D(solid, cx - 0.22, cz - 0.54, cx - hs * 0.96, cz + 0.34, sampleGroundY, 0.028, 0.31, 0.084, true, false);
-            } else if (isType(gx + 1, gy, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 1)) {
+            } else if (isType(gx + 1, gy, ['grass', 'ruins', 'trench']) && (crack % 3 === 1)) {
               addArmorTrackPair3D(solid, cx + 0.22, cz - 0.44, cx + hs * 0.96, cz + 0.44, sampleGroundY, 0.028, 0.28, 0.076, false, false);
-            } else if (crackHash % 4 === 2) {
+            } else if (crack % 4 === 2) {
               addArmorTrackPair3D(solid, cx + 0.04, cz - hs * 0.88, cx - 0.04, cz + hs * 0.88, sampleGroundY, 0.028, 0.32, 0.084, true, true);
             }
           }
-          if (horiz && !vert && crackHash % 4 === 2) {
+          if (horiz && !vert && crack % 4 === 2) {
             addArmorTrackPair3D(solid, cx - hs * 0.88, cz + 0.04, cx + hs * 0.88, cz - 0.04, sampleGroundY, 0.028, 0.32, 0.084, true, true);
           }
         }
@@ -12428,26 +12211,25 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         if (nearUrban) {
           const spillY = isIntersection ? 0.025 : 0.023;
           if (isType(gx - 1, gy, ['building', 'urban_block', 'ruins'])) {
-            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x11, 5, -1, 0, 0.76, 0.42);
-            if ((crackHash & 3) === 0) solid.addCurbDirtSpill3D(cx, cz, sampleGroundY, spillY, crackHash ^ 0x15, -1, 0);
+            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crack ^ 0x11, 5, -1, 0, 0.76, 0.42);
+            if ((crack & 3) === 0) solid.addCurbDirtSpill3D(cx, cz, sampleGroundY, spillY, crack ^ 0x15, -1, 0);
           }
           if (isType(gx + 1, gy, ['building', 'urban_block', 'ruins'])) {
-            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x23, 5, 1, 0, 0.76, 0.42);
-            if ((crackHash & 3) === 1) solid.addCurbDirtSpill3D(cx, cz, sampleGroundY, spillY, crackHash ^ 0x27, 1, 0);
+            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crack ^ 0x23, 5, 1, 0, 0.76, 0.42);
+            if ((crack & 3) === 1) solid.addCurbDirtSpill3D(cx, cz, sampleGroundY, spillY, crack ^ 0x27, 1, 0);
           }
           if (isType(gx, gy - 1, ['building', 'urban_block', 'ruins'])) {
-            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x37, 5, 0, -1, 0.76, 0.42);
-            if ((crackHash & 3) === 2) solid.addCurbDirtSpill3D(cx, cz, sampleGroundY, spillY, crackHash ^ 0x3b, 0, -1);
+            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crack ^ 0x37, 5, 0, -1, 0.76, 0.42);
+            if ((crack & 3) === 2) solid.addCurbDirtSpill3D(cx, cz, sampleGroundY, spillY, crack ^ 0x3b, 0, -1);
           }
           if (isType(gx, gy + 1, ['building', 'urban_block', 'ruins'])) {
-            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x4b, 5, 0, 1, 0.76, 0.42);
-            if ((crackHash & 3) === 3) solid.addCurbDirtSpill3D(cx, cz, sampleGroundY, spillY, crackHash ^ 0x4f, 0, 1);
+            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crack ^ 0x4b, 5, 0, 1, 0.76, 0.42);
+            if ((crack & 3) === 3) solid.addCurbDirtSpill3D(cx, cz, sampleGroundY, spillY, crack ^ 0x4f, 0, 1);
           }
         }
 
         // Rare dark reflective rainwater puddles on wet asphalt (lowered to +0.030 inside compressed road stack!)
-        const dressHash = (gx * 13 + gy * 17 + rngBase) % 19;
-        if ((gx * 3 + gy * 5) % 4 === 0 && !hasRoadCrater && dressHash !== 11) {
+        if ((gx * 3 + gy * 5) % 4 === 0 && !hasRoadCrater && dress !== 11) {
           const px = cx + (rng() - 0.5) * 0.52;
           const pz = cz + (rng() - 0.5) * 0.44;
           const pyP = sampleGroundY(px, pz) + 0.030;
@@ -12537,33 +12319,33 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           const safeAltSide = horiz && !vert
             ? (!isType(gx, gy - 1, ['building']) ? -1 : !isType(gx, gy + 1, ['building']) ? 1 : 0)
             : (!isType(gx + 1, gy, ['building']) ? 1 : !isType(gx - 1, gy, ['building']) ? -1 : 0);
-          if (dressHash === 1 || dressHash === 9) {
+          if (dress === 1 || dress === 9) {
             const sx = cx + 0.84, sz = cz + 0.78;
-            addRoadSign3D(solid, sx, sampleGroundY(sx, sz), sz, vert ? 0 : Math.PI * 0.5, dressHash === 1 ? 2 : 0, (rng() - 0.5) * 0.16);
-          } else if ((dressHash === 3 || dressHash === 12) && safeCurbSide !== 0) {
+            addRoadSign3D(solid, sx, sampleGroundY(sx, sz), sz, vert ? 0 : Math.PI * 0.5, dress === 1 ? 2 : 0, (rng() - 0.5) * 0.16);
+          } else if ((dress === 3 || dress === 12) && safeCurbSide !== 0) {
             const bx = horiz && !vert ? cx - 0.76 : cx + safeCurbSide * 0.82;
             const bz = horiz && !vert ? cz + safeCurbSide * 0.80 : cz + 0.76;
             addFbsBlock3D(solid, bx, sampleGroundY(bx, bz), bz, (rng() - 0.5) * 0.4);
             const hx = horiz && !vert ? cx - 0.36 : cx + safeCurbSide * 0.80;
             const hz = horiz && !vert ? cz + safeCurbSide * 0.80 : cz + 0.36;
             addCzechHedgehog(solid, hx, sampleGroundY(hx, hz), hz, (rng() - 0.5) * 0.6);
-          } else if ((dressHash === 4 || dressHash === 13 || dressHash === 14) && safeAltSide !== 0) {
+          } else if ((dress === 4 || dress === 13 || dress === 14) && safeAltSide !== 0) {
             // Row of 3 concrete dragon's teeth pyramids flanking non-building tank-approach curb edge
             if (horiz && !vert) {
               solid.addDragonToothRow3D(cx - 0.56, cz + safeAltSide * 0.84, cx + 0.56, cz + safeAltSide * 0.84, sampleGroundY, 3);
             } else {
               solid.addDragonToothRow3D(cx + safeAltSide * 0.84, cz - 0.56, cx + safeAltSide * 0.84, cz + 0.56, sampleGroundY, 3);
             }
-          } else if ((dressHash === 5 || dressHash === 7 || dressHash === 16) && safeCurbSide !== 0) {
-            // Sagging concertina barbed wire on steel stakes (+ flanking rusted hedgehog on dressHash 7) along non-building curb
+          } else if ((dress === 5 || dress === 7 || dress === 16) && safeCurbSide !== 0) {
+            // Sagging concertina barbed wire on steel stakes (+ flanking rusted hedgehog on dress 7) along non-building curb
             if (horiz && !vert) {
               solid.addConcertinaWire3D(cx - 0.52, cz + safeCurbSide * 0.84, cx + 0.52, cz + safeCurbSide * 0.84, sampleGroundY, 5);
-              if (dressHash === 7) addCzechHedgehog(solid, cx + 0.72, sampleGroundY(cx + 0.72, cz + safeCurbSide * 0.80), cz + safeCurbSide * 0.80, 0.35);
+              if (dress === 7) addCzechHedgehog(solid, cx + 0.72, sampleGroundY(cx + 0.72, cz + safeCurbSide * 0.80), cz + safeCurbSide * 0.80, 0.35);
             } else {
               solid.addConcertinaWire3D(cx + safeCurbSide * 0.84, cz - 0.52, cx + safeCurbSide * 0.84, cz + 0.52, sampleGroundY, 5);
-              if (dressHash === 7) addCzechHedgehog(solid, cx + safeCurbSide * 0.80, sampleGroundY(cx + safeCurbSide * 0.80, cz + 0.72), cz + 0.72, -0.35);
+              if (dress === 7) addCzechHedgehog(solid, cx + safeCurbSide * 0.80, sampleGroundY(cx + safeCurbSide * 0.80, cz + 0.72), cz + 0.72, -0.35);
             }
-          } else if ((dressHash === 8 || dressHash === 17) && safeAltSide !== 0) {
+          } else if ((dress === 8 || dress === 17) && safeAltSide !== 0) {
             // Compact reinforced sandbag + FBS concrete curb barricade + spent ammo crate + crushed rubble apron tucked strictly on outer curb
             const cYaw = (horiz && !vert ? 0 : Math.PI * 0.5) + (rng() - 0.5) * 0.20;
             const bcx = horiz && !vert ? cx + 0.54 : cx + safeAltSide * 0.82;
@@ -12571,20 +12353,20 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             solid.addReinforcedBarricade3D(bcx, bcz, sampleGroundY, cYaw);
             const ax = horiz && !vert ? cx + 0.08 : cx + safeAltSide * 0.82;
             const az = horiz && !vert ? cz + safeAltSide * 0.82 : cz + 0.08;
-            solid.addSpentAmmoPos3D(ax, az, sampleGroundY, cYaw, crackHash ^ 0x71);
-            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x7d, 4, horiz && !vert ? 0 : safeAltSide, horiz && !vert ? safeAltSide : 0, 0.68, 0.36);
-          } else if (dressHash === 11) {
+            solid.addSpentAmmoPos3D(ax, az, sampleGroundY, cYaw, crack ^ 0x71);
+            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crack ^ 0x7d, 4, horiz && !vert ? 0 : safeAltSide, horiz && !vert ? safeAltSide : 0, 0.68, 0.36);
+          } else if (dress === 11) {
             // Old mortar blast pit near road shoulder + bent-rebar fractured slab at non-building curb edge + lazy smoke wisp
             const mpx = cx + (horiz && !vert ? 0.18 : 0.42);
             const mpz = cz + (horiz && !vert ? 0.42 : -0.18);
-            solid.addOldMortarPit3D(mpx, mpz, sampleGroundY, crackHash ^ 0x63, true);
+            solid.addOldMortarPit3D(mpx, mpz, sampleGroundY, crack ^ 0x63, true);
             fireAnchors.push({ x: mpx, y: sampleGroundY(mpx, mpz) + 0.10, z: mpz, intensity: 0, smoke: true, isAmbientRuinWisp: true, isCraterCarWisp: true });
             if (nearUrban && safeAltSide !== 0) {
               const rx = horiz && !vert ? cx - 0.72 : cx + safeAltSide * 0.80;
               const rz = horiz && !vert ? cz + safeAltSide * 0.80 : cz - 0.72;
-              solid.addBentRebarSlab3D(rx, rz, sampleGroundY, (rng() - 0.5) * 1.4, crackHash ^ 0x91);
+              solid.addBentRebarSlab3D(rx, rz, sampleGroundY, (rng() - 0.5) * 1.4, crack ^ 0x91);
             }
-          } else if (dressHash === 6 && safeCurbSide !== 0) {
+          } else if (dress === 6 && safeCurbSide !== 0) {
             // Burnt sedan strictly tucked flush & parallel along outer non-building curb (NEVER protruding across road lane!)
             const carYaw = (horiz && !vert ? 0.06 : Math.PI * 0.5 + 0.06);
             const wx = horiz && !vert ? cx + 0.10 : cx + safeCurbSide * 0.88;
@@ -12596,7 +12378,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             if (!stage3BurningCar) {
               stage3BurningCar = { gx, gy, x: wx, y: wyCar, z: wz, yaw: carYaw };
             }
-          } else if (dressHash === 15 && safeCurbSide !== 0) {
+          } else if (dress === 15 && safeCurbSide !== 0) {
             // Burnt APC wreck tucked parallel along outer non-building shoulder (ZERO lane blocking or squad clipping!)
             const apcYaw = (horiz && !vert ? -0.08 : Math.PI * 0.5 - 0.08);
             const mx = horiz && !vert ? cx - 0.08 : cx + safeCurbSide * 0.90;
@@ -12605,26 +12387,32 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             vehicleObstacles.push({ gx, gy, wx: mx, wz: mz, radius: 0.64, halfL: 0.60, halfW: 0.30, yaw: apcYaw });
           }
         }
-      } else if (tType === 'building' || tType === 'urban_block') {
+      } else if (tType === 'building' || tType === 'urban_block' ||
+                 (isBakhmutMain && tType==='ruins' && tile.buildingId)) {
         // Step 1.1 (feat/v1.2-panel-city): On flat urban Bakhmut streets (`Y_STREET_FLAT = 0.076m`), ground all playable buildings
         // flush to street grade `bldgBaseY = 0.0m` so stitched blocks have 100% level roofs/seams and `СРЕЗ` cuts EVERY cell
         // (5F blocks, 2–3F 1x1 sections, and the left 1x1 ТП) synchronously to ~0.45m from street grade without 1.00m podium cubes!
         const isFlatUrbanStreetPlane = Boolean(!isOpenSector && (isBakhmutMain || state.scenarioId === 'bakhmut_polygon'));
         const bldgBaseY = isFlatUrbanStreetPlane ? 0.0 : topY;
         const variant = (gx * 7 + gy * 13 + (tile.variant || 0)) % 4;
-        const isDamaged = Boolean(tile.damaged || tile.hp < (tile.maxHp || 100));
+        const isDamaged = isBakhmutMain ? isBakhmutBattleShell(tile) : Boolean(tile.damaged || tile.hp < (tile.maxHp || 100));
         // One row mesh per original anchor. The four sealed cells share the
         // full and cut buffers of x=17, including their stencil floor plans.
         const bakhmutCellInfo = bakhmutUrbanPlan ? (bakhmutUrbanPlan.cellMap.get(`${gx},${gy}`) || null) : null;
-        if (tile.sealedRubble && bakhmutCellInfo?.cluster.isEastFrontCascade) continue;
-        const isEnterable = tType === 'building';
+        const eastWing = bakhmutCellInfo?.cluster.isEastFrontCascade;
+        if (tile.sealedRubble && eastWing) continue;
+        const battleShell = isBakhmutMain && bakhmutCellInfo?.planRooms &&
+          (isDamaged || (eastWing && bakhmutCellInfo.cluster.anyDamaged));
+        const isEnterable = tType === 'building' || tType === 'ruins';
         const bMb = new MeshBuilder3D();
         const winGlowMb = isEnterable ? new MeshBuilder3D() : null;
         const bFires = [];
         let blockFullH = 2.95;
         const rubbleStart = rubbleBatcher.highVertCount;
         let stitchedBuilt = null;
-        if (bakhmutCellInfo) {
+        if (battleShell) {
+          stitchedBuilt = emitBattleShell(bMb,bakhmutCellInfo);
+        } else if (bakhmutCellInfo) {
           const warmWindowCtx = isEnterable
             ? {
                 list: warmUpperWindows,
@@ -12733,15 +12521,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             emitOchrePlinthWeathering3D(bMb, -plinthOut, bLocR.edgeW + 0.01, bLocR.zMin + 0.03, bLocR.zMax - 0.03, plinthPadY, rbSeed + 79, true);
           }
 
-          // The cold eastern ruin has neutral matte ash at the foot of its walls (`heat = -14` -> 0 blue tint, `coldHot = 0`).
           if (clB.isEastFrontCascade || clB.utility) {
-            for (let i = weatheringStart; i < bMb.data.length; i += 11) {
-              const grey = bMb.data[i + 7] * 0.86;
-              bMb.data[i + 6] = grey;
-              bMb.data[i + 7] = grey;
-              bMb.data[i + 8] = grey;
-              bMb.data[i + 10] = -14;
-            }
+            for (let i=weatheringStart; i<bMb.data.length; i+=11) bMb.data[i+10]=-14;
           }
 
           const stampPlinthBandRubble = () => {
@@ -13012,11 +12793,12 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           isBlockedCourtyard: !isEnterable,
           _bMb: bMb,
           data: null,
-          interiorData: bakhmutCellInfo?.planRooms ? buildFirstFloor(bakhmutCellInfo) : null,
+          interiorData: !battleShell && bakhmutCellInfo?.planRooms ? buildFirstFloor(bakhmutCellInfo) : null,
           cutawayData,
           winGlowData: winGlowMb ? winGlowMb.build() : null
         });
       } else if (tType === 'ruins') {
+        const ruinStart = solid.data.length;
         if (tile.breachedWall) {
           // Step 4: RPG-breached wall/gate opening with clear passable center & grounded rubble apron (0 floating!)
           addBreachedOpening3D(solid, cx, groundY, cz, weather, rng, fireAnchors);
@@ -13030,6 +12812,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             solid.addConcertinaWire3D(cx - 0.74, cz + 0.78, cx + 0.16, cz + 0.82, sampleGroundY, 4);
           }
         }
+        if (isBakhmutMain) finishBakhmutMasonry(solid.data,ruinStart);
       } else if (tType === 'barricade') {
         // Stage 5.15 Node 2.2: Clean urban traversable heavy obstacle — waist-high weathered FBS concrete blocks + rebar slabs + outer hedgehogs (0 street sandbags!)
         const barSeed = (gx * 17 + gy * 29 + rngBase) >>> 0;
@@ -13655,18 +13438,21 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     const b = buildings[bi];
     if (b && b._bMb) {
       b.data = b._bMb.build();
+      if (isBakhmutMain) finishBakhmutMasonry(b.data);
       delete b._bMb;
     }
   }
 
-    return {
+  const instancedRubble = rubbleBatcher.build();
+  if (isBakhmutMain && instancedRubble.data) finishBakhmutMasonry(instancedRubble.data);
+  return {
     solid: solid.build(),
     streetWires: streetWiresMb.build(),
     snowRim: snowRim.build(),
     water: water.build(),
     foliage: foliage.build(),
     steppeGrid: steppeGrid.build(),
-    instancedRubble: rubbleBatcher.build(),
+    instancedRubble,
     sampleGroundY,
     buildings,
     canopyObstacles,
@@ -14063,7 +13849,7 @@ export function buildAmbushApproachHatchStrip(cx, topY, cz, faceDx, faceDz, span
 // One view-only plan per grid. Rebuild it with the stitched shells after damage.
 // All coordinates are world metres, including the shared east-ruin row meshes.
 const roomPlans = new WeakMap();
-const OUTER_WALL = .18, HALF_PARTITION = .07;
+const OUTER_WALL = .25, HALF_PARTITION = .08;
 export const ROOM_FLOOR_Y = .32;
 const roomSides = [['W',-1,0], ['E',1,0], ['N',0,-1], ['S',0,1]];
 
@@ -14084,6 +13870,7 @@ function registerRoomPlans(state, plan) {
     const z1 = info.connS ? cz+1 : east ? cz+.56 : cz+bounds.edgeS;
     const room = {
       gx, gy, x0, x1, z0, z1, floorY:ROOM_FLOOR_Y,
+      destroyed:state.grid[gy][gx].type==='ruins' || !!state.grid[gy][gx].destroyed,
       minX:x0+(info.connW ? HALF_PARTITION : OUTER_WALL),
       maxX:x1-(info.connE ? HALF_PARTITION : OUTER_WALL),
       minZ:z0+(info.connN ? HALF_PARTITION : OUTER_WALL),
@@ -14125,11 +13912,13 @@ function registerRoomPlans(state, plan) {
         if (alongX && info.connW) lo = r.x0;
         if (alongX && info.connE) hi = r.x1;
         if (canTraverseCellEdge(state,gx,gy,gx+dx,gy+dz)) {
-          // On the shallow panel bays leave a longer return at the central
-          // spine. The short jamb still meets the inside of the facade.
-          const shift = info.connS && !info.connN ? -.105 : info.connN && !info.connS ? .105 : 0;
-          const u = alongX ? (r.cx+other.cx)/2 : (r.cz+other.cz)/2 + shift;
-          const door = {wx:alongX ? u : face, wz:alongX ? face : u, width:alongX ? 1.02 : .97, exterior:false};
+          // Alternate the corridor ends against the transverse walls. Keeping
+          // a continuous jamb on one side avoids isolated four-way stubs.
+          const span=hi-lo, width=Math.min(.64,span*.47);
+          const atStart=alongX ? (gy+gx)%2===0 : gx%2===0;
+          const inset=alongX && span>1.12 ? .28 : 0;
+          const u=atStart ? lo+width/2+inset : hi-width/2-inset;
+          const door = {wx:alongX ? u : face, wz:alongX ? face : u, width, exterior:false};
           r.doors[side] = other.doors[dx ? 'W' : 'N'] = door;
           gaps.push(door);
         }
@@ -14146,6 +13935,17 @@ function registerRoomPlans(state, plan) {
           if (u+opening.width/2 > lo && u-opening.width/2 < hi) gaps.push(opening);
         }
       }
+      // Accessible breaches must keep a walk-through opening even after
+      // the simulation retires the original portal on a ruins tile.
+      if (!gaps.length && r.destroyed && (joined || (side==='S' && !info.connS))) {
+        const u=(lo+hi)/2;
+        const width=Math.min(.65,(hi-lo)*.46);
+        const opening={wx:alongX ? (joined ? lo+width/2 : u) : axis,
+          wz:alongX ? axis : (joined ? lo+width/2 : u),width,exterior:!joined};
+        gaps.push(opening);
+        r.doors[side]=opening;
+      }
+      if (gaps.length>1) gaps.sort((a,b)=>alongX ? a.wx-b.wx : a.wz-b.wz);
       r.walls.push({side, alongX, axis, depth, lo, hi, gaps, exterior:!joined});
     }
   }
@@ -14166,8 +13966,8 @@ function roomSoldierSlot3D(r, index) {
   const dx = [.23,-.23,.23,-.23,0][index] || 0;
   const dz = [-.17,-.20,.20,.17,0][index] || 0;
   return {
-    wx:Math.max(r.minX+.39,Math.min(r.maxX-.39,r.cx+dx)),
-    wz:Math.max(r.minZ+.39,Math.min(r.maxZ-.39,r.cz+dz+.045))
+    wx:Math.max(r.minX+.25,Math.min(r.maxX-.25,r.cx+dx)),
+    wz:Math.max(r.minZ+.25,Math.min(r.maxZ-.25,r.cz+dz+.045))
   };
 }
 
@@ -14181,7 +13981,7 @@ function buildFirstFloor(info) {
   const reveal=[.269,.247,.214], head=[.135,.126,.112];
   for (const r of info.planRooms) {
     const l=r.x0-ox, h=r.x1-ox, n=r.z0-oz, s=r.z1-oz;
-    mb.addQuad([l,y,n],[l,y,s],[h,y,s],[h,y,n],[.17,.163,.15],0,-25);
+    mb.addQuad([l,y,n],[l,y,s],[h,y,s],[h,y,n],FLOOR_TONE,0,-25);
     for (const {alongX,axis,depth,lo,hi,gaps,exterior} of r.walls) {
       if (hi<=lo) continue;
       const p=(u,v,w)=>alongX ? [u-ox,v,axis+w-oz] : [axis-w-ox,v,u-oz];
@@ -14206,7 +14006,15 @@ function buildFirstFloor(info) {
           faces(a,b,y+.92,top,plaster);
         } else faces(a,b,y,top,concrete);
       };
-      horizontal(lo,hi,top,reveal,true);
+      horizontal(lo,hi,top,CUT_CAP,true);
+      // Short ends of a run must remain visible from the adjacent room.
+      const capEnd=(u,edge)=>{
+        const opening=gaps.find(g=>Math.abs((alongX?g.wx:g.wz)-u)<g.width/2);
+        const bottom=opening ? y+2.06 : y;
+        quad(p(u,bottom,edge),p(u,bottom,-edge),p(u,top,-edge),p(u,top,edge),reveal);
+      };
+      capEnd(lo,-d);
+      capEnd(hi,d);
       let start=lo;
       const opening=(a,b,bottom,end)=>{
         a=Math.max(start,a);
@@ -14236,44 +14044,139 @@ function buildFirstFloor(info) {
   return mb.build();
 }
 
-// The exposed cut has a real deck below the wall caps. Tag -25 uses the
-// existing unlit grain material. Keep -30 on the deck for the hover outline,
-// with constant distances in the open-floor region of the plan shader.
+// The deck and closed wall solids share exactly the same boundaries in both
+// LODs. Adjacent rooms own one partition, even across a shared row buffer.
+const FLOOR_TONE = [.16,.141,.12];
+const CUT_CAP = [.233,.205,.173];
+function wallRuns(w, emit) {
+  let start = w.lo;
+  for (const opening of w.gaps) {
+    const c = w.alongX ? opening.wx : opening.wz;
+    const a = Math.max(start,c-opening.width/2), b = Math.min(w.hi,c+opening.width/2);
+    if (b<=a) continue;
+    if (a>start+.001) emit(start,a);
+    start = b;
+  }
+  if (w.hi>start+.001) emit(start,w.hi);
+}
+
+function addWallSolid(mb, alongX, axis, a, b, depth, bottom, top, color, cap=CUT_CAP) {
+  const u=(a+b)/2;
+  const first=mb.data.length;
+  mb.addBox(alongX ? u : axis, (bottom+top)/2, alongX ? axis : u,
+    alongX ? b-a : depth, top-bottom, alongX ? depth : b-a, color,
+    {topCol:cap, heat:top<=.45 ? -25 : -17, spec:.04});
+  // Bake a dark contact strip by interpolating from the bottom corners.
+  // Leave the top cap uniform across both of its triangles.
+  for(let i=first;i<mb.data.length;i+=11) {
+    if (mb.data[i+1]>bottom+.001) continue;
+    for(let c=6;c<=8;c++) mb.data[i+c]*=top<=.45 ? .36 : .51;
+  }
+}
+
 function emitRoomCutaway(mb, info) {
-  const ox = (info.gx+.5)*TILE_WORLD_SIZE, oz = (info.gy+.5)*TILE_WORLD_SIZE;
-  const y = ROOM_FLOOR_Y, top = .45;
-  const floor = [3,3.4,3], concrete = [.135,.129,.119], sill = [.149,.143,.134];
+  const ox=(info.gx+.5)*TILE_WORLD_SIZE, oz=(info.gy+.5)*TILE_WORLD_SIZE;
+  const y=ROOM_FLOOR_Y;
   for (const r of info.planRooms) {
-    const l = r.x0-ox, h = r.x1-ox, n = r.z0-oz, s = r.z1-oz;
-    mb.addQuad([l,y,n],[l,y,s],[h,y,s],[h,y,n],floor,3.4,-30);
-    for (const {alongX,axis,depth,lo,hi,gaps,exterior} of r.walls) {
-      const cap = exterior ? [.202,.194,.18] : [.208,.20,.186];
-      const segment = (a,b,threshold=false) => {
-        if (b-a < .001) return;
-        const u = (a+b)/2, span = b-a;
-        const bottom = exterior ? 0 : y, end = threshold ? y+.006 : top;
-        mb.addBox((alongX ? u : axis)-ox, (bottom+end)/2, (alongX ? axis : u)-oz,
-          alongX ? span : depth, end-bottom, alongX ? depth : span, concrete,
-          {topCol:threshold ? sill : cap, noBottom:true, spec:0, heat:-25});
-      };
-      let start = lo;
-      for (const opening of gaps) {
-        const c = alongX ? opening.wx : opening.wz;
-        const a = Math.max(start,c-opening.width/2), b = Math.min(hi,c+opening.width/2);
-        segment(start,a);
-        if (exterior) segment(a,b,true);
-        else {
-          const x = (alongX ? (a+b)/2 : axis)-ox, z = (alongX ? axis : (a+b)/2)-oz;
-          const dx = alongX ? (b-a)/2 : depth/2, dz = alongX ? depth/2 : (b-a)/2;
-          const h = y+.003;
-          mb.addQuad([x-dx,h,z-dz],[x-dx,h,z+dz],[x+dx,h,z+dz],[x+dx,h,z-dz],sill,0,-25);
-        }
-        start = b;
-      }
-      segment(start,hi);
+    const l=r.x0-ox, h=r.x1-ox, n=r.z0-oz, s=r.z1-oz;
+    mb.addQuad([l,y,n],[l,y,s],[h,y,s],[h,y,n],FLOOR_TONE,0,-25);
+    for (const w of r.walls) {
+      const origin=w.alongX ? ox : oz, axis=w.axis-(w.alongX ? oz : ox);
+      wallRuns(w,(a,b)=>addWallSolid(mb,w.alongX,axis,a-origin,b-origin,w.depth,
+        w.exterior ? -.02 : y-.01,.45,archSootMid));
     }
   }
   return mb.build();
+}
+
+// A hit removes the upper storeys of the affected bay only. Keep both the
+// original door clearances and a clear central area for the squad.
+function emitBattleShell(mb, info) {
+  const ox=(info.gx+.5)*TILE_WORLD_SIZE, oz=(info.gy+.5)*TILE_WORLD_SIZE;
+  const y=ROOM_FLOOR_Y;
+  let fullHeight=y;
+  for (const r of info.planRooms) {
+    const seed=r.gx*79+r.gy*137;
+    const l=r.x0-ox, h=r.x1-ox, n=r.z0-oz, s=r.z1-oz;
+    mb.addBox((l+h)/2,(y-.025)/2,(n+s)/2,h-l,y+.025,s-n,archSootMid,
+      {topCol:FLOOR_TONE,heat:-25});
+    for (const w of r.walls) {
+      const {alongX,depth,exterior,side}=w;
+      const origin=alongX ? ox : oz, axis=w.axis-(alongX ? oz : ox);
+      const sign=side==='N' || side==='W' ? -1 : 1;
+      const salt=seed+side.charCodeAt(0);
+      wallRuns(w,(lo,hi)=>{
+        const count=Math.max(1,Math.round((hi-lo)/(exterior ? .34 : .72)));
+        for (let j=0;j<count;j++) {
+          const a=lo-origin+(hi-lo)*j/count, b=lo-origin+(hi-lo)*(j+1)/count;
+          const k=breachHash01(salt,j,Math.round(lo*100));
+          const height=exterior ? (r.destroyed ? .96+.65*k : 1.20+.46*k) : .35+.26*k;
+          const top=y+height;
+          fullHeight=Math.max(fullHeight,top);
+          addWallSolid(mb,alongX,axis,a,b,depth,y-.012,top,
+            exterior ? shadeCol(archConcMid,.80+.24*k) : archConcWall,
+            shadeCol(CUT_CAP,.89+.17*k));
+          if (!exterior) continue;
+          // An inset break in the cladding reveals the sand-coloured core.
+          const face=axis+sign*(depth/2+.009);
+          const finish=shadeCol(panelConcrete1464(salt*73+j),.86+.15*k);
+          if(b-a>.024) {
+            addWallSolid(mb,alongX,face,a+.005,b-.005,.022,y+.025,top-.075-.15*k,finish,archFloorEdge);
+            if(k>.56) emitBreachRebarRod3D(mb,alongX?a+.04:axis,top-.035,alongX?axis:a+.04,
+              alongX?.3:0,1,alongX?0:.3,.085,-.034,.052);
+          }
+          // Restrict loose chips to the foot of the wall, away from boots.
+          const inner=axis-sign*depth/2;
+          const pieces=Math.floor(7*breachHash01(seed,j,salt))+1;
+          for (let i=0;i<pieces && b-a>.12;i++) {
+            const pick=n=>breachHash01(salt,j*43+i,n);
+            const u=a+(b-a)*(.1+.8*pick(21));
+            const bed=inner-sign*(.005+.102*pick(22));
+            const x=alongX ? u : bed, z=alongX ? bed : u;
+            const size=.021+.092*pick(23), yaw=6.28*pick(24);
+            const tip=[x+size*(pick(29)-.5),y+size*(.35+.67*pick(26)),z];
+            const stone=pick(25)<.29 ? archSootMid : archFloorEdge;
+            const point=n=>[x+Math.cos(yaw+n*Math.PI/2)*size,y-.007,z+Math.sin(yaw+n*Math.PI/2)*size*.8];
+            for(let f=0;f<4;f++) mb.addTri(point(f+1),point(f),tip,shadeCol(stone,.51+.54*pick(f)),.045,-17);
+          }
+        }
+      });
+    }
+  }
+  const r=info.planRooms[0], last=info.planRooms.at(-1);
+  return {fullHeight,floors:1,facadeSpec:{
+    battleShell:true, clusterId:info.cluster.id, h:fullHeight, floors:1,
+    w:last.x1-r.x0,d:r.z1-r.z0,cxOff:(r.x0+last.x1)/2-ox,czOff:(r.z0+r.z1)/2-oz,
+    extW:!info.connW,extE:!info.connE,extN:!info.connN,extS:!info.connS,
+    multiCellRuinAnchor:info.planRooms.length>1,mainBarRect:info.cluster.mainBarRect
+  }};
+}
+
+// Non-playable perimeter buildings have no grid portals. Their cut LOD has a
+// continuous corridor, transverse party walls and opposed doorways.
+export function addOutskirtsRooms3D(mb,x0,x1,z0,z1,joins={}) {
+  const y=ROOM_FLOOR_Y, d=OUTER_WALL, w=x1-x0, h=z1-z0;
+  mb.addBox((x0+x1)/2,(y-.42)/2,(z0+z1)/2,w,y+.42,h,archSootMid,
+    {topCol:FLOOR_TONE,heat:-25,noBottom:true});
+  const run=(alongX,axis,a,b,depth=d)=>{
+    if (b-a>.001) addWallSolid(mb,alongX,axis,a,b,depth,y-.01,.45,archSootMid);
+  };
+  run(true,z0+d/2,x0,x1);
+  run(true,z1-d/2,x0,x1);
+  if (!joins.joinW) run(false,x0+d/2,z0+d,z1-d);
+  if (!joins.joinE) run(false,x1-d/2,z0+d,z1-d);
+  if (Math.min(w,h)<2) return;
+  const alongX=w>=h, mid=alongX ? (z0+z1)/2 : (x0+x1)/2;
+  const a=(alongX ? x0 : z0)+d, b=(alongX ? x1 : z1)-d;
+  const count=Math.max(1,Math.round((b-a)/2.25)), span=(b-a)/count;
+  for(let i=0;i<count;i++) {
+    const start=a+i*span, end=start+span, door=(start+end)/2;
+    run(alongX,mid,start,door-.4,.16);
+    run(alongX,mid,door+.4,end,.16);
+    if (i===0) continue;
+    run(!alongX,start,(alongX ? z0 : x0)+d,mid-.08,.16);
+    run(!alongX,start,mid+.08,(alongX ? z1 : x1)-d,.16);
+  }
 }
 
 // The cap interpolates distances to exterior edges in the existing RGB/spec
@@ -15217,6 +15120,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
 
   const skylineLots = [];
   const emitHorizonBlock = (x,z,w,d,seed,street=false) => {
+    const shellStart = cutFullMb.data.length;
     // Keep panel joints vertical and in phase with balcony stacks, including
     // on the third row. Haze is distance based in the existing city material.
     const floors=5, floorH=PANEL_STEP, h=5*floorH;
@@ -15260,10 +15164,12 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     cutFullMb.pushVertex(...r0, 0, 1, 0, roof, 1.0, -21.0);
     cutFullMb.pushVertex(...r2, 0, 1, 0, roof, 1.0, -21.0);
     cutFullMb.pushVertex(...r3, 0, 1, 0, roof, 1.0, -21.0);
+    finishBakhmutMasonry(cutFullMb.data,shellStart);
   };
 
   // Intact five-storey courts facing the NW street and the east parking lot.
   const emitOutskirtsCourt1464 = (cx, cz, w, d, seed) => {
+    const shellStart = cutFullMb.data.length;
     const gy = sampleSoilHeight(cx, cz);
     const x0 = cx - w * 0.5, x1 = cx + w * 0.5, z0 = cz - d * 0.5, z1 = cz + d * 0.5;
     const plTop = 0.50, bodyH = PANEL_WALL_H, parH = 0.16;
@@ -15271,8 +15177,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const step = (bodyH - plTop - PANEL_ATTIC_H) / 5;
     const plinthC=[.168,.162,.15], tarBase=[.062,.070,.082], tarRoll=[.080,.088,.100];
     const parSide = [0.194, 0.206, 0.218], parTop = [0.238, 0.250, 0.262], ventDark = [0.102, 0.110, 0.120];
-    addFloorPlanCap3D(cutPlinthMb, x0, x1, z0, z1, {});
-    cutPlinthMb.addBox(cx, ((gy - 0.40) + 0.44) * 0.5, cz, w, 0.44 - (gy - 0.40), d, plinthC, { topCol: tarBase, noBottom: true, spec: 0.05, heat: -14 });
+    addOutskirtsRooms3D(cutPlinthMb,x0,x1,z0,z1);
     emitCourtFacades3D(cutFullMb, x0, x1, z0, z1, gy+plTop, step, yRoof, seed);
     // 4-side roof parapet, dark tar ruberoid deck, roll seams & concrete vent blocks
     cutFullMb.addQuad([x0 + 0.05, yRoof + 0.002, z1 - 0.05], [x1 - 0.05, yRoof + 0.002, z1 - 0.05], [x1 - 0.05, yRoof + 0.002, z0 + 0.05], [x0 + 0.05, yRoof + 0.002, z0 + 0.05], tarBase, 0.04, -14);
@@ -15285,6 +15190,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     cutFullMb.addBox(x1 - rim * 0.5, yRoof + parH * 0.5, cz, rim, parH, d - rim * 2, parSide, { topCol: parTop, noBottom: true, heat: -14 });
     cutFullMb.addBox(cx - w * 0.18, yRoof + 0.26, cz, 0.66, 0.52, 0.52, parSide, { topCol: ventDark, noBottom: true, heat: -14 });
     cutFullMb.addBox(cx + w * 0.22, yRoof + 0.22, cz + 0.25, 0.44, 0.44, 0.38, parSide, { topCol: ventDark, noBottom: true, heat: -14 });
+    finishBakhmutMasonry(cutFullMb.data,shellStart);
   };
 
   const emitSkyline = () => {

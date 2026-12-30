@@ -1,3 +1,4 @@
+import { isBakhmutBattleShell } from './engine3d/terrain3dMeshes.js';
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
@@ -4363,6 +4364,7 @@ export class UIManager {
         if (!row) continue;
         for (let gx = 0; gx < gw; gx++) {
           const tp = row[gx]?.type;
+          if (state.scenarioId==='bakhmut' && isBakhmutBattleShell(row[gx])) bldgHash ^= Math.imul(gy*gw+gx+1, 16777619);
           if (tp === 'building' || tp === 'urban_block') bldgHash = (bldgHash + (gx + 1) * 31 + (gy + 1) * 17) | 0;
           else if (tp === 'ruins') bldgHash = (bldgHash + (gx + 3) * 13 + (gy + 5) * 7) | 0;
         }
@@ -4636,22 +4638,23 @@ export class UIManager {
           crater(wxToX(c.x),wzToY(c.z),Math.max(2,c.rad*cellSize/2),markEarth);
         }
 
-        // Helper for destroyed/ruined building footprint (#2A2927..#383633 dark ash rubble)
+        // Sunlit panel chips above recessed ash and charred floor pockets.
         const drawRuinBlock = (wx0, wz0, wx1, wz1) => {
           const rx = wxToX(wx0), ry = wzToY(wz0);
           const rw = Math.max(2, wxToX(wx1) - rx), rh = Math.max(2, wzToY(wz1) - ry);
-          bctx.fillStyle = 'rgba(5, 7, 7, 0.66)';
+          bctx.fillStyle = isBakhmut ? 'rgba(19,14,10,.74)' : 'rgba(5,7,7,.66)';
           bctx.fillRect(rx + 2.2, ry + 2.2, rw, rh);
-          bctx.fillStyle = '#31302D';
+          bctx.fillStyle = isBakhmut ? '#4B4034' : '#31302D';
           bctx.fillRect(rx, ry, rw, rh);
-          bctx.strokeStyle = '#42403C';
+          bctx.strokeStyle = isBakhmut ? '#8D7659' : '#42403C';
           bctx.lineWidth = 0.85;
           bctx.strokeRect(rx + 0.4, ry + 0.4, Math.max(1, rw - 0.8), Math.max(1, rh - 0.8));
           for (let sy = ry + 1.5; sy < ry + rh - 1.8; sy += 3.2) {
             for (let sx = rx + 1.5; sx < rx + rw - 1.8; sx += 3.2) {
               const h = hash2(sx * 13, sy * 17);
-              line(sx+.4,sy+.8,sx+2,sy+h*2,2.3,'#121410');
-              line(sx,sy,sx+h*2.6,sy+h*2-1,1.5,h>.55 ? '#898475' : '#534F43');
+              line(sx+.4,sy+.8,sx+2,sy+h*2,2.3,isBakhmut ? '#241D17' : '#121410');
+              line(sx,sy,sx+h*2.6,sy+h*2-1,1.5,
+                isBakhmut ? (h>.55 ? '#AC916D' : '#77624B') : (h>.55 ? '#898475' : '#534F43'));
             }
           }
         };
@@ -4662,14 +4665,14 @@ export class UIManager {
         const seen = new Uint8Array(gw * gh);
         const isEastBakhmutRuinCell = (gx, gy) => isBakhmut && gx >= 15 && (gy === 5 || gy === 6 || gy === 8 || gy === 9);
         const isIntactBldg = (gx, gy) => {
-          if (isEastBakhmutRuinCell(gx, gy)) return false;
+          if (isEastBakhmutRuinCell(gx, gy) || (isBakhmut && isBakhmutBattleShell(state.grid[gy]?.[gx]))) return false;
           const tp = state.grid[gy]?.[gx]?.type;
           return tp === 'building' || tp === 'urban_block';
         };
         for (let gy = 0; gy < gh; gy++) {
           for (let gx = 0; gx < gw; gx++) {
             const tp = state.grid[gy]?.[gx]?.type;
-            if (tp === 'ruins' && !isEastBakhmutRuinCell(gx, gy)) {
+            if ((tp === 'ruins' || (isBakhmut && isBakhmutBattleShell(state.grid[gy][gx]))) && !isEastBakhmutRuinCell(gx, gy)) {
               ruinBlocks.push([gx * 2, gy * 2, (gx + 1) * 2, (gy + 1) * 2]);
               continue;
             }
@@ -4687,7 +4690,7 @@ export class UIManager {
               for (let tx = gx; tx <= xMax; tx++) seen[ty * gw + tx] = 1;
             }
             let damageRects = null;
-            if (isBakhmut && gx === 0 && gy === 8) {
+            if (isBakhmut && gx === 1 && gy === 8 && xMax===5 && yMax===9) {
               damageRects = [[8.6, 16.0, 12.0, 20.0]];
             }
             roofBlocks.push({ wx0: gx * 2, wz0: gy * 2, wx1: (xMax + 1) * 2, wz1: (yMax + 1) * 2, damageRects, muted: false });
@@ -4727,15 +4730,15 @@ export class UIManager {
           const rx = wxToX(b.wx0), ry = wzToY(b.wz0);
           const rw = Math.max(3, wxToX(b.wx1) - rx), rh = Math.max(3, wzToY(b.wz1) - ry);
           const roof=bctx.createLinearGradient(rx,ry,rx+rw,ry+rh);
-          roof.addColorStop(0,b.muted ? '#595C55' : '#6B6E65');
-          roof.addColorStop(1,b.muted ? '#40433D' : '#565952');
+          roof.addColorStop(0,isBakhmut ? (b.muted ? '#685B4A' : '#80705B') : (b.muted ? '#595C55' : '#6B6E65'));
+          roof.addColorStop(1,isBakhmut ? (b.muted ? '#483F35' : '#5D5144') : (b.muted ? '#40433D' : '#565952'));
           bctx.fillStyle=roof;
           bctx.fillRect(rx,ry,rw,rh);
           for (let y=ry+3; y<ry+rh-1; y+=4) {
             line(rx+1,y,rx+rw-1,y,.6,'rgba(23,23,20,.42)');
             line(rx+1,y+.7,rx+rw-1,y+.7,.5,'rgba(225,221,200,.27)');
           }
-          bctx.strokeStyle=b.muted ? '#696C63' : '#989B8D';
+          bctx.strokeStyle=isBakhmut ? (b.muted ? '#857156' : '#AB9573') : (b.muted ? '#696C63' : '#989B8D');
           bctx.lineWidth = 0.95;
           bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
 

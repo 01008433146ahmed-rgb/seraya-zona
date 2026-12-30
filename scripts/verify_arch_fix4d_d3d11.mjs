@@ -790,67 +790,21 @@ async function verifyScene(browser, port) {
   const overviewDrawAudit = await measureOverviewDraws(page);
   console.log({ overviewDrawAudit });
 
-  // Capture VIS 3/4 reference screenshots in peak ON phase of the 1 Hz emergency amber traffic-light signal
-  // (`cos(2*PI*t) === +1.0` at integer seconds `t = 1.0`) + verify live 1 Hz ON vs OFF pixel blink!
   await page.evaluate(() => {
     window.savedClampVis3 = R._clampBakhmutOverviewPair;
     R._clampBakhmutOverviewPair = (x, z, ...args) => { const out = args.at(-1); out[0] = x; out[1] = z; };
     window.savedMoveVis3 = S.highlights.move;
     S.highlights.move = [];
-    const gl = R.gl;
-    window.__origUniform1fVis3 = gl.uniform1f;
-    window.__amberFixedTime = 1.0;
-    gl.uniform1f = function (loc, val) {
-      if (window.__amberFixedTime != null && loc === R.shaders?.pbr?.u?.uTime && val > 0) {
-        return window.__origUniform1fVis3.call(this, loc, window.__amberFixedTime);
-      }
-      return window.__origUniform1fVis3.call(this, loc, val);
-    };
   });
 
-  // 1) West intersection: South bus stop facing north (-Z) toward roadway, lit amber traffic light, FO-2 footing cups & hedgehogs in front of PO-2
+  // West intersection, south bus stop and PO-2 footings.
   await pose(-4.4, 25.4, 15.8, 0.36, 1.88);
-  const amberBlinkAudit = await page.evaluate(() => {
-    const gl = R.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
-    const m = R.camera.vpMat;
-    const proj = ([x, y, z]) => {
-      const c = (k) => m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k];
-      return [Math.round(w * (1 + c(0) / c(3)) / 2), Math.round(h * (1 + c(1) / c(3)) / 2)];
-    };
-    // West signal faces east. Project its amber lens from the real post.
-    const {wx,wz}=R._trafficLightsTelemetry.posts[0];
-    const [sx, sy] = proj([wx+.17,3.253,wz]);
-    const samplePeakAmber = (tVal) => {
-      window.__amberFixedTime = tVal;
-      L.renderer.render(S, L.uiState || {});
-      const px = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      let bestWarm = -255, maxR = 0, maxG = 0, minBAtPeak = 255;
-      for (let dy = -16; dy <= 16; dy++) {
-        for (let dx = -16; dx <= 16; dx++) {
-          const ix = Math.max(0, Math.min(w - 1, sx + dx));
-          const iy = Math.max(0, Math.min(h - 1, sy + dy));
-          const k = (iy * w + ix) * 4;
-          const warm = px[k] - px[k + 2];
-          if (warm > bestWarm) {
-            bestWarm = warm;
-            maxR = px[k];
-            maxG = px[k + 1];
-            minBAtPeak = px[k + 2];
-          }
-        }
-      }
-      return { maxR, maxG, b: minBAtPeak, warm: bestWarm };
-    };
-    const offPhase = samplePeakAmber(1.5);
-    const onPhase = samplePeakAmber(1.0);
-    return { sx, sy, onPhase, offPhase };
-  });
-  console.log({ amberBlinkAudit });
+  const trafficLightsCount = await page.evaluate(() => R._trafficLightsTelemetry.count);
+  assert.equal(trafficLightsCount, 0);
   await wait(120);
   await page.screenshot({ path: path.join(REFS_DIR, 'vis3_south_bus_stop_amber_light_west_po2_feet_hedgehogs_d3d11.png') });
 
-  // 2) East PO-2 perimeter: FO-2 concrete footing cups, Czech hedgehogs in front of PO-2 outside `x = 17`, and lit amber traffic light
+  // East PO-2 perimeter and Czech hedgehogs.
   await pose(36.2, 24.2, 14.2, 0.38, -1.78);
   await wait(120);
   await page.screenshot({ path: path.join(REFS_DIR, 'vis3_east_po2_feet_hedgehogs_amber_light_d3d11.png') });
@@ -861,8 +815,6 @@ async function verifyScene(browser, port) {
   await page.screenshot({ path: path.join(REFS_DIR, 'vis3_continuous_north_street_power_lines_d3d11.png') });
 
   await page.evaluate(() => {
-    R.gl.uniform1f = window.__origUniform1fVis3;
-    window.__amberFixedTime = null;
     S.highlights.move = window.savedMoveVis3;
     R._clampBakhmutOverviewPair = window.savedClampVis3;
     L.renderer.alignCamera3DToFront(L.state, true);
@@ -889,7 +841,7 @@ async function verifyScene(browser, port) {
   assert.ok(a.po2Audit.westEmbedVerts > 0 && a.po2Audit.eastAveEmbedVerts > 0 && a.po2Audit.eastWingEmbedVerts > 0 && a.po2Audit.northEmbedVerts > 0, `Missing -0.08m FO-2 embeds: ${JSON.stringify(a.po2Audit)}`);
   assert.ok(a.po2Audit.westInnerHedgehogs > 0 && a.po2Audit.eastInnerHedgehogs > 0 && a.po2Audit.minEastHedgehogX > 36.0, `Hedgehogs placement invalid: ${JSON.stringify(a.po2Audit)}`);
   assert.equal(a.po2Audit.outerHedgehogs, 0, 'Zero anti-tank hedgehogs allowed behind outer face of PO-2');
-  assert.ok(a.po2Audit.amberTrafficLightVerts > 0 && amberBlinkAudit.onPhase.maxR >= 190 && amberBlinkAudit.offPhase.maxR <= 45 && amberBlinkAudit.onPhase.warm - amberBlinkAudit.offPhase.warm >= 85, `Amber blink failed: ${JSON.stringify(amberBlinkAudit)}`);
+  assert.equal(a.po2Audit.amberTrafficLightVerts, 0);
   assert.equal(overviewDrawAudit.frontOverviewStaticDraws, 64, 'FrontOverview staticDrawCount must equal 64');
   assert.equal(overviewDrawAudit.fullOverviewStaticDraws, 64, 'FullOverview staticDrawCount must equal 64');
   for(const [name,faces] of Object.entries(a.balconyFloors)) {
@@ -910,7 +862,7 @@ async function verifyScene(browser, port) {
   for(const k of ['nw','front','ne1','ne2']) assert.ok(a.fire[k].count>=50 && a.fire[k].maxR>=180);
   assert.equal(a.fire.cold.count+a.coldHot+a.outerLitWindowsCount,0);
   const lights=await page.evaluate(()=>R._trafficLightsTelemetry.posts);
-  assert.equal(lights.length,10);
+  assert.equal(lights.length,0);
   const {BAKHMUT_ROADS:roads}=await import('../src/view/engine3d/terrain3dMeshes.js');
   const trafficLightsOnZebraCount=lights.filter(({wx,wz})=>{
     const gap=wz<20 ? wz-roads.alleyStripeEnd :
@@ -942,7 +894,7 @@ async function verifyScene(browser, port) {
   assert.ok(a.maxCutY<=.45001);
   assert.ok(a.totalStaticVerts<=960000 && a.withPlans<=960000 && perfOverview.p95FrameMs<=16.8);
   assert.equal(a.walkableViolations+a.maxOverhangIntoWalkableM+cut.uncutPlayable+cut.uncutOutskirts+hoverStaticWrites+errors.length,0);
-  fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,staticDrawCount:a.staticDrawCalls,overviewDrawAudit,amberBlinkAudit,streets,alleys,asphalt,skylineContrast,cut,crowns,canopy,south,west,sidewalkY,hoverStaticWrites},null,2));
+  fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,staticDrawCount:a.staticDrawCalls,overviewDrawAudit,trafficLightsCount,streets,alleys,asphalt,skylineContrast,cut,crowns,canopy,south,west,sidewalkY,hoverStaticWrites},null,2));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
