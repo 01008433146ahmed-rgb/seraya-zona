@@ -11,8 +11,8 @@
 // - Shared geometries & InstancedMesh for low VRAM / geometry count.
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=83a7cc5e61e8';
-import { registerUnit } from './registry.js?v=83a7cc5e61e8';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=7cae110824f7';
+import { registerUnit } from './registry.js?v=7cae110824f7';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -23,7 +23,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=83a7cc5e61e8';
+} from '../scene/geomUtils.js?v=7cae110824f7';
 
 export function createTankUnit(materials, ctx) {
   const group = new THREE.Group();

@@ -8,16 +8,16 @@
 //     the Supply Truck is NEVER sent to burn in the center of Bakhmut!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { UNIT_TYPES, TERRAIN, getUnitType } from '../core/config.js?v=83a7cc5e61e8';
-import { getAliveUnits, getTile, getUnitAt, getUnitById, isInBounds } from '../core/state.js?v=83a7cc5e61e8';
-import { MapEngine } from '../core/map.js?v=83a7cc5e61e8';
-import { CombatSystem } from '../core/combat.js?v=83a7cc5e61e8';
+import { UNIT_TYPES, TERRAIN, getUnitType } from '../core/config.js?v=7cae110824f7';
+import { getAliveUnits, getTile, getUnitAt, getUnitById, isInBounds } from '../core/state.js?v=7cae110824f7';
+import { MapEngine } from '../core/map.js?v=7cae110824f7';
+import { CombatSystem } from '../core/combat.js?v=7cae110824f7';
 import {
   isSquadFreshFullAp,
   sortSquadsByTacticalPriority,
   getSquadTurnPriorityRank,
   shouldSkipSupplyTruckInQueue
-} from '../ui/tacticalDirector.js?v=83a7cc5e61e8';
+} from '../ui/tacticalDirector.js?v=7cae110824f7';
 
 export const REAR_ECHELON_TYPES = Object.freeze(
   new Set(['supply_truck', 'ew', 'rer_station', 'hq_bunker'])

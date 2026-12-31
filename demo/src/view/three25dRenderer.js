@@ -15,14 +15,14 @@
 //   - Zero-leak dispose() verified across 10 full reload cycles (Phase 10 soak test)
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../vendor/three/three.module.min.js?v=83a7cc5e61e8';
-import { UNIT_TYPES, UNIT_LIST } from '../core/config.js?v=83a7cc5e61e8';
-import { getElevation } from '../core/state.js?v=83a7cc5e61e8';
-import { isoToScreen } from '../core/map.js?v=83a7cc5e61e8';
-import { hdAtlas } from './hdAssets.js?v=83a7cc5e61e8';
-import { damageTracker, NODE_INTACT, NODE_DAMAGED, NODE_DESTROYED } from './damageModel.js?v=83a7cc5e61e8';
-import { QuarksVfxManager } from './quarksVfx.js?v=83a7cc5e61e8';
-import { GpuFogOfWarLayer } from './fogOfWarGpu.js?v=83a7cc5e61e8';
+import * as THREE from '../../vendor/three/three.module.min.js?v=7cae110824f7';
+import { UNIT_TYPES, UNIT_LIST } from '../core/config.js?v=7cae110824f7';
+import { getElevation } from '../core/state.js?v=7cae110824f7';
+import { isoToScreen } from '../core/map.js?v=7cae110824f7';
+import { hdAtlas } from './hdAssets.js?v=7cae110824f7';
+import { damageTracker, NODE_INTACT, NODE_DAMAGED, NODE_DESTROYED } from './damageModel.js?v=7cae110824f7';
+import { QuarksVfxManager } from './quarksVfx.js?v=7cae110824f7';
+import { GpuFogOfWarLayer } from './fogOfWarGpu.js?v=7cae110824f7';
 
 export const DAMAGE_BIT = Object.freeze({
   HULL: 0,    // bits 0..1 (корпус)

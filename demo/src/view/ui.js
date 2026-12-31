@@ -1,14 +1,15 @@
+import { isBakhmutBattleShell } from './engine3d/terrain3dMeshes.js?v=7cae110824f7';
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=83a7cc5e61e8';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=83a7cc5e61e8';
-import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=83a7cc5e61e8';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=83a7cc5e61e8';
-import { titleDiorama3d } from './titleDiorama3d.js?v=83a7cc5e61e8';
-import { titleMenuFx } from './titleMenuFx.js?v=83a7cc5e61e8';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=83a7cc5e61e8';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=7cae110824f7';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=7cae110824f7';
+import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=7cae110824f7';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=7cae110824f7';
+import { titleDiorama3d } from './titleDiorama3d.js?v=7cae110824f7';
+import { titleMenuFx } from './titleMenuFx.js?v=7cae110824f7';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=7cae110824f7';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +25,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=83a7cc5e61e8';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=83a7cc5e61e8';
+} from '../ui/tacticalDirector.js?v=7cae110824f7';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=7cae110824f7';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=83a7cc5e61e8';
+} from '../ui/battleBriefingGuide.js?v=7cae110824f7';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +39,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=83a7cc5e61e8';
+} from './damageModel.js?v=7cae110824f7';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +75,7 @@ import {
   getUnitType, getAvailableCombatAp, getAvailableMoveAp,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=83a7cc5e61e8';
+} from '../core/config.js?v=7cae110824f7';
 import {
   createInitialState,
   isInBounds,
@@ -84,13 +85,13 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=83a7cc5e61e8';
-import { UnitManager } from '../core/units.js?v=83a7cc5e61e8';
-import { visibleToPlayer } from './visibility.js?v=83a7cc5e61e8';
-import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=83a7cc5e61e8';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=83a7cc5e61e8';
-import { getWeaponActionApCost, canUnitUseWeaponSlot, radioLinkBlocked } from '../ui/tacticalDirector.js?v=83a7cc5e61e8';
-import { drawUnitThumbnail } from './renderer.js?v=83a7cc5e61e8';
+} from '../core/state.js?v=7cae110824f7';
+import { UnitManager } from '../core/units.js?v=7cae110824f7';
+import { visibleToPlayer } from './visibility.js?v=7cae110824f7';
+import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=7cae110824f7';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=7cae110824f7';
+import { getWeaponActionApCost, canUnitUseWeaponSlot, radioLinkBlocked } from '../ui/tacticalDirector.js?v=7cae110824f7';
+import { drawUnitThumbnail } from './renderer.js?v=7cae110824f7';
 
 function formatMoveCombat(lang, unit) {
   return t(lang, 'hud6a.move_combat', {
@@ -207,11 +208,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=83a7cc5e61e8';
+} from './glossary.js?v=7cae110824f7';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=83a7cc5e61e8';
+} from './metaProgression.js?v=7cae110824f7';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -1348,6 +1349,13 @@ export class UIManager {
   }
 
   openPrestartModal(scenarioId = 'bakhmut', origin = 'menu') {
+    // Stage the secondary WebGL context during deployment. The adapter
+    // schedules its renderer, diorama and shaders in separate idle slices.
+    if (scenarioId==='bakhmut' && !this._pipWarmup && this._lastUiState?.pipEnabled!==false) {
+      this._pipWarmup=import('./demo3d/demo3dPipAdapter.js?v=7cae110824f7')
+        .then(mod=>mod.preloadDemo3dPip())
+        .catch(()=>{ this._pipWarmup=null; });
+    }
     this.hideBootLoadingScreenImmediate();
     this._prestartScenarioId = scenarioId || 'bakhmut';
     this._prestartOrigin = origin || 'menu';
@@ -4015,7 +4023,6 @@ export class UIManager {
     this._lastHud6aEndSig = '';
     this._lastHud6aWeaponsSig = '';
     this._lastAmbushCalloutsSig = '';
-    this._minimapBgSig = '';
     this._lastMinimapFrameSig = '';
     this._minimapBldgHashTok = '';
     this._minimapLang = '';
@@ -4280,6 +4287,36 @@ export class UIManager {
     }
   }
 
+  // Restore only expired/replaced footprints. Redraw neighbouring marks
+  // through the same clip so overlapping salvos never accumulate opacity.
+  _patchAerialMarks(marks,dpr) {
+    const ctx=this._minimapAerialBaseCanvas.getContext('2d');
+    const {offX,offY,cellSize}=this._mmProj;
+    const prev=this._aerialMarks;
+    const stamp=m=>{
+      const x=Math.round((offX+m.x*cellSize/2)*dpr), y=Math.round((offY+m.z*cellSize/2)*dpr);
+      ctx.save();
+      ctx.setTransform(1,0,0,1,0,0);
+      ctx.beginPath();
+      ctx.rect(x-9,y-9,18,18);
+      ctx.clip();
+      ctx.drawImage(this._aerialClean,x-9,y-9,18,18,x-9,y-9,18,18);
+      for(const c of marks) {
+        const cx=(offX+c.x*cellSize/2)*dpr, cy=(offY+c.z*cellSize/2)*dpr;
+        if(Math.abs(cx-x)>18 || Math.abs(cy-y)>18) continue;
+        const r=Math.min(8,Math.max(2,c.rad*cellSize/2)*dpr);
+        ctx.fillStyle=c.surfaceKind==='earth'?'#493324':'#393836';
+        ctx.beginPath(); ctx.arc(cx,cy,r,0,2*Math.PI); ctx.fill();
+        ctx.fillStyle='#100f0e';
+        ctx.beginPath(); ctx.arc(cx,cy-.4,r*.74,0,2*Math.PI); ctx.fill();
+      }
+      ctx.restore();
+    };
+    for(const m of prev) if(!marks.includes(m)) stamp(m);
+    for(const m of marks) if(!prev.includes(m)) stamp(m);
+    this._aerialMarks=marks.slice();
+  }
+
   syncHud6aMinimap(state, uiState = {}, renderer3d = null, opacityOnly = false) {
     const wrap = this._el('hud6a-minimap');
     const cv = this._el('hud6a-minimap-cv');
@@ -4363,6 +4400,7 @@ export class UIManager {
         if (!row) continue;
         for (let gx = 0; gx < gw; gx++) {
           const tp = row[gx]?.type;
+          // Only a change of footprint (including collapse) invalidates shadows.
           if (tp === 'building' || tp === 'urban_block') bldgHash = (bldgHash + (gx + 1) * 31 + (gy + 1) * 17) | 0;
           else if (tp === 'ruins') bldgHash = (bldgHash + (gx + 3) * 13 + (gy + 5) * 7) | 0;
         }
@@ -4441,9 +4479,23 @@ export class UIManager {
     this._lastMinimapFrameSig = mmFrameSig;
     this._minimapRedrawCount = (this._minimapRedrawCount || 0) + 1;
 
-    const bgSig = `v5_aerial|${reliefKey}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
-    if (bgSig !== this._minimapBgSig || !this._minimapAerialBaseCanvas) {
-      this._minimapBgSig = bgSig;
+    const layout = `${state.scenarioId}|${gw}x${gh}|${backW}x${backH}`;
+    const layoutChanged = layout !== this._aerialLayout || this._aerialGrid !== state.grid;
+    const needsShadows = bldgHash !== this._aerialBuildings;
+    if (!layoutChanged && needsShadows && !this._aerialBakeReady && !this._aerialPending) {
+      this._aerialPending = true;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        this._aerialPending = false;
+        this._aerialBakeReady = true;
+        this._lastMinimapFrameSig = '';
+      }));
+    }
+    if (layoutChanged || (needsShadows && this._aerialBakeReady) || !this._minimapAerialBaseCanvas) {
+      this._aerialLayout = layout;
+      this._aerialGrid = state.grid;
+      this._aerialBuildings = bldgHash;
+      this._aerialBakeReady = false;
+      this._aerialBakeCount = (this._aerialBakeCount || 0)+1;
       if (!this._minimapAerialBaseCanvas) {
         this._minimapAerialBaseCanvas = document.createElement('canvas');
       }
@@ -4631,27 +4683,23 @@ export class UIManager {
         for (const c of renderer3d?._staticCraters || []) {
           crater(wxToX(c.x),wzToY(c.z),Math.max(2,(c.rad || .7)*cellSize/2),!urban && !c.onRoad);
         }
-        for (const c of renderer3d?._terrainField?.marks || []) {
-          const markEarth = c.surfaceKind ? c.surfaceKind === 'earth' : !urban;
-          crater(wxToX(c.x),wzToY(c.z),Math.max(2,c.rad*cellSize/2),markEarth);
-        }
-
-        // Helper for destroyed/ruined building footprint (#2A2927..#383633 dark ash rubble)
+        // Sunlit panel chips above recessed ash and charred floor pockets.
         const drawRuinBlock = (wx0, wz0, wx1, wz1) => {
           const rx = wxToX(wx0), ry = wzToY(wz0);
           const rw = Math.max(2, wxToX(wx1) - rx), rh = Math.max(2, wzToY(wz1) - ry);
-          bctx.fillStyle = 'rgba(5, 7, 7, 0.66)';
+          bctx.fillStyle = isBakhmut ? 'rgba(19,14,10,.74)' : 'rgba(5,7,7,.66)';
           bctx.fillRect(rx + 2.2, ry + 2.2, rw, rh);
-          bctx.fillStyle = '#31302D';
+          bctx.fillStyle = isBakhmut ? '#4B4034' : '#31302D';
           bctx.fillRect(rx, ry, rw, rh);
-          bctx.strokeStyle = '#42403C';
+          bctx.strokeStyle = isBakhmut ? '#8D7659' : '#42403C';
           bctx.lineWidth = 0.85;
           bctx.strokeRect(rx + 0.4, ry + 0.4, Math.max(1, rw - 0.8), Math.max(1, rh - 0.8));
           for (let sy = ry + 1.5; sy < ry + rh - 1.8; sy += 3.2) {
             for (let sx = rx + 1.5; sx < rx + rw - 1.8; sx += 3.2) {
               const h = hash2(sx * 13, sy * 17);
-              line(sx+.4,sy+.8,sx+2,sy+h*2,2.3,'#121410');
-              line(sx,sy,sx+h*2.6,sy+h*2-1,1.5,h>.55 ? '#898475' : '#534F43');
+              line(sx+.4,sy+.8,sx+2,sy+h*2,2.3,isBakhmut ? '#241D17' : '#121410');
+              line(sx,sy,sx+h*2.6,sy+h*2-1,1.5,
+                isBakhmut ? (h>.55 ? '#AC916D' : '#77624B') : (h>.55 ? '#898475' : '#534F43'));
             }
           }
         };
@@ -4662,14 +4710,14 @@ export class UIManager {
         const seen = new Uint8Array(gw * gh);
         const isEastBakhmutRuinCell = (gx, gy) => isBakhmut && gx >= 15 && (gy === 5 || gy === 6 || gy === 8 || gy === 9);
         const isIntactBldg = (gx, gy) => {
-          if (isEastBakhmutRuinCell(gx, gy)) return false;
+          if (isEastBakhmutRuinCell(gx, gy) || (isBakhmut && isBakhmutBattleShell(state.grid[gy]?.[gx]))) return false;
           const tp = state.grid[gy]?.[gx]?.type;
           return tp === 'building' || tp === 'urban_block';
         };
         for (let gy = 0; gy < gh; gy++) {
           for (let gx = 0; gx < gw; gx++) {
             const tp = state.grid[gy]?.[gx]?.type;
-            if (tp === 'ruins' && !isEastBakhmutRuinCell(gx, gy)) {
+            if ((tp === 'ruins' || (isBakhmut && isBakhmutBattleShell(state.grid[gy][gx]))) && !isEastBakhmutRuinCell(gx, gy)) {
               ruinBlocks.push([gx * 2, gy * 2, (gx + 1) * 2, (gy + 1) * 2]);
               continue;
             }
@@ -4687,7 +4735,7 @@ export class UIManager {
               for (let tx = gx; tx <= xMax; tx++) seen[ty * gw + tx] = 1;
             }
             let damageRects = null;
-            if (isBakhmut && gx === 0 && gy === 8) {
+            if (isBakhmut && gx === 1 && gy === 8 && xMax===5 && yMax===9) {
               damageRects = [[8.6, 16.0, 12.0, 20.0]];
             }
             roofBlocks.push({ wx0: gx * 2, wz0: gy * 2, wx1: (xMax + 1) * 2, wz1: (yMax + 1) * 2, damageRects, muted: false });
@@ -4727,15 +4775,15 @@ export class UIManager {
           const rx = wxToX(b.wx0), ry = wzToY(b.wz0);
           const rw = Math.max(3, wxToX(b.wx1) - rx), rh = Math.max(3, wzToY(b.wz1) - ry);
           const roof=bctx.createLinearGradient(rx,ry,rx+rw,ry+rh);
-          roof.addColorStop(0,b.muted ? '#595C55' : '#6B6E65');
-          roof.addColorStop(1,b.muted ? '#40433D' : '#565952');
+          roof.addColorStop(0,isBakhmut ? (b.muted ? '#685B4A' : '#80705B') : (b.muted ? '#595C55' : '#6B6E65'));
+          roof.addColorStop(1,isBakhmut ? (b.muted ? '#483F35' : '#5D5144') : (b.muted ? '#40433D' : '#565952'));
           bctx.fillStyle=roof;
           bctx.fillRect(rx,ry,rw,rh);
           for (let y=ry+3; y<ry+rh-1; y+=4) {
             line(rx+1,y,rx+rw-1,y,.6,'rgba(23,23,20,.42)');
             line(rx+1,y+.7,rx+rw-1,y+.7,.5,'rgba(225,221,200,.27)');
           }
-          bctx.strokeStyle=b.muted ? '#696C63' : '#989B8D';
+          bctx.strokeStyle=isBakhmut ? (b.muted ? '#857156' : '#AB9573') : (b.muted ? '#696C63' : '#989B8D');
           bctx.lineWidth = 0.95;
           bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
 
@@ -4800,8 +4848,20 @@ export class UIManager {
         vig.addColorStop(1, 'rgba(6, 8, 8, 0.64)');
         bctx.fillStyle = vig;
         bctx.fillRect(0, 0, cssW, cssH);
+        const clean = this._aerialClean ??= document.createElement('canvas');
+        clean.width=backW;
+        clean.height=backH;
+        clean.getContext('2d').drawImage(this._minimapAerialBaseCanvas,0,0);
+        this._aerialMarks=[];
+        this._aerialRevision=null;
       }
     }
+
+    if (this._aerialRevision !== reliefKey && this._aerialClean) {
+      this._patchAerialMarks(renderer3d?._terrainField?.marks || [], dpr);
+      this._aerialRevision = reliefKey;
+    }
+    this._minimapBgSig = `${layout}|${this._aerialBuildings}|${reliefKey}`;
 
     // 1. Blit cached baked drone aerial-photo base (1:1 backing pixels, < 0.12 ms, 0 GC)
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -6257,21 +6317,24 @@ export class UIManager {
     // Deterministically guarantee combat HUD & bottom bar stay visible on player turn (zero stuck hidden/dim classes!)
     const isPlayerActive = Boolean(state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && !uiState?.cinemaDemoActive);
     if (isPlayerActive) {
-      root.classList.remove('hidden');
-      root.style.display = '';
-      root.style.opacity = '';
+      if (root.classList.contains('hidden')) root.classList.remove('hidden');
+      if (root.style.display) root.style.display = '';
+      if (root.style.opacity) root.style.opacity = '';
       const gs = this._el('game-screen');
-      if (gs) {
+      if (gs && gs.classList.contains('enemy-turn-active')) {
         gs.classList.remove('enemy-turn-active');
       }
-      this._el('cv-wrap')?.classList.remove('is-squad-hud-dim');
+      const cvWrap = this._el('cv-wrap');
+      if (cvWrap && cvWrap.classList.contains('is-squad-hud-dim')) {
+        cvWrap.classList.remove('is-squad-hud-dim');
+      }
       for (const id of ['hud6a-tc', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-squad-strip', 'hud6a-br']) {
         const part = this._el(id);
         if (part) {
-          part.classList.remove('hidden');
-          part.style.display = '';
-          part.style.opacity = '';
-          part.style.visibility = '';
+          if (part.classList.contains('hidden')) part.classList.remove('hidden');
+          if (part.style.display) part.style.display = '';
+          if (part.style.opacity) part.style.opacity = '';
+          if (part.style.visibility) part.style.visibility = '';
         }
       }
     }
@@ -6439,7 +6502,7 @@ export class UIManager {
       !uiState?.cinemaDemoActive &&
       !uiState?.flyoverActive
     );
-    const immBtnDisabled = Boolean(!sqOn && sel && isRearSupportNoSq);
+    const immBtnDisabled = Boolean(!sqOn && !uiState?.autoBattleActive && sel && isRearSupportNoSq);
     const autoOn = Boolean(uiState?.autoBattleActive);
     const abModeSig = uiState?.autobattleMode || (autoOn ? 'overview' : 'off');
     const zoomLimits = this._lastRenderer3d?.getCameraZoomLimitState?.(state) || { atMin: false, atMax: false };
@@ -6795,9 +6858,14 @@ export class UIManager {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
 
-          if (!i || section(shown[i-1].u.typeId) !== header) btn.dataset.section = t(lang,'hud.gear.' + header);
-          else delete btn.dataset.section;
-          plaqueEl.textContent = isDeadCard ? deadStampTxt : resources;
+          const wantSec = (!i || section(shown[i-1].u.typeId) !== header) ? t(lang,'hud.gear.' + header) : '';
+          if (wantSec) {
+            if (btn.dataset.section !== wantSec) btn.dataset.section = wantSec;
+          } else if (btn.dataset.section !== undefined) {
+            delete btn.dataset.section;
+          }
+          const wantPlaqueTxt = isDeadCard ? deadStampTxt : resources;
+          if (plaqueEl.textContent !== wantPlaqueTxt) plaqueEl.textContent = wantPlaqueTxt;
           if (btn.id !== wantId) btn.id = wantId;
           if (btn.className !== wantCls) btn.className = wantCls;
           if (btn.dataset.uid !== wantUid) btn.dataset.uid = wantUid;

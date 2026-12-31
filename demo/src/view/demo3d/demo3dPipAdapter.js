@@ -10,43 +10,43 @@
 // - Emits idempotent `onImpact` (and immediately flushes on skip/preempt/stop).
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../vendor/three/three.module.min.js?v=83a7cc5e61e8';
-import { t } from '../../i18n.js?v=83a7cc5e61e8';
-import { UNITS_BY_ID } from './unitsManifest.js?v=83a7cc5e61e8';
-import { createPBRForge } from './materials/pbrForge.js?v=83a7cc5e61e8';
-import { buildProceduralEnvironment } from './scene/envSky.js?v=83a7cc5e61e8';
-import { createDiorama } from './scene/diorama.js?v=83a7cc5e61e8';
-import { createFXSystem } from './scene/fxSystem.js?v=83a7cc5e61e8';
-import { createOpticOverlay } from './scene/opticOverlay.js?v=83a7cc5e61e8';
+import * as THREE from '../../../vendor/three/three.module.min.js?v=7cae110824f7';
+import { t } from '../../i18n.js?v=7cae110824f7';
+import { UNITS_BY_ID } from './unitsManifest.js?v=7cae110824f7';
+import { createPBRForge } from './materials/pbrForge.js?v=7cae110824f7';
+import { buildProceduralEnvironment } from './scene/envSky.js?v=7cae110824f7';
+import { createDiorama } from './scene/diorama.js?v=7cae110824f7';
+import { createFXSystem } from './scene/fxSystem.js?v=7cae110824f7';
+import { createOpticOverlay } from './scene/opticOverlay.js?v=7cae110824f7';
 import {
   getProceduralSmokeTexture,
   getRotorBlurTexture,
   getContactShadowTexture
-} from './scene/smokeSystem.js?v=83a7cc5e61e8';
-import { getUnitBuilder } from './units/registry.js?v=83a7cc5e61e8';
+} from './scene/smokeSystem.js?v=7cae110824f7';
+import { getUnitBuilder } from './units/registry.js?v=7cae110824f7';
 
 // Register all 19 combat unit builders + 2 HQ recon builders
-import './units/mor.js?v=83a7cc5e61e8';
-import './units/fpv_fiber.js?v=83a7cc5e61e8';
-import './units/tnk.js?v=83a7cc5e61e8';
-import './units/ass.js?v=83a7cc5e61e8';
-import './units/apc.js?v=83a7cc5e61e8';
-import './units/mrl.js?v=83a7cc5e61e8';
-import './units/atg.js?v=83a7cc5e61e8';
-import './units/par.js?v=83a7cc5e61e8';
-import './units/inf.js?v=83a7cc5e61e8';
-import './units/tec.js?v=83a7cc5e61e8';
-import './units/fpv.js?v=83a7cc5e61e8';
-import './units/bmb.js?v=83a7cc5e61e8';
-import './units/aid.js?v=83a7cc5e61e8';
-import './units/eng.js?v=83a7cc5e61e8';
-import './units/hel.js?v=83a7cc5e61e8';
-import './units/crm.js?v=83a7cc5e61e8';
-import './units/bal.js?v=83a7cc5e61e8';
-import './units/sbm.js?v=83a7cc5e61e8';
-import './units/usv.js?v=83a7cc5e61e8';
-import './units/recon_uav.js?v=83a7cc5e61e8';
-import './units/sat_recon.js?v=83a7cc5e61e8';
+import './units/mor.js?v=7cae110824f7';
+import './units/fpv_fiber.js?v=7cae110824f7';
+import './units/tnk.js?v=7cae110824f7';
+import './units/ass.js?v=7cae110824f7';
+import './units/apc.js?v=7cae110824f7';
+import './units/mrl.js?v=7cae110824f7';
+import './units/atg.js?v=7cae110824f7';
+import './units/par.js?v=7cae110824f7';
+import './units/inf.js?v=7cae110824f7';
+import './units/tec.js?v=7cae110824f7';
+import './units/fpv.js?v=7cae110824f7';
+import './units/bmb.js?v=7cae110824f7';
+import './units/aid.js?v=7cae110824f7';
+import './units/eng.js?v=7cae110824f7';
+import './units/hel.js?v=7cae110824f7';
+import './units/crm.js?v=7cae110824f7';
+import './units/bal.js?v=7cae110824f7';
+import './units/sbm.js?v=7cae110824f7';
+import './units/usv.js?v=7cae110824f7';
+import './units/recon_uav.js?v=7cae110824f7';
+import './units/sat_recon.js?v=7cae110824f7';
 
 const MIN_RUN_SEC = 2.5;
 const MAX_RUN_SEC = 3.5;
@@ -538,22 +538,33 @@ class Demo3dPipController {
         let probeGeo = null;
         let probeGroup = null;
         let sampleUnit = null;
-        let addedSample = false;
+        const addedUnits = [];
+        const savedVis = [];
 
         let probeCleaned = false;
         const cleanupProbe = () => {
           if (probeCleaned) return;
           probeCleaned = true;
           this._cleanupWarmupProbe = null;
-          if (addedSample && sampleUnit?.group?.parent === this.unitRoot) {
-            this.unitRoot.remove(sampleUnit.group);
+          for (let i = savedVis.length - 1; i >= 0; i--) {
+            const [obj, vis, fc] = savedVis[i];
+            obj.visible = vis;
+            obj.frustumCulled = fc;
           }
+          savedVis.length = 0;
+          for (const u of addedUnits) {
+            if (u?.group?.parent === this.unitRoot) {
+              this.unitRoot.remove(u.group);
+            }
+          }
+          addedUnits.length = 0;
           if (probeGroup && probeGroup.parent === this.scene) {
             this.scene.remove(probeGroup);
           }
           probeGeo?.dispose();
           probeGeo = null;
           probeGroup = null;
+          this.fx?.beginFrame?.();
         };
         this._cleanupWarmupProbe = cleanupProbe;
 
@@ -601,12 +612,24 @@ class Demo3dPipController {
             this.camera.position.copy(sampleUnit.fpsCamRest.pos);
             this.camera.lookAt(sampleUnit.fpsCamRest.lookAt);
           }
-          addedSample = Boolean(sampleUnit && this.unitRoot.children.length === 0);
-          if (addedSample) {
-            this.unitRoot.add(sampleUnit.group);
+          if (this.unitRoot.children.length === 0) {
+            for (const wid of WARMUP_UNITS) {
+              const wu = this._getOrBuildUnit(wid);
+              if (wu?.group && !wu.group.parent) {
+                this.unitRoot.add(wu.group);
+                addedUnits.push(wu);
+              }
+            }
           }
           this.diorama.setPositionPreset('infantry');
           this.diorama.setEntrenched?.(true);
+          this.scene.traverse((obj) => {
+            if (obj !== this.scene && !obj.isLight) {
+              savedVis.push([obj, obj.visible, obj.frustumCulled]);
+              obj.visible = true;
+              obj.frustumCulled = false;
+            }
+          });
 
           if (typeof this.renderer.compileAsync === 'function') {
             this.renderer
@@ -948,7 +971,9 @@ class Demo3dPipController {
     const startUnitElapsed = startUnitNorm * (unit.duration || durationSec);
     unit.update(startUnitNorm, startUnitElapsed, this._modeObj, this.camera, this.fx, this.opticOverlay);
     this.opticOverlay.applyExteriorFinishIfClear?.(1);
-    this.renderer.render(this.scene, this.camera);
+    if (this.paused || !this.warmedUp) {
+      this.renderer.render(this.scene, this.camera);
+    }
     if (this.progressBarEl) this.progressBarEl.style.width = '2%';
 
     const endMs = typeof performance !== 'undefined' ? performance.now() : startMs;

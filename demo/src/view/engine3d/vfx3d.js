@@ -50,8 +50,8 @@ export const CRATER_Y_OFFSET_ROAD = 0.046;
 // Frozen pre-allocated crater/scorch layer descriptors (ZERO per-frame object allocations)
 // Warm gunpowder-soot & scorched-earth transition on dark wet asphalt (strictly R >= G >= B, zero light-grey washbasin ring!).
 const SCORCH_LAYERS_CRATER = Object.freeze([
-  Object.freeze({ scale: 1.75, rotOff: 0, yOff: 0, r: 0.024, g: 0.018, b: 0.013, aMul: 0.42 }),
-  Object.freeze({ scale: 1.16, rotOff: 0.60, yOff: 0.0015, r: 0.016, g: 0.012, b: 0.008, aMul: 0.46 })
+  Object.freeze({ scale: 1.98, rotOff: 0, yOff: 0, r: 0.024, g: 0.021, b: 0.018, aMul: 0.50 }),
+  Object.freeze({ scale: 1.22, rotOff: 0.60, yOff: 0.0015, r: 0.016, g: 0.013, b: 0.010, aMul: 0.48 })
 ]);
 const SCORCH_LAYERS_CRATER_EARTH = Object.freeze([
   Object.freeze({ scale: 1.88, rotOff: 0, yOff: 0, r: 0.036, g: 0.026, b: 0.015, aMul: 0.48 }),
@@ -95,6 +95,7 @@ export class VfxSystem3D {
     this._addRef = { val: 0 };
 
     this._particles = [];
+    this._scorchRevision = 0;
     this._scorchMarks = []; // Persistent dark ground char marks under craters/explosions
     this._frameRibbons = []; // Instant per-frame velocity ribbons (tracers, fiber wire, flares)
     // Shared pre-allocated zero-GC frame-ribbon/billboard scratch pool (0 object allocs in render()!)
@@ -239,6 +240,7 @@ export class VfxSystem3D {
 
   reset() {
     this._particles.length = 0;
+    this._scorchRevision++;
     this._scorchMarks.length = 0;
     this._frameRibbons.length = 0;
     this._frameRibbonPoolCursor = 0;
@@ -430,17 +432,18 @@ export class VfxSystem3D {
 
   // Static depressions already carry their own soot. Keep fresh embers,
   // but never bridge an existing hollow with a flat scorch sprite.
-  overlapsBakedBowl(x, z, radius) {
+  overlapsBakedBowl(x, z) {
     const bowls = this.bakedRoadCraters;
     if (!bowls) return false;
     for (let i = 0; i < bowls.length; i++) {
       const cr = bowls[i];
-      if (Math.hypot(x - cr.cx, z - cr.cz) < cr.maxRadius + radius) return true;
+      if (Math.hypot(x - cr.cx, z - cr.cz) < .75) return true;
     }
     return false;
   }
 
   addGroundScorch(x, y, z, radius = 1.1, opts = null) {
+    this._scorchRevision++;
     const isHeavy = Boolean(opts?.heavy || (!opts?.soft && radius >= 1.35));
     const isCrater = Boolean(opts?.crater === false ? false : (opts?.crater || isHeavy || radius >= 0.95));
     const onRoad = Boolean(opts?.onRoad);
@@ -459,7 +462,8 @@ export class VfxSystem3D {
     // Deduplicate overlapping scorch/crater marks on the same blast tile so repeated hits never stack into a hard black blotch
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
-      if (Math.hypot(sc.x - x, sc.z - z) < 0.55) {
+      if (Math.hypot(sc.x - x, sc.z - z) < (isCrater && sc.crater ? .75 : .55)) {
+        sc.revision=this._scorchRevision;
         sc.radius = Math.min(1.62, Math.max(sc.radius, targetRad * 1.06));
         sc.alpha = Math.min(maxAlpha, Math.max(sc.alpha + 0.06, baseAlpha));
         sc.crater = Boolean(sc.crater || isCrater);
@@ -475,6 +479,7 @@ export class VfxSystem3D {
     const isStaticPreBattle = Boolean(opts?.staticPreBattle);
     this._scorchMarks.push({
       x,
+      revision: this._scorchRevision,
       y: y + yOffset,
       baseY: y,
       yOffset,
@@ -797,6 +802,7 @@ export class VfxSystem3D {
   }
 
   clearScorchMarks() {
+    this._scorchRevision++;
     this._scorchMarks.length = 0;
     this._lastScorchQuads = 0;
   }
@@ -5433,17 +5439,18 @@ export class VfxSystem3D {
       for (let li = 0; li < layers.length; li++) {
         const L = layers[li];
         const rad = sc.radius * L.scale;
-        if (this.overlapsBakedBowl(sc.x, sc.z, rad)) continue;
+        // The smoke atlas fades to transparent at the perimeter. Follow
+        // the original road datum, never the top of a preceding impact.
         const c = Math.cos(sc.rot + L.rotOff) * rad;
         const s = Math.sin(sc.rot + L.rotOff) * rad;
-        const ly = sc.y + L.yOff;
+        const ly = sc.crater && sc.roadY!=null ? sc.roadY+.006+L.yOff : sc.y+L.yOff;
         this._writeQuadFlat(
           this._alphaData, alphaRef,
           sc.x - c + s, ly, sc.z - s - c,
           sc.x + c + s, ly, sc.z + s - c,
           sc.x + c - s, ly, sc.z + s + c,
           sc.x - c - s, ly, sc.z - s + c,
-          QUAD_UV[0], L.r, L.g, L.b, Math.min(0.98, sc.alpha * L.aMul)
+          QUAD_UV[0], L.r, L.g, L.b, Math.min(0.98, sc.alpha * L.aMul * (sc.crater && this.hasGroundInk ? .16 : 1))
         );
       }
     }

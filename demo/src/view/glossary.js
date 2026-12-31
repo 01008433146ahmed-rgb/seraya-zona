@@ -4,8 +4,8 @@
 // Zero core changes, zero external assets, zero banned Canvas APIs.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { t } from '../i18n.js?v=83a7cc5e61e8';
-import { hdAtlas } from './hdAssets.js?v=83a7cc5e61e8';
+import { t } from '../i18n.js?v=7cae110824f7';
+import { hdAtlas } from './hdAssets.js?v=7cae110824f7';
 
 export const GLOSSARY_TERM_IDS = [
   'hp',
