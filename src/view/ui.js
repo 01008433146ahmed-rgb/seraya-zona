@@ -1349,6 +1349,13 @@ export class UIManager {
   }
 
   openPrestartModal(scenarioId = 'bakhmut', origin = 'menu') {
+    // Stage the secondary WebGL context during deployment. The adapter
+    // schedules its renderer, diorama and shaders in separate idle slices.
+    if (scenarioId==='bakhmut' && !this._pipWarmup && this._lastUiState?.pipEnabled!==false) {
+      this._pipWarmup=import('./demo3d/demo3dPipAdapter.js')
+        .then(mod=>mod.preloadDemo3dPip())
+        .catch(()=>{ this._pipWarmup=null; });
+    }
     this.hideBootLoadingScreenImmediate();
     this._prestartScenarioId = scenarioId || 'bakhmut';
     this._prestartOrigin = origin || 'menu';
@@ -4016,7 +4023,6 @@ export class UIManager {
     this._lastHud6aEndSig = '';
     this._lastHud6aWeaponsSig = '';
     this._lastAmbushCalloutsSig = '';
-    this._minimapBgSig = '';
     this._lastMinimapFrameSig = '';
     this._minimapBldgHashTok = '';
     this._minimapLang = '';
@@ -4281,6 +4287,36 @@ export class UIManager {
     }
   }
 
+  // Restore only expired/replaced footprints. Redraw neighbouring marks
+  // through the same clip so overlapping salvos never accumulate opacity.
+  _patchAerialMarks(marks,dpr) {
+    const ctx=this._minimapAerialBaseCanvas.getContext('2d');
+    const {offX,offY,cellSize}=this._mmProj;
+    const prev=this._aerialMarks;
+    const stamp=m=>{
+      const x=Math.round((offX+m.x*cellSize/2)*dpr), y=Math.round((offY+m.z*cellSize/2)*dpr);
+      ctx.save();
+      ctx.setTransform(1,0,0,1,0,0);
+      ctx.beginPath();
+      ctx.rect(x-9,y-9,18,18);
+      ctx.clip();
+      ctx.drawImage(this._aerialClean,x-9,y-9,18,18,x-9,y-9,18,18);
+      for(const c of marks) {
+        const cx=(offX+c.x*cellSize/2)*dpr, cy=(offY+c.z*cellSize/2)*dpr;
+        if(Math.abs(cx-x)>18 || Math.abs(cy-y)>18) continue;
+        const r=Math.min(8,Math.max(2,c.rad*cellSize/2)*dpr);
+        ctx.fillStyle=c.surfaceKind==='earth'?'#493324':'#393836';
+        ctx.beginPath(); ctx.arc(cx,cy,r,0,2*Math.PI); ctx.fill();
+        ctx.fillStyle='#100f0e';
+        ctx.beginPath(); ctx.arc(cx,cy-.4,r*.74,0,2*Math.PI); ctx.fill();
+      }
+      ctx.restore();
+    };
+    for(const m of prev) if(!marks.includes(m)) stamp(m);
+    for(const m of marks) if(!prev.includes(m)) stamp(m);
+    this._aerialMarks=marks.slice();
+  }
+
   syncHud6aMinimap(state, uiState = {}, renderer3d = null, opacityOnly = false) {
     const wrap = this._el('hud6a-minimap');
     const cv = this._el('hud6a-minimap-cv');
@@ -4364,7 +4400,7 @@ export class UIManager {
         if (!row) continue;
         for (let gx = 0; gx < gw; gx++) {
           const tp = row[gx]?.type;
-          if (state.scenarioId==='bakhmut' && isBakhmutBattleShell(row[gx])) bldgHash ^= Math.imul(gy*gw+gx+1, 16777619);
+          // Only a change of footprint (including collapse) invalidates shadows.
           if (tp === 'building' || tp === 'urban_block') bldgHash = (bldgHash + (gx + 1) * 31 + (gy + 1) * 17) | 0;
           else if (tp === 'ruins') bldgHash = (bldgHash + (gx + 3) * 13 + (gy + 5) * 7) | 0;
         }
@@ -4443,9 +4479,23 @@ export class UIManager {
     this._lastMinimapFrameSig = mmFrameSig;
     this._minimapRedrawCount = (this._minimapRedrawCount || 0) + 1;
 
-    const bgSig = `v5_aerial|${reliefKey}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
-    if (bgSig !== this._minimapBgSig || !this._minimapAerialBaseCanvas) {
-      this._minimapBgSig = bgSig;
+    const layout = `${state.scenarioId}|${gw}x${gh}|${backW}x${backH}`;
+    const layoutChanged = layout !== this._aerialLayout || this._aerialGrid !== state.grid;
+    const needsShadows = bldgHash !== this._aerialBuildings;
+    if (!layoutChanged && needsShadows && !this._aerialBakeReady && !this._aerialPending) {
+      this._aerialPending = true;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        this._aerialPending = false;
+        this._aerialBakeReady = true;
+        this._lastMinimapFrameSig = '';
+      }));
+    }
+    if (layoutChanged || (needsShadows && this._aerialBakeReady) || !this._minimapAerialBaseCanvas) {
+      this._aerialLayout = layout;
+      this._aerialGrid = state.grid;
+      this._aerialBuildings = bldgHash;
+      this._aerialBakeReady = false;
+      this._aerialBakeCount = (this._aerialBakeCount || 0)+1;
       if (!this._minimapAerialBaseCanvas) {
         this._minimapAerialBaseCanvas = document.createElement('canvas');
       }
@@ -4633,11 +4683,6 @@ export class UIManager {
         for (const c of renderer3d?._staticCraters || []) {
           crater(wxToX(c.x),wzToY(c.z),Math.max(2,(c.rad || .7)*cellSize/2),!urban && !c.onRoad);
         }
-        for (const c of renderer3d?._terrainField?.marks || []) {
-          const markEarth = c.surfaceKind ? c.surfaceKind === 'earth' : !urban;
-          crater(wxToX(c.x),wzToY(c.z),Math.max(2,c.rad*cellSize/2),markEarth);
-        }
-
         // Sunlit panel chips above recessed ash and charred floor pockets.
         const drawRuinBlock = (wx0, wz0, wx1, wz1) => {
           const rx = wxToX(wx0), ry = wzToY(wz0);
@@ -4803,8 +4848,20 @@ export class UIManager {
         vig.addColorStop(1, 'rgba(6, 8, 8, 0.64)');
         bctx.fillStyle = vig;
         bctx.fillRect(0, 0, cssW, cssH);
+        const clean = this._aerialClean ??= document.createElement('canvas');
+        clean.width=backW;
+        clean.height=backH;
+        clean.getContext('2d').drawImage(this._minimapAerialBaseCanvas,0,0);
+        this._aerialMarks=[];
+        this._aerialRevision=null;
       }
     }
+
+    if (this._aerialRevision !== reliefKey && this._aerialClean) {
+      this._patchAerialMarks(renderer3d?._terrainField?.marks || [], dpr);
+      this._aerialRevision = reliefKey;
+    }
+    this._minimapBgSig = `${layout}|${this._aerialBuildings}|${reliefKey}`;
 
     // 1. Blit cached baked drone aerial-photo base (1:1 backing pixels, < 0.12 ms, 0 GC)
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -6260,21 +6317,24 @@ export class UIManager {
     // Deterministically guarantee combat HUD & bottom bar stay visible on player turn (zero stuck hidden/dim classes!)
     const isPlayerActive = Boolean(state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && !uiState?.cinemaDemoActive);
     if (isPlayerActive) {
-      root.classList.remove('hidden');
-      root.style.display = '';
-      root.style.opacity = '';
+      if (root.classList.contains('hidden')) root.classList.remove('hidden');
+      if (root.style.display) root.style.display = '';
+      if (root.style.opacity) root.style.opacity = '';
       const gs = this._el('game-screen');
-      if (gs) {
+      if (gs && gs.classList.contains('enemy-turn-active')) {
         gs.classList.remove('enemy-turn-active');
       }
-      this._el('cv-wrap')?.classList.remove('is-squad-hud-dim');
+      const cvWrap = this._el('cv-wrap');
+      if (cvWrap && cvWrap.classList.contains('is-squad-hud-dim')) {
+        cvWrap.classList.remove('is-squad-hud-dim');
+      }
       for (const id of ['hud6a-tc', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-squad-strip', 'hud6a-br']) {
         const part = this._el(id);
         if (part) {
-          part.classList.remove('hidden');
-          part.style.display = '';
-          part.style.opacity = '';
-          part.style.visibility = '';
+          if (part.classList.contains('hidden')) part.classList.remove('hidden');
+          if (part.style.display) part.style.display = '';
+          if (part.style.opacity) part.style.opacity = '';
+          if (part.style.visibility) part.style.visibility = '';
         }
       }
     }
@@ -6442,7 +6502,7 @@ export class UIManager {
       !uiState?.cinemaDemoActive &&
       !uiState?.flyoverActive
     );
-    const immBtnDisabled = Boolean(!sqOn && sel && isRearSupportNoSq);
+    const immBtnDisabled = Boolean(!sqOn && !uiState?.autoBattleActive && sel && isRearSupportNoSq);
     const autoOn = Boolean(uiState?.autoBattleActive);
     const abModeSig = uiState?.autobattleMode || (autoOn ? 'overview' : 'off');
     const zoomLimits = this._lastRenderer3d?.getCameraZoomLimitState?.(state) || { atMin: false, atMax: false };
@@ -6798,9 +6858,14 @@ export class UIManager {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
 
-          if (!i || section(shown[i-1].u.typeId) !== header) btn.dataset.section = t(lang,'hud.gear.' + header);
-          else delete btn.dataset.section;
-          plaqueEl.textContent = isDeadCard ? deadStampTxt : resources;
+          const wantSec = (!i || section(shown[i-1].u.typeId) !== header) ? t(lang,'hud.gear.' + header) : '';
+          if (wantSec) {
+            if (btn.dataset.section !== wantSec) btn.dataset.section = wantSec;
+          } else if (btn.dataset.section !== undefined) {
+            delete btn.dataset.section;
+          }
+          const wantPlaqueTxt = isDeadCard ? deadStampTxt : resources;
+          if (plaqueEl.textContent !== wantPlaqueTxt) plaqueEl.textContent = wantPlaqueTxt;
           if (btn.id !== wantId) btn.id = wantId;
           if (btn.className !== wantCls) btn.className = wantCls;
           if (btn.dataset.uid !== wantUid) btn.dataset.uid = wantUid;

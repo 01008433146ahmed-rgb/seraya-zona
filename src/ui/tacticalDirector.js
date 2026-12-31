@@ -3312,13 +3312,302 @@ export function getAutoBattleStepTimings(rawSpeed = 1) {
 
 /**
  * Post-explosion camera hold duration for Auto-Battle strikes:
- *   - 1x: 780 ms (strictly inside 740..850 ms)
- *   - 2x: 390 ms
- *   - 4x: 260 ms (minimum 260 ms)
+ *   - 1x: 780 ms (strictly inside 740..850 ms) for standard ordnance;
+ *         960 ms (strictly inside 850..1100 ms) for FPV / strike drones
+ *   - 2x: scaled by 1/2
+ *   - 4x: scaled by 1/4 (minimum 260 ms)
  */
-export function computeAutoBattlePostStrikeHoldMs(rawSpeed = 1) {
+export function computeAutoBattlePostStrikeHoldMs(rawSpeed = 1, isFpv = false) {
+  if (isFpv) return computeFpvPostStrikeHoldMs(rawSpeed);
   const spd = Math.max(0.5, Math.min(4, Number(rawSpeed) || 1));
   return Math.max(260, Math.round(780 / spd));
+}
+
+/**
+ * Visible 3D flight duration for Strike FPV / БПЛА (`fpv`, `fpv_fiber`) across manual combat,
+ * Spectator Auto-Battle, and Enemy AI Turn:
+ *   - 1x (default): 1460..1620 ms (1.46..1.62 s — readable arc & terminal dive through cutaway corridor)
+ *   - 2x / 4x:      scaled faster ONLY when user explicitly selects > 1x speed
+ *   - 0.5x:         detailed slow-study flight
+ */
+export function computeFpvStrikeFlightMs(tileDist = 6, rawSpeed = 1) {
+  const dist = Math.max(1, Number(tileDist) || 6);
+  const baseMs = Math.round(Math.max(1460, Math.min(1620, 1450 + dist * 11)));
+  const spd = Number(rawSpeed) || 1;
+  if (spd > 1.05) {
+    return Math.max(420, Math.round(baseMs / Math.min(4, spd)));
+  }
+  if (spd > 0 && spd < 0.95) {
+    return Math.min(2200, Math.round(baseMs / Math.max(0.5, spd)));
+  }
+  return baseMs;
+}
+
+/**
+ * Post-contact readability hold for FPV / БПЛА strikes (~0.85..1.10 s at 1x).
+ */
+export function computeFpvPostStrikeHoldMs(rawSpeed = 1) {
+  const spd = Number(rawSpeed) || 1;
+  if (spd > 1.05) {
+    return Math.max(300, Math.round(960 / Math.min(4, spd)));
+  }
+  return 960;
+}
+
+/**
+ * Smooth camera framing plan for `operator -> target` FPV / БПЛА strike corridor
+ * so both the cutaway approach arc and terminal dive cell stay inside the central viewport.
+ */
+export function planFpvCorridorCameraFrame(state, fromX, fromY, toX, toY, opts = {}) {
+  const minDist = Math.max(19.5, Number(opts.minDist) || 21.6);
+  const maxDist = Math.min(32.0, Number(opts.maxDist) || 30.8);
+  const tx = Number(toX);
+  const ty = Number(toY);
+  const shooterVisible = Boolean(
+    Number.isFinite(fromX) &&
+    Number.isFinite(fromY) &&
+    opts.shooterVisible !== false
+  );
+  const sx = shooterVisible ? Number(fromX) : tx;
+  const sy = shooterVisible ? Number(fromY) : ty;
+  const halfDx = Math.abs(tx - sx) * 0.5;
+  const halfDy = Math.abs(ty - sy) * 0.5;
+  // Bias 62% toward target so terminal dive, explosion, and [-ОЗ] toast sit near screen center
+  // while keeping the climb & mid-flight cutaway corridor inside the frustum (>= 90% frames visible).
+  const rawFocusX = sx * 0.38 + tx * 0.62;
+  const rawFocusY = sy * 0.38 + ty * 0.62;
+  const neededDist = Math.max(22.6, halfDy * 2.0 * 3.85 + 3.8, halfDx * 2.0 * 3.30 + 3.8);
+  const dist = Math.max(minDist, Math.min(maxDist, neededDist));
+  const maxOffX = dist * 0.118;
+  const maxOffY = dist * 0.098;
+  const focusGx = Math.max(tx - maxOffX, Math.min(tx + maxOffX, rawFocusX));
+  const focusGy = Math.max(ty - maxOffY, Math.min(ty + maxOffY, rawFocusY));
+  return {
+    focusGx,
+    focusGy,
+    targetGx: tx,
+    targetGy: ty,
+    shooterGx: sx,
+    shooterGy: sy,
+    dist,
+    screenUpBias: 0.024,
+    postExplosionHoldMs: computeFpvPostStrikeHoldMs(opts.speed)
+  };
+}
+
+/**
+ * Street-level SquadCam Auto-Battle Director (Prompt 4/5):
+ * Computes the allied anchor squad, forward street/fire yaw, and optional temporary elevation peek
+ * (ONLY for indirect mortar / FPV / HQ strikes over buildings, keeping street actions <= 21.5° pitch).
+ */
+export function planAutoBattleSquadCamPose(state, order, opts = {}) {
+  if (!state || !order) return null;
+  const units = Array.isArray(state.units) ? state.units : [];
+  let focusUnit = order.unitId != null
+    ? units.find((u) => u && u.alive && u.team === 'player' && u.uid === order.unitId && u.typeId !== 'hq_bunker') || null
+    : null;
+
+  const tx = Number.isFinite(order.toX) ? Number(order.toX) : null;
+  const ty = Number.isFinite(order.toY) ? Number(order.toY) : null;
+
+  if (!focusUnit) {
+    // Off-map HQ support / satellite: observe from the alive mobile allied squad closest to target (or current SquadCam unit)
+    const curU = opts.currentSquadCamUid != null
+      ? units.find((u) => u && u.alive && u.team === 'player' && u.uid === opts.currentSquadCamUid && u.typeId !== 'hq_bunker') || null
+      : null;
+    if (tx != null && ty != null) {
+      let best = curU;
+      let bestD = curU ? Math.hypot(curU.x - tx, curU.y - ty) : Infinity;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u || !u.alive || u.team !== 'player' || u.embarkedInId != null || u.typeId === 'hq_bunker') continue;
+        const d = Math.hypot(u.x - tx, u.y - ty);
+        if (d + 1.5 < bestD) {
+          bestD = d;
+          best = u;
+        }
+      }
+      focusUnit = best;
+    } else {
+      focusUnit = curU || units.find((u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.typeId !== 'hq_bunker') || null;
+    }
+  }
+  if (!focusUnit) return null;
+
+  let lookDx = 0;
+  let lookDy = -1;
+  const isStrike = order.type === 'attack' || order.type === 'fire' ||
+    (order.type === 'hq' && order.supportId !== 'hq_satellite');
+
+  if (isStrike && tx != null && ty != null && (tx !== focusUnit.x || ty !== focusUnit.y)) {
+    lookDx = tx - focusUnit.x;
+    lookDy = ty - focusUnit.y;
+  } else if ((order.type === 'move' || order.type === 'swap') && Array.isArray(order.path) && order.path.length >= 2) {
+    const p0 = order.path[0];
+    const pLast = order.path[Math.min(2, order.path.length - 1)];
+    if (p0 && pLast && (pLast.x !== p0.x || pLast.y !== p0.y)) {
+      lookDx = pLast.x - p0.x;
+      lookDy = pLast.y - p0.y;
+    } else if (tx != null && ty != null && (tx !== focusUnit.x || ty !== focusUnit.y)) {
+      lookDx = tx - focusUnit.x;
+      lookDy = ty - focusUnit.y;
+    }
+  } else if (tx != null && ty != null && (tx !== focusUnit.x || ty !== focusUnit.y)) {
+    lookDx = tx - focusUnit.x;
+    lookDy = ty - focusUnit.y;
+  } else {
+    // Stationary defend / medkit / ability: look toward nearest spotted enemy (or North toward frontline, never South at rear fence!)
+    let nearestEnemy = null;
+    let bestEnDist = Infinity;
+    for (let i = 0; i < units.length; i++) {
+      const eu = units[i];
+      if (!eu || !eu.alive || eu.team === 'player' || eu.embarkedInId != null) continue;
+      if (!visibleToPlayer(state, eu)) continue;
+      const d = Math.hypot(eu.x - focusUnit.x, eu.y - focusUnit.y);
+      if (d < bestEnDist) {
+        bestEnDist = d;
+        nearestEnemy = eu;
+      }
+    }
+    if (nearestEnemy && (nearestEnemy.x !== focusUnit.x || nearestEnemy.y !== focusUnit.y)) {
+      lookDx = nearestEnemy.x - focusUnit.x;
+      lookDy = nearestEnemy.y - focusUnit.y;
+    } else {
+      lookDx = 0;
+      lookDy = -1;
+    }
+  }
+
+  const desiredYaw = Math.atan2(-lookDy, lookDx);
+  const tid = focusUnit.typeId;
+  const isIndirectOrFpv = Boolean(
+    isStrike && (
+      order.type === 'hq' ||
+      tid === 'fpv' ||
+      tid === 'fpv_fiber' ||
+      tid === 'mor' ||
+      tid === 'mortar'
+    )
+  );
+  const spd = Math.max(0.5, Math.min(4, Number(opts.speed) || 1));
+  const tileDist = (tx != null && ty != null) ? Math.hypot(tx - focusUnit.x, ty - focusUnit.y) : 5;
+  const liftDurationMs = isIndirectOrFpv
+    ? ((tid === 'fpv' || tid === 'fpv_fiber')
+        ? (computeFpvStrikeFlightMs(tileDist, spd) + Math.round(520 / Math.max(1, spd)))
+        : Math.round(1150 / Math.max(1, spd)))
+    : 0;
+
+  return {
+    unitId: focusUnit.uid,
+    desiredYaw,
+    isStrike,
+    isMove: order.type === 'move' || order.type === 'swap',
+    isIndirectOrFpv,
+    liftMeters: isIndirectOrFpv ? 1.32 : 0,
+    liftDurationMs,
+    targetGx: tx,
+    targetGy: ty
+  };
+}
+
+/**
+ * FoW-safe Enemy Turn SquadCam Observer selector (Prompt 4/5):
+ * NEVER places SquadCam behind an enemy unit. Anchors on the attacked allied squad (or nearest observing
+ * allied squad) and turns gaze toward the acting enemy ONLY if that enemy is legitimately visible under FoW.
+ */
+export function planEnemyTurnSquadCamObserver(state, act, currentSquadCamUid = null) {
+  if (!state || !act) return null;
+  const units = Array.isArray(state.units) ? state.units : [];
+  const tx = Number.isFinite(act.toX) ? Number(act.toX) : null;
+  const ty = Number.isFinite(act.toY) ? Number(act.toY) : null;
+  const fx = Number.isFinite(act.fromX) ? Number(act.fromX) : null;
+  const fy = Number.isFinite(act.fromY) ? Number(act.fromY) : null;
+
+  // 1. Prefer the directly attacked alive allied squad
+  let ally = null;
+  if (tx != null && ty != null) {
+    ally = units.find(
+      (u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.typeId !== 'hq_bunker' &&
+        Math.round(u.x) === Math.round(tx) && Math.round(u.y) === Math.round(ty)
+    ) || null;
+  }
+
+  const curAlly = currentSquadCamUid != null
+    ? units.find((u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.uid === currentSquadCamUid && u.typeId !== 'hq_bunker') || null
+    : null;
+
+  const isIndoorTile = (u) => Boolean(state.grid?.[u.y]?.[u.x]?.buildingId);
+  const refX = tx ?? fx;
+  const refY = ty ?? fy;
+  if (!ally && refX != null && refY != null) {
+    if (curAlly && !isIndoorTile(curAlly) && Math.hypot(curAlly.x - refX, curAlly.y - refY) <= 5.5) {
+      ally = curAlly;
+    } else {
+      let bestScore = Infinity;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u || !u.alive || u.team !== 'player' || u.embarkedInId != null || u.typeId === 'hq_bunker') continue;
+        // Prefer open-street / courtyard observers over indoor partition rooms unless indoor squad is directly attacked
+        const d = Math.hypot(u.x - refX, u.y - refY) + (isIndoorTile(u) ? 4.5 : 0);
+        if (d < bestScore) {
+          bestScore = d;
+          ally = u;
+        }
+      }
+    }
+  }
+  if (!ally) {
+    ally = (curAlly && !isIndoorTile(curAlly) ? curAlly : null) ||
+      units.find((u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.typeId !== 'hq_bunker' && !isIndoorTile(u)) ||
+      curAlly ||
+      units.find((u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.typeId !== 'hq_bunker') ||
+      null;
+  }
+  if (!ally) return null;
+
+  // 2. Strict FoW check on enemy actor before turning camera toward enemy position!
+  const enemyUnit = act.unitId != null ? units.find((u) => u && u.uid === act.unitId) || null : null;
+  const enemyGx = act.type === 'move' ? (tx ?? fx) : (fx ?? tx);
+  const enemyGy = act.type === 'move' ? (ty ?? fy) : (fy ?? ty);
+  const enemyVisible = Boolean(
+    enemyGx != null &&
+    enemyGy != null &&
+    enemyUnit &&
+    enemyUnit.team === 'enemy' &&
+    visibleToPlayer(state, enemyUnit, enemyGx, enemyGy)
+  );
+
+  let desiredYaw = null;
+  if (enemyVisible && (Math.round(enemyGx) !== ally.x || Math.round(enemyGy) !== ally.y)) {
+    desiredYaw = Math.atan2(-(enemyGy - ally.y), enemyGx - ally.x);
+  } else if (act.type === 'hq' && tx != null && ty != null && (Math.round(tx) !== ally.x || Math.round(ty) !== ally.y)) {
+    desiredYaw = Math.atan2(-(ty - ally.y), tx - ally.x);
+  } else {
+    // Unspotted enemy action: keep honest gaze toward nearest spotted enemy (or North down the street toward frontline)
+    let nearestVisEn = null;
+    let bestVisD = Infinity;
+    for (let i = 0; i < units.length; i++) {
+      const eu = units[i];
+      if (!eu || !eu.alive || eu.team !== 'enemy' || eu.embarkedInId != null) continue;
+      if (!visibleToPlayer(state, eu)) continue;
+      const d = Math.hypot(eu.x - ally.x, eu.y - ally.y);
+      if (d < bestVisD) {
+        bestVisD = d;
+        nearestVisEn = eu;
+      }
+    }
+    if (nearestVisEn && (nearestVisEn.x !== ally.x || nearestVisEn.y !== ally.y)) {
+      desiredYaw = Math.atan2(-(nearestVisEn.y - ally.y), nearestVisEn.x - ally.x);
+    } else {
+      desiredYaw = Math.PI * 0.5;
+    }
+  }
+
+  return {
+    allyUnitId: ally.uid,
+    desiredYaw,
+    enemyVisible
+  };
 }
 
 /**
@@ -3363,6 +3652,22 @@ export function planAutoBattleCameraFrame(state, order, opts = {}) {
       Number.isFinite(fromY) &&
       (!u || u.team === 'player' || visibleToPlayer(state, u, fromX, fromY))
     );
+    const isFpvOrder = Boolean(u && (u.typeId === 'fpv' || u.typeId === 'fpv_fiber'));
+    if (isFpvOrder) {
+      const fpvPlan = planFpvCorridorCameraFrame(state, fromX, fromY, tx, ty, {
+        minDist,
+        maxDist,
+        shooterVisible,
+        speed: opts.speed
+      });
+      return {
+        skipCamera: false,
+        isStrike: true,
+        isFpvStrike: true,
+        reason: 'fpv_corridor',
+        ...fpvPlan
+      };
+    }
     const sx = shooterVisible ? fromX : tx;
     const sy = shooterVisible ? fromY : ty;
     const halfDx = Math.abs(tx - sx) * 0.5;

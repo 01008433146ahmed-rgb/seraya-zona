@@ -538,22 +538,33 @@ class Demo3dPipController {
         let probeGeo = null;
         let probeGroup = null;
         let sampleUnit = null;
-        let addedSample = false;
+        const addedUnits = [];
+        const savedVis = [];
 
         let probeCleaned = false;
         const cleanupProbe = () => {
           if (probeCleaned) return;
           probeCleaned = true;
           this._cleanupWarmupProbe = null;
-          if (addedSample && sampleUnit?.group?.parent === this.unitRoot) {
-            this.unitRoot.remove(sampleUnit.group);
+          for (let i = savedVis.length - 1; i >= 0; i--) {
+            const [obj, vis, fc] = savedVis[i];
+            obj.visible = vis;
+            obj.frustumCulled = fc;
           }
+          savedVis.length = 0;
+          for (const u of addedUnits) {
+            if (u?.group?.parent === this.unitRoot) {
+              this.unitRoot.remove(u.group);
+            }
+          }
+          addedUnits.length = 0;
           if (probeGroup && probeGroup.parent === this.scene) {
             this.scene.remove(probeGroup);
           }
           probeGeo?.dispose();
           probeGeo = null;
           probeGroup = null;
+          this.fx?.beginFrame?.();
         };
         this._cleanupWarmupProbe = cleanupProbe;
 
@@ -601,12 +612,24 @@ class Demo3dPipController {
             this.camera.position.copy(sampleUnit.fpsCamRest.pos);
             this.camera.lookAt(sampleUnit.fpsCamRest.lookAt);
           }
-          addedSample = Boolean(sampleUnit && this.unitRoot.children.length === 0);
-          if (addedSample) {
-            this.unitRoot.add(sampleUnit.group);
+          if (this.unitRoot.children.length === 0) {
+            for (const wid of WARMUP_UNITS) {
+              const wu = this._getOrBuildUnit(wid);
+              if (wu?.group && !wu.group.parent) {
+                this.unitRoot.add(wu.group);
+                addedUnits.push(wu);
+              }
+            }
           }
           this.diorama.setPositionPreset('infantry');
           this.diorama.setEntrenched?.(true);
+          this.scene.traverse((obj) => {
+            if (obj !== this.scene && !obj.isLight) {
+              savedVis.push([obj, obj.visible, obj.frustumCulled]);
+              obj.visible = true;
+              obj.frustumCulled = false;
+            }
+          });
 
           if (typeof this.renderer.compileAsync === 'function') {
             this.renderer
@@ -948,7 +971,9 @@ class Demo3dPipController {
     const startUnitElapsed = startUnitNorm * (unit.duration || durationSec);
     unit.update(startUnitNorm, startUnitElapsed, this._modeObj, this.camera, this.fx, this.opticOverlay);
     this.opticOverlay.applyExteriorFinishIfClear?.(1);
-    this.renderer.render(this.scene, this.camera);
+    if (this.paused || !this.warmedUp) {
+      this.renderer.render(this.scene, this.camera);
+    }
     if (this.progressBarEl) this.progressBarEl.style.width = '2%';
 
     const endMs = typeof performance !== 'undefined' ? performance.now() : startMs;

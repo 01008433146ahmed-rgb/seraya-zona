@@ -278,7 +278,8 @@ try {
           a.flight++;
           if (fl.isFiber) {
             a.smoke=Math.max(a.smoke,R._lastSmoke3dTriangles);
-            if(!R._ewDomeCount || !meta(25)?.nodes || R._lastRenderedWrecks.size) a.missingDome++;
+            // Prompt 5/5: EW dome is contextual (shown only when EW or radio UAV-1 is selected; hidden for EW-immune fiber UAV-2!)
+            if(R._ewDomeCount || !meta(25)?.nodes || R._lastRenderedWrecks.size) a.missingDome++;
             const t=R._flightThreads[0], spec=R._fx3d.find(f=>f.kind==='fpv_dive')?.fpvStrikeSpec;
             if(t && spec) {
               a.linked++;
