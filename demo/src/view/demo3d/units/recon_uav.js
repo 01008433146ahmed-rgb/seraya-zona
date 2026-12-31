@@ -10,8 +10,8 @@
 //   with smooth optical zoom & real enemy target acquisition brackets!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=7cae110824f7';
-import { registerUnit } from './registry.js?v=7cae110824f7';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=6377f736fbba';
+import { registerUnit } from './registry.js?v=6377f736fbba';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -20,8 +20,8 @@ import {
   clamp01,
   lerp,
   smooth01
-} from '../scene/geomUtils.js?v=7cae110824f7';
-import { getRotorBlurTexture } from '../scene/smokeSystem.js?v=7cae110824f7';
+} from '../scene/geomUtils.js?v=6377f736fbba';
+import { getRotorBlurTexture } from '../scene/smokeSystem.js?v=6377f736fbba';
 
 function createReconUavUnit(materials) {
   const group = new THREE.Group();

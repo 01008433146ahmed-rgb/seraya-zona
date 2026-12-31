@@ -10,43 +10,43 @@
 // - Emits idempotent `onImpact` (and immediately flushes on skip/preempt/stop).
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../vendor/three/three.module.min.js?v=7cae110824f7';
-import { t } from '../../i18n.js?v=7cae110824f7';
-import { UNITS_BY_ID } from './unitsManifest.js?v=7cae110824f7';
-import { createPBRForge } from './materials/pbrForge.js?v=7cae110824f7';
-import { buildProceduralEnvironment } from './scene/envSky.js?v=7cae110824f7';
-import { createDiorama } from './scene/diorama.js?v=7cae110824f7';
-import { createFXSystem } from './scene/fxSystem.js?v=7cae110824f7';
-import { createOpticOverlay } from './scene/opticOverlay.js?v=7cae110824f7';
+import * as THREE from '../../../vendor/three/three.module.min.js?v=6377f736fbba';
+import { t } from '../../i18n.js?v=6377f736fbba';
+import { UNITS_BY_ID } from './unitsManifest.js?v=6377f736fbba';
+import { createPBRForge } from './materials/pbrForge.js?v=6377f736fbba';
+import { buildProceduralEnvironment } from './scene/envSky.js?v=6377f736fbba';
+import { createDiorama } from './scene/diorama.js?v=6377f736fbba';
+import { createFXSystem } from './scene/fxSystem.js?v=6377f736fbba';
+import { createOpticOverlay } from './scene/opticOverlay.js?v=6377f736fbba';
 import {
   getProceduralSmokeTexture,
   getRotorBlurTexture,
   getContactShadowTexture
-} from './scene/smokeSystem.js?v=7cae110824f7';
-import { getUnitBuilder } from './units/registry.js?v=7cae110824f7';
+} from './scene/smokeSystem.js?v=6377f736fbba';
+import { getUnitBuilder } from './units/registry.js?v=6377f736fbba';
 
 // Register all 19 combat unit builders + 2 HQ recon builders
-import './units/mor.js?v=7cae110824f7';
-import './units/fpv_fiber.js?v=7cae110824f7';
-import './units/tnk.js?v=7cae110824f7';
-import './units/ass.js?v=7cae110824f7';
-import './units/apc.js?v=7cae110824f7';
-import './units/mrl.js?v=7cae110824f7';
-import './units/atg.js?v=7cae110824f7';
-import './units/par.js?v=7cae110824f7';
-import './units/inf.js?v=7cae110824f7';
-import './units/tec.js?v=7cae110824f7';
-import './units/fpv.js?v=7cae110824f7';
-import './units/bmb.js?v=7cae110824f7';
-import './units/aid.js?v=7cae110824f7';
-import './units/eng.js?v=7cae110824f7';
-import './units/hel.js?v=7cae110824f7';
-import './units/crm.js?v=7cae110824f7';
-import './units/bal.js?v=7cae110824f7';
-import './units/sbm.js?v=7cae110824f7';
-import './units/usv.js?v=7cae110824f7';
-import './units/recon_uav.js?v=7cae110824f7';
-import './units/sat_recon.js?v=7cae110824f7';
+import './units/mor.js?v=6377f736fbba';
+import './units/fpv_fiber.js?v=6377f736fbba';
+import './units/tnk.js?v=6377f736fbba';
+import './units/ass.js?v=6377f736fbba';
+import './units/apc.js?v=6377f736fbba';
+import './units/mrl.js?v=6377f736fbba';
+import './units/atg.js?v=6377f736fbba';
+import './units/par.js?v=6377f736fbba';
+import './units/inf.js?v=6377f736fbba';
+import './units/tec.js?v=6377f736fbba';
+import './units/fpv.js?v=6377f736fbba';
+import './units/bmb.js?v=6377f736fbba';
+import './units/aid.js?v=6377f736fbba';
+import './units/eng.js?v=6377f736fbba';
+import './units/hel.js?v=6377f736fbba';
+import './units/crm.js?v=6377f736fbba';
+import './units/bal.js?v=6377f736fbba';
+import './units/sbm.js?v=6377f736fbba';
+import './units/usv.js?v=6377f736fbba';
+import './units/recon_uav.js?v=6377f736fbba';
+import './units/sat_recon.js?v=6377f736fbba';
 
 const MIN_RUN_SEC = 2.5;
 const MAX_RUN_SEC = 3.5;
@@ -465,6 +465,35 @@ class Demo3dPipController {
     this._sharedTextures = sharedTextures;
 
     const diorama = createDiorama(materials);
+    // Each panel block has a full-height interior box. Isolate its materials
+    // from the street and vehicles before shader warmup.
+    if (diorama.root.name === 'Diorama_Alt_Bakhmut') {
+      const facades = new Map();
+      for (const block of diorama.root.children) {
+        if (!block.children.some(o => o.geometry?.type === 'BoxGeometry' &&
+            o.geometry.parameters.width > 8 && o.geometry.parameters.height > 4)) continue;
+        block.traverse(o => {
+          if (!o.isMesh || !o.material?.isMaterial) return;
+          let mat = facades.get(o.material);
+          if (!mat) {
+            mat = o.material.clone();
+            mat.name = 'BakhmutPanel';
+            mat.onBeforeCompile = shader => {
+              // Preserve panel seams and windows through fog and tone mapping.
+              shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', `
+                #include <fog_fragment>
+                float panelLight = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+                gl_FragColor.rgb = vec3(1.12, 1.00, 0.80) * panelLight
+                  + vec3(0.08, 0.065, 0.048) * smoothstep(0.13, 0.46, panelLight);
+              `);
+            };
+            facades.set(o.material, mat);
+            sharedMaterials.add(mat);
+          }
+          o.material = mat;
+        });
+      }
+    }
     diorama.syncLighting(
       this.sunLight.color,
       this.sunLight.intensity,
@@ -775,12 +804,22 @@ class Demo3dPipController {
     }
   }
 
+  _setPipBadge({ text, style = '' }) {
+    if (!this.badgeEl) return;
+    this.badgeEl.textContent = text;
+    this.badgeEl.className = ('demo3d-pip-badge ' + style).trim();
+  }
+
   _fireImpactOnce(run, meta = {}) {
     if (!run || run.impactFired) return;
     const preFireSkip = !run.fireFired;
     // Never fire a delayed launch sound simultaneously with impact/skip
     run.onFire = null;
     run.impactFired = true;
+    if (run.guided && this.currentRun === run && !meta.skipped && !meta.stopped && !meta.preempted) {
+      this._setPipBadge(run.result);
+      this.wrapEl.classList.toggle('is-jammed', run.jammed);
+    }
     this.impactCount += 1;
     this.lastImpactAtSec = Number(run.elapsedSec.toFixed(3));
     const cb = run.onImpact;
@@ -896,30 +935,19 @@ class Demo3dPipController {
       const unitLabel = spec.attackerName || (meta ? meta.nameRu : unitId.toUpperCase());
       this.titleEl.textContent = unitLabel;
     }
-    if (this.badgeEl) {
-      if (jammed) {
-        this.badgeEl.textContent = t(lang, 'demo3d.pip_jammed');
-        this.badgeEl.className = 'demo3d-pip-badge is-jam';
-      } else if (spec.badgeText) {
-        this.badgeEl.textContent = spec.badgeText;
-        this.badgeEl.className = 'demo3d-pip-badge';
-      } else if (killed) {
-        this.badgeEl.textContent = t(lang, 'demo3d.pip_kill');
-        this.badgeEl.className = 'demo3d-pip-badge is-kill';
-      } else if (damageDealt > 0) {
-        this.badgeEl.textContent = t(lang, 'demo3d.pip_hit', { dmg: damageDealt });
-        this.badgeEl.className = 'demo3d-pip-badge is-hit';
-      } else {
-        this.badgeEl.textContent = t(lang, 'demo3d.pip_live');
-        this.badgeEl.className = 'demo3d-pip-badge';
-      }
-    }
+    const guided = unitId === 'fpv' || unitId === 'fpv_fiber';
+    const result = jammed ? { text: t(lang, 'demo3d.pip_jammed'), style: 'is-jam' }
+      : spec.badgeText ? { text: spec.badgeText }
+      : killed ? { text: t(lang, 'demo3d.pip_kill'), style: 'is-kill' }
+      : damageDealt > 0 ? { text: t(lang, 'demo3d.pip_hit', { dmg: damageDealt }), style: 'is-hit' }
+      : { text: t(lang, 'demo3d.pip_live') };
+    this._setPipBadge(guided ? { text: lang === 'ru' ? 'НАВЕДЕНИЕ' : 'GUIDANCE' } : result);
     if (this.skipHintEl) {
       this.skipHintEl.textContent = t(lang, 'demo3d.pip_skip');
     }
 
     this.wrapEl.classList.remove('hidden', 'is-fading');
-    this.wrapEl.classList.toggle('is-jammed', jammed);
+    this.wrapEl.classList.toggle('is-jammed', !guided && jammed);
     this._syncViewportSize();
 
     this._modeObj.gridX = Number.isFinite(spec.gridX) ? spec.gridX : 9;
@@ -940,11 +968,13 @@ class Demo3dPipController {
     this.lastImpactAtSec = 0;
     this.lastEntrenched = entrenched;
     this.currentRun = {
+      guided, result, lang,
       unit,
       unitId,
       isRecon,
       elapsedSec: 0,
       firstFrameRendered: false,
+      flight: spec.flight, impactSec,
       durationSec,
       jammed,
       entrenched,
@@ -987,6 +1017,15 @@ class Demo3dPipController {
     return true;
   }
 
+  syncFlightImpact(flight) {
+    const run = this.currentRun;
+    if (run?.flight !== flight || run.impactFired || !this.active) return;
+    this._cancelRaf();
+    run.firstFrameRendered = true;
+    run.elapsedSec = run.impactSec;
+    this._stepFrame(performance.now());
+  }
+
   _stepFrame(now) {
     this._rafId = null;
     if (!this.active || !this.currentRun || this.paused || this.contextLost) return;
@@ -1006,7 +1045,11 @@ class Demo3dPipController {
     this._lastFrameMs = now;
     this._totalTime += dt;
 
-    run.elapsedSec += dt;
+    if (run.flight && !run.flight.contact) {
+      run.elapsedSec = run.impactSec * run.flight.progress();
+    } else {
+      run.elapsedSec += dt;
+    }
     const wallNorm = Math.min(1, run.elapsedSec / run.durationSec);
     const unitNorm = mapWallNormToUnitNorm(run.unitId, wallNorm, run.durationSec);
     const unitElapsed = unitNorm * (run.unit.duration || run.durationSec);
@@ -1028,6 +1071,10 @@ class Demo3dPipController {
       this.progressBarEl.style.width = `${Math.round(wallNorm * 100)}%`;
     }
 
+    if (run.guided && !run.approach && !run.impactFired && wallNorm >= .4) {
+      run.approach = true;
+      this._setPipBadge({ text: run.lang === 'ru' ? 'ЗАХОД НА ЦЕЛЬ' : 'FINAL APPROACH' });
+    }
     if (!run.fireFired && unitNorm >= run.fireUnitNorm) {
       this._fireLaunchOnce(run);
     }

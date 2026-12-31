@@ -1,4 +1,4 @@
-import { visibleToPlayer } from '../view/visibility.js?v=7cae110824f7';
+import { visibleToPlayer } from '../view/visibility.js?v=6377f736fbba';
 // ═══════════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Semi-Auto "Smart HQ [Auto]" Tactical Director
 // 100% UI / presentation-layer advisor & click-guard (ZERO src/core/ edits!)
@@ -17,15 +17,15 @@ import { visibleToPlayer } from '../view/visibility.js?v=7cae110824f7';
 //      "Pull Up Behind Infantry (Into Cover)" + End-Turn Rear-Echelon Safety Check.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=7cae110824f7';
-import { getUnitType, getUtilityAp, getAvailableMoveAp, spendCombatAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=7cae110824f7';
-import { MapEngine } from '../core/map.js?v=7cae110824f7';
-import { CombatSystem } from '../core/combat.js?v=7cae110824f7';
-import { UnitManager, previewIdleRecovery } from '../core/units.js?v=7cae110824f7';
-import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=7cae110824f7';
+import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=6377f736fbba';
+import { getUnitType, getUtilityAp, getAvailableMoveAp, spendCombatAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=6377f736fbba';
+import { MapEngine } from '../core/map.js?v=6377f736fbba';
+import { CombatSystem } from '../core/combat.js?v=6377f736fbba';
+import { UnitManager, previewIdleRecovery } from '../core/units.js?v=6377f736fbba';
+import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=6377f736fbba';
 export { previewIdleRecovery };
-import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=7cae110824f7';
-import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=7cae110824f7';
+import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=6377f736fbba';
+import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=6377f736fbba';
 
 export const FIRST_ECHELON_TYPES = Object.freeze([
   'inf', 'ass', 'par', 'eng', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'hel'
@@ -3624,7 +3624,12 @@ export function planAutoBattleCameraFrame(state, order, opts = {}) {
     return { skipCamera: true, isStrike: false, reason: 'empty', postExplosionHoldMs };
   }
   if (order.type === 'satellite') {
-    return { skipCamera: true, isStrike: false, reason: 'satellite_full_scan', postExplosionHoldMs: 520 };
+    // The full-map order has no cursor. Frame the northern staging area on Bakhmut.
+    const city = state.scenarioId === 'bakhmut';
+    const focusGx = city ? Math.floor(state.width / 2) : order.targetX ?? order.toX ?? Math.floor(state.width / 2);
+    const focusGy = city ? Math.floor(state.height / 4) : order.targetY ?? order.toY ?? Math.floor(state.height / 2);
+    return { skipCamera: false, isStrike: false, reason: 'satellite_scan', focusGx, focusGy,
+      panMs: 530, scanMs: 1160, postExplosionHoldMs: 650 };
   }
 
   const u = order.unitId != null
@@ -3726,7 +3731,7 @@ export function planAutoBattleCameraFrame(state, order, opts = {}) {
   }
 
   // Skip camera flights on cold 1-tile rear shifts (or 0-tile ability/defend/EW) without fire contact!
-  if (stepTiles <= 1 && !nearContact) {
+  if (stepTiles <= 1 && !nearContact && (order.type !== 'move' || inCentralWindow(fromX,fromY))) {
     return { skipCamera: true, isStrike: false, reason: 'cold_1tile_shift', postExplosionHoldMs };
   }
   if (inCentralWindow(fromX, fromY) && inCentralWindow(toX, toY)) {
@@ -3737,8 +3742,8 @@ export function planAutoBattleCameraFrame(state, order, opts = {}) {
     skipCamera: false,
     isStrike: false,
     reason: 'frontline_maneuver',
-    focusGx: (fromX + toX) * 0.5,
-    focusGy: (fromY + toY) * 0.5,
+    focusGx: order.type === 'move' ? fromX : (fromX + toX) * 0.5,
+    focusGy: order.type === 'move' ? fromY : (fromY + toY) * 0.5,
     targetGx: toX,
     targetGy: toY,
     dist: Math.max(minDist, Math.min(25.6, Math.max(22.2, curDist))),

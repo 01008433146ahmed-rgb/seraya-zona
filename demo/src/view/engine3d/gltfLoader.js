@@ -5,7 +5,7 @@
 // into our 11-float PBR Vertex format & articulated UnitRig3D structure.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { MeshBuilder3D, RigNode3D, UnitRig3D } from './meshBuilder.js?v=7cae110824f7';
+import { MeshBuilder3D, RigNode3D, UnitRig3D } from './meshBuilder.js?v=6377f736fbba';
 
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const CHUNK_JSON = 0x4e4f534a; // "JSON"

@@ -20,7 +20,7 @@ import {
   BAKHMUT_TACTICAL_V2,
   BAKHMUT_FLANK_CORRIDORS,
   isBakhmutTacticalV2
-} from './config.js?v=7cae110824f7';
+} from './config.js?v=6377f736fbba';
 import {
   nextRand,
   nextRandInt,
@@ -30,7 +30,7 @@ import {
   getUnitById,
   getUnitAt, observeSector,
   getAliveUnits
-} from './state.js?v=7cae110824f7';
+} from './state.js?v=6377f736fbba';
 
 export const ISO_ELEVATION_PX = 8;
 

@@ -8,7 +8,7 @@
 //      WebAudio `radioBus` with automatic -7 dB sidechain ducking on combat!
 // ═══════════════════════════════════════════════════════════════════════
 
-import { soundEngine } from './sound.js?v=7cae110824f7';
+import { soundEngine } from './sound.js?v=6377f736fbba';
 
 export const UNIT_BARK_COOLDOWN_MS = 3500;
 export const RADIO_AIR_GAP_MS = 280; // 0.28s air pause strictly AFTER current clip `ended` event!

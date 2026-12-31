@@ -8,8 +8,8 @@
 //   massive terminal direct-hit detonation!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=7cae110824f7';
-import { registerUnit } from './registry.js?v=7cae110824f7';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=6377f736fbba';
+import { registerUnit } from './registry.js?v=6377f736fbba';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -17,7 +17,7 @@ import {
   makeInstancedBolts,
   clamp01,
   lerp
-} from '../scene/geomUtils.js?v=7cae110824f7';
+} from '../scene/geomUtils.js?v=6377f736fbba';
 
 export function createCruiseMissileUnit(materials, ctx) {
   const group = new THREE.Group();

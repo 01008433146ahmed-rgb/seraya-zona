@@ -4,9 +4,9 @@
 // ZERO Minecraft stepped tile cliffs, ZERO green cone trees, ZERO pool-blue!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { canTraverseCellEdge, getCellPortal } from '../../core/map.js?v=7cae110824f7';
-import { TILE_WORLD_SIZE, ELEV_WORLD_STEP } from './math3d.js?v=7cae110824f7';
-import { MeshBuilder3D, makeRng3D, shadeCol, mixCol } from './meshBuilder.js?v=7cae110824f7';
+import { canTraverseCellEdge, getCellPortal } from '../../core/map.js?v=6377f736fbba';
+import { TILE_WORLD_SIZE, ELEV_WORLD_STEP } from './math3d.js?v=6377f736fbba';
+import { MeshBuilder3D, makeRng3D, shadeCol, mixCol } from './meshBuilder.js?v=6377f736fbba';
 
 function getBiomePalette(weather = 'clear') {
   if (weather === 'winter_frost') {
@@ -1889,12 +1889,32 @@ export function panelConcrete1464(seed) {
 // Bake the same mineral finish into playable, perimeter and debris buffers.
 // Preserve the value gradient of cast shadows, soot, joints and window recesses.
 // The shader uses negative spec for fire and packed distances for floor plans.
-export function finishBakhmutMasonry(data, start = 0) {
+export function finishBakhmutMasonry(data, start = 0, eastRoofY = null) {
   for (let i=start; i<data.length; i+=11) {
     const tag = data[i+10];
     if (tag <= -30 || data[i+9] === archFireMat || tag === -25) continue;
     const g = Math.max(.012, data[i+7]);
     const r = data[i+6], b = data[i+8];
+    if (eastRoofY != null) {
+      const dy = data[i+1]-eastRoofY;
+      // Preserve the offsets between the tar deck, its rolls and the coping.
+      // Do not lift the recessed windows or the charred edges of open rooms.
+      if (data[i+4]>.94 && dy>-.055 && dy<.035 && g<.21) {
+        const dust = Math.min(1,Math.max(0,(g-.04)*10 + dy*16));
+        data[i+6]=(38+12*dust)/255;
+        data[i+7]=(35+10*dust)/255;
+        data[i+8]=(32+8*dust)/255;
+        continue;
+      }
+      if (dy>-.055 || g>.18) {
+        const trim = dy>-.055 && g>.09;
+        const value = Math.min(.498,g*1.18+(trim ? .09 : .015));
+        data[i+6]=value*1.19;
+        data[i+7]=value;
+        data[i+8]=value*.76;
+        continue;
+      }
+    }
     if (r >= g*1.17 && b <= g*.79) continue;
     const value = Math.min(.51, g * (g > .16 && g < .38 ? 1.15 : 1));
     data[i+6] = Math.max(r, value*1.22);
@@ -3289,7 +3309,7 @@ function roadClearance(x,z) {
 // These surfaces share the avenue's actual material pass, atlas and normals.
 // The existing nine-cell extensions end at x=-18 / 54 and z=28.26.
 export const BAKHMUT_ROADS = {
-  crossings:[-.66,34.54],
+  crossings:[-.92,34.54],
   northCrossings:[3,33],
   northAxis:(.52+7.66)/2,
   alleyCrossings:[13,21,29],
@@ -3304,6 +3324,77 @@ export const BAKHMUT_ROADS = {
   nwFrameAtZ, nwEndZ: NW_END_Z, nwGrade: NW_GRADE,
   seX: SE_TURN_X+SE_BRANCH_WIDTH/2, seGrade:.42, seWidth:SE_BRANCH_WIDTH
 };
+
+// World-space kerb faces. The west row leads to the dropped sill between
+// the two islands. The SE branch width is measured along X, not its normal.
+export function bakhmutCrosswalks() {
+  const {crossings, northCrossings, alleyCrossings, alleyStripeEnd, halfCrossing,
+    seX, seGrade, seWidth} = BAKHMUT_ROADS;
+  const seZ = 30.85;
+  const across = (x,lo,hi,count) => ({x,z:(lo+hi)/2,angle:Math.PI/2,span:hi-lo,count});
+  return [
+    // Shorter bars fit between the west hedgehogs and the island return.
+    {...across(crossings[0],20.65,28.02,11),length:1.46},
+    across(crossings[1],20.65,25.87,8),
+    ...northCrossings.map(x=>across(x,.52,7.66,11)),
+    ...alleyCrossings.map(x=>({x,z:alleyStripeEnd-.68,angle:0,span:2-2*.34,count:3})),
+    {x:-10.15,z:19.05,angle:0,span:6.2,count:10},
+    {x:seX+(seZ-28.02)*seGrade,z:seZ,angle:-Math.atan(seGrade),
+      span:seWidth/Math.hypot(1,seGrade),count:10}
+  ].map(row=>{
+    const length=row.length ?? (row.span<2 ? 1.36 : halfCrossing*2);
+    const thickness=row.span<2 ? .11 : .30, inset=.40;
+    const pitch=(row.span-2*inset-thickness)/(row.count-1);
+    return {...row,length,thickness,pitch,start:inset-row.span/2};
+  });
+}
+
+// Bake directly into the road albedo so the markings follow its depth,
+// wear and mip levels without extra geometry or a decal pass.
+export function paintBakhmutJunctions(ctx, noise) {
+  const {northAxis,nwFrameAtZ,nwEndZ} = BAKHMUT_ROADS;
+  const rows = bakhmutCrosswalks();
+  const stripe = (x,z,w,h,i) => {
+    ctx.fillStyle=['#979186','#8D887E','#9E988D','#928D82'][i%4];
+    ctx.fillRect(x,z,w,h);
+    ctx.fillStyle='rgba(58,56,53,.44)';
+    for (let j=0;j<8;j++)
+      ctx.fillRect(x+(w-.055)*noise(i,j,377),z+(h-.052)*noise(i,j,33),.055,.052);
+  };
+  for (const {x,z,angle,count,length,thickness,pitch,start} of rows) {
+    ctx.save();
+    ctx.translate(x,z);
+    ctx.rotate(angle);
+    for(let i=0;i<count;i++)
+      stripe(start+i*pitch,-length/2,thickness,length,i);
+    ctx.restore();
+  }
+  // Leave the centre lines open through the crossings and the forest gate.
+  const dashes=[5.7,8.8,11.9,15,21,24.1,27.2,30.3,36.5];
+  for (const [i,x] of dashes.entries()) stripe(x-.725,northAxis-.0525,1.45,.105,60+i);
+  const stroke = (points,w,dashes) => {
+    ctx.strokeStyle='rgba(130,127,120,.87)';
+    ctx.lineCap='butt';
+    ctx.lineWidth=w;
+    ctx.setLineDash(dashes);
+    ctx.beginPath();
+    for (const [x,z] of points) ctx.lineTo(x,z);
+    ctx.stroke();
+  };
+  const se=rows[rows.length-1];
+  ctx.save();
+  ctx.translate(se.x,se.z);
+  ctx.rotate(se.angle);
+  stroke([[0,1.2],[0,34]],.098,[1.45,1.65]);
+  ctx.restore();
+  const curve=[];
+  for (let i=0;i<=48;i++) curve.push(nwFrameAtZ(17.85+(nwEndZ-17.85)*i/48));
+  curve.push(nwFrameAtZ(-20));
+  stroke(curve,.098,[1.45,1.65]);
+  stroke([[-8.2,7.78],[-.25,7.78]],.096,[1.15,1.35]);
+  return {northMarkingCount:dashes.length,sideStreetMouthZebraCount:rows.length};
+}
+
 // Low broken slabs in two or three clusters at the lip. Fine aggregate is
 // part of the inner polar mesh, so no chips scatter onto the open roadway.
 export function emitRoadDetails3D(mb, craters, manholes, radiusAt, noise, recordRim) {
@@ -15164,7 +15255,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     cutFullMb.pushVertex(...r0, 0, 1, 0, roof, 1.0, -21.0);
     cutFullMb.pushVertex(...r2, 0, 1, 0, roof, 1.0, -21.0);
     cutFullMb.pushVertex(...r3, 0, 1, 0, roof, 1.0, -21.0);
-    finishBakhmutMasonry(cutFullMb.data,shellStart);
+    finishBakhmutMasonry(cutFullMb.data,shellStart,street && x>=32 && z>=-20 ? yTop : null);
   };
 
   // Intact five-storey courts facing the NW street and the east parking lot.
@@ -15190,7 +15281,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     cutFullMb.addBox(x1 - rim * 0.5, yRoof + parH * 0.5, cz, rim, parH, d - rim * 2, parSide, { topCol: parTop, noBottom: true, heat: -14 });
     cutFullMb.addBox(cx - w * 0.18, yRoof + 0.26, cz, 0.66, 0.52, 0.52, parSide, { topCol: ventDark, noBottom: true, heat: -14 });
     cutFullMb.addBox(cx + w * 0.22, yRoof + 0.22, cz + 0.25, 0.44, 0.44, 0.38, parSide, { topCol: ventDark, noBottom: true, heat: -14 });
-    finishBakhmutMasonry(cutFullMb.data,shellStart);
+    finishBakhmutMasonry(cutFullMb.data,shellStart,cx>36 ? yRoof : null);
   };
 
   const emitSkyline = () => {

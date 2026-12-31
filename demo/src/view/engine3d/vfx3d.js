@@ -50,8 +50,8 @@ export const CRATER_Y_OFFSET_ROAD = 0.046;
 // Frozen pre-allocated crater/scorch layer descriptors (ZERO per-frame object allocations)
 // Warm gunpowder-soot & scorched-earth transition on dark wet asphalt (strictly R >= G >= B, zero light-grey washbasin ring!).
 const SCORCH_LAYERS_CRATER = Object.freeze([
-  Object.freeze({ scale: 1.98, rotOff: 0, yOff: 0, r: 0.024, g: 0.021, b: 0.018, aMul: 0.50 }),
-  Object.freeze({ scale: 1.22, rotOff: 0.60, yOff: 0.0015, r: 0.016, g: 0.013, b: 0.010, aMul: 0.48 })
+  Object.freeze({ scale: 1.98, rotOff: 0, yOff: 0, r: 0.092, g: 0.085, b: 0.076, aMul: 0.32 }),
+  Object.freeze({ scale: 1.22, rotOff: 0.60, yOff: 0.0015, r: 0.060, g: 0.055, b: 0.050, aMul: 0.26 })
 ]);
 const SCORCH_LAYERS_CRATER_EARTH = Object.freeze([
   Object.freeze({ scale: 1.88, rotOff: 0, yOff: 0, r: 0.036, g: 0.026, b: 0.015, aMul: 0.48 }),
