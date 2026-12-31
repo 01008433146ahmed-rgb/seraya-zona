@@ -1,4 +1,4 @@
-import { isBakhmutBattleShell } from './engine3d/terrain3dMeshes.js';
+import { bakhmutCrosswalks, isBakhmutBattleShell } from './engine3d/terrain3dMeshes.js';
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
@@ -4224,7 +4224,7 @@ export class UIManager {
   /**
    * Stage 2.25 (?v=225a): Compact Animated CAD Tactical Minimap (Canvas 2D + Offscreen static cache).
    * Isotropic 1:1 projection, soft smoky-steel scan gradient (0 neon), honest allied squads + HQ,
-   * double breathing capture ring on active squad, live camera frustum cone (Overview & SquadCam),
+   * double breathing capture ring on active squad, camera rectangle (Overview & SquadCam),
    * and fog-of-war-strict spotted enemy bearing rings.
    */
   toggleMinimapCollapsed(forceState = null) {
@@ -4420,28 +4420,14 @@ export class UIManager {
         (camPre.target && camPre.target.length >= 3)
       )
     );
-    let camDirtyHash = 0;
-    if (hasCamTargetPre) {
-      const wTx = Number.isFinite(camPre.targetX) ? camPre.targetX : camPre.target[0];
-      const wTz = Number.isFinite(camPre.targetZ) ? camPre.targetZ : camPre.target[2];
-      let cFx = 0, cFz = -1;
-      if (camPre.eyePos && camPre.eyePos.length >= 3) {
-        const dxC = wTx - camPre.eyePos[0];
-        const dzC = wTz - camPre.eyePos[2];
-        const lC = Math.hypot(dxC, dzC);
-        if (lC > 1e-4) { cFx = dxC / lC; cFz = dzC / lC; }
-      }
-      const dC = Number.isFinite(camPre.distance) ? camPre.distance : (Number.isFinite(camPre.dist) ? camPre.dist : 24);
-      const isSqC = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
-      camDirtyHash = (
-        Math.imul(Math.round(wTx * 25), 73856093) ^
-        Math.imul(Math.round(wTz * 25), 19349663) ^
-        Math.imul(Math.round(cFx * 120), 83492791) ^
-        Math.imul(Math.round(cFz * 120), 2654435761) ^
-        Math.imul(Math.round(dC * 10), 97531) ^
-        (isSqC ? 0x55aa : 0)
-      ) | 0;
-    }
+    const squad=Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
+    const tx=Number.isFinite(camPre?.targetX) ? camPre.targetX : camPre?.target?.[0];
+    const tz=Number.isFinite(camPre?.targetZ) ? camPre.targetZ : camPre?.target?.[2];
+    const aspect=squad ? 1.5 : (renderer3d?.viewW || cssW)/Math.max(1,renderer3d?.viewH || cssH);
+    const halfRows=squad ? 1.10-.22*(renderer3d?._squadCam?.zoomOffset ?? 0)
+      : (camPre?.distance ?? camPre?.dist ?? 24)*.16;
+    // The north-up viewport only changes with center, aspect and zoom.
+    const camDirtyHash=hasCamTargetPre ? [tx,tz,aspect,halfRows].join(',') : '';
     let fogDirtyHash = revealAllPre ? -1 : 0;
     if (fogGridPre && !revealAllPre) {
       for (let gy = 0; gy < gh; gy++) {
@@ -4461,16 +4447,13 @@ export class UIManager {
       if (!u || !u.alive || u.embarkedInId != null) continue;
       const visFlag = u.team === 'player'
         ? 2
-        : ((revealAllPre || visibleToPlayer(state,u)) ? 1 : 0);
+        : ((revealAllPre || visibleToPlayer(state,u)) && !(renderer3d?.getSatelliteRevealFactor?.(u.x,u.y) < 0.2) ? 1 : 0);
       unitDirtyHash = (Math.imul(unitDirtyHash, 16777619) ^ ((u.uid || i) + (u.x << 6) + (u.y << 12) + (visFlag << 18))) | 0;
     }
     const scanElapsedMs = this._minimapSatScanStartMs > 0 ? Math.max(0, this._minimapSatScanElapsedMs || 0) : -1;
     const isSatScanning = scanElapsedMs >= 0 && scanElapsedMs <= (this._minimapSatScanDurMs || 1100);
     const scanBucket = isSatScanning ? Math.floor((scanElapsedMs / Math.max(1, this._minimapSatScanDurMs || 1100)) * 60) : -1;
     const reliefKey = `${state.scenarioId}|${renderer3d?._terrainRevision || 0}`;
-    if (camPre?.vpMat) {
-      for (const value of camPre.vpMat) camDirtyHash = Math.imul(camDirtyHash ^ Math.round(value*2048), 16777619);
-    }
     const mmFrameSig = `${reliefKey}|${lang}|${backW}x${backH}|${bldgHash}|${camDirtyHash}|${fogDirtyHash}|${unitDirtyHash}|${scanBucket}`;
     if (mmFrameSig === this._lastMinimapFrameSig && this._minimapAerialBaseCanvas) {
       this._minimapDirtySkipCount = (this._minimapDirtySkipCount || 0) + 1;
@@ -4599,18 +4582,13 @@ export class UIManager {
 
           // Delicate faded crosswalk zebra markings & lane dashes
           bctx.fillStyle = 'rgba(154, 152, 144, 0.25)';
-          for (const zx of [2.4, 14.4, 27.6]) {
-            const pxZ = wxToX(zx);
-            for (let s = 0; s < 4; s++) {
-              bctx.fillRect(pxZ, wzToY(20.4 + s * 1.35), 2.8, 1.4);
-            }
-          }
-          for (const zz of [13.5, 19.4]) {
-            const pyZ = wzToY(zz);
-            for (let s = 0; s < 3; s++) {
-              bctx.fillRect(wxToX(12.2 + s * 0.65), pyZ, 1.1, 2.4);
-              bctx.fillRect(wxToX(28.2 + s * 0.65), pyZ, 1.1, 2.4);
-            }
+          for (const {x,z,angle,count,pitch,start,length,thickness} of bakhmutCrosswalks()) {
+            bctx.save();
+            bctx.translate(wxToX(x),wzToY(z));
+            bctx.rotate(angle);
+            bctx.scale(cellSize/2,cellSize/2);
+            for(let i=0;i<count;i++) bctx.fillRect(start+i*pitch,-length/2,thickness,length);
+            bctx.restore();
           }
           bctx.strokeStyle = 'rgba(148, 146, 138, 0.16)';
           bctx.lineWidth = 0.7;
@@ -4689,9 +4667,10 @@ export class UIManager {
           const rw = Math.max(2, wxToX(wx1) - rx), rh = Math.max(2, wzToY(wz1) - ry);
           bctx.fillStyle = isBakhmut ? 'rgba(19,14,10,.74)' : 'rgba(5,7,7,.66)';
           bctx.fillRect(rx + 2.2, ry + 2.2, rw, rh);
-          bctx.fillStyle = isBakhmut ? '#4B4034' : '#31302D';
+          const eastWing = isBakhmut && wx1>36;
+          bctx.fillStyle = eastWing ? '#665541' : isBakhmut ? '#4B4034' : '#31302D';
           bctx.fillRect(rx, ry, rw, rh);
-          bctx.strokeStyle = isBakhmut ? '#8D7659' : '#42403C';
+          bctx.strokeStyle = eastWing ? '#A88E6D' : isBakhmut ? '#8D7659' : '#42403C';
           bctx.lineWidth = 0.85;
           bctx.strokeRect(rx + 0.4, ry + 0.4, Math.max(1, rw - 0.8), Math.max(1, rh - 0.8));
           for (let sy = ry + 1.5; sy < ry + rh - 1.8; sy += 3.2) {
@@ -4745,11 +4724,13 @@ export class UIManager {
           // East ruined blocks & outskirts panel buildings
           ruinBlocks.push([30.0, 10.0, 36.0, 14.0]);
           ruinBlocks.push([30.0, 16.0, 39.2, 20.0]);
-          roofBlocks.push({ wx0: 39.2, wz0: 16.0, wx1: 45.2, wz1: 20.0, damageRects: null, muted: true });
+          roofBlocks.push({ wx0: 39.2, wz0: 16.0, wx1: 45.6, wz1: 20.0, damageRects: null, muted: false });
+          roofBlocks.push({ wx0: 41.55, wz0: -3.45, wx1: 44.85, wz1: 9.35, damageRects: null, muted: false });
+          roofBlocks.push({ wx0: 46.8, wz0: 9.6, wx1: 68, wz1: 19.8, damageRects: null, muted: false });
           roofBlocks.push({ wx0: -6.8, wz0: -8.6, wx1: -3.0, wz1: 4.6, damageRects: [[-6.2, -4.2, -3.4, -0.6]], muted: true });
           roofBlocks.push({ wx0: -5.8, wz0: 11.2, wx1: -2.0, wz1: 21.5, damageRects: null, muted: true });
-          roofBlocks.push({ wx0: 24.9, wz0: -6.4, wx1: 33.3, wz1: -2.6, damageRects: [[30.8, -6.4, 33.3, -2.6]], muted: true });
-          roofBlocks.push({ wx0: 36.4, wz0: -8.5, wx1: 41.3, wz1: -1.1, damageRects: [[36.4, -4.0, 38.9, -1.1]], muted: true });
+          roofBlocks.push({ wx0: 24.9, wz0: -6.4, wx1: 33.3, wz1: -2.6, damageRects: [[30.8, -6.4, 33.3, -2.6]], muted: false });
+          roofBlocks.push({ wx0: 36.4, wz0: -8.5, wx1: 41.3, wz1: -1.1, damageRects: [[36.4, -4.0, 38.9, -1.1]], muted: false });
         }
 
         // 3) Draw ruins
@@ -4904,7 +4885,7 @@ export class UIManager {
     }
     ctx.stroke();
 
-    // 3. Fixed header sector designation (СЕКТОР С-4 / SECTOR S-4) + live semi-transparent camera FOV trapezoid
+    // 3. Fixed header sector designation (СЕКТОР С-4 / SECTOR S-4) + clipped tactical viewport
     const sectorHdrTxt = t(lang, 'hud6a.minimap_sector_s4');
     if (this._minimapSectorSig !== sectorHdrTxt) {
       this._minimapSectorSig = sectorHdrTxt;
@@ -4912,37 +4893,34 @@ export class UIManager {
       if (scanLbl) scanLbl.textContent = sectorHdrTxt;
     }
 
-    const cam = renderer3d?.camera;
     this._minimapFrustum = null;
-    if (cam?.screenToRay) {
-      const w = renderer3d.viewW, h = renderer3d.viewH;
-      const datum = renderer3d._terrainField?.average ?? 0;
-      const horizon = 2*Math.hypot(gw,gh);
-      const corners = [];
-      for (const [sx,sy] of [[0,0],[w,0],[w,h],[0,h]]) {
-        const ray = cam.screenToRay(sx,sy,w,h);
-        if (!ray) break;
-        const {origin:o,dir:d} = ray;
-        const far = horizon/Math.max(.001,Math.hypot(d[0],d[2]));
-        const hit = d[1] < -.0001 ? (datum-o[1])/d[1] : far;
-        const t = Math.max(0,Math.min(hit,far));
-        corners.push([offX+(o[0]+t*d[0])*cellSize/2,offY+(o[2]+t*d[2])*cellSize/2]);
+    if (hasCamTargetPre) {
+      // North-up like the map. Pitch and yaw never shear the viewfinder.
+      const cx=offX+tx*cellSize/2, cy=offY+tz*cellSize/2;
+      const halfH=cellSize*halfRows, halfW=halfH*aspect;
+      const l=cx-halfW,r=cx+halfW,t=cy-halfH,b=cy+halfH;
+      this._minimapFrustum=[[l,t],[r,t],[r,b],[l,b]];
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.rect(2,2,cssW-4,cssH-4);
+      ctx.clip();
+      ctx.fillStyle='rgba(236,240,244,.07)';
+      ctx.fillRect(l,t,2*halfW,2*halfH);
+      ctx.strokeStyle='rgba(236,240,244,.60)';
+      ctx.lineWidth=1;
+      ctx.strokeRect(l,t,2*halfW,2*halfH);
+      const arm=Math.min(6,halfW*.36,halfH*.36);
+      ctx.beginPath();
+      for (const [x,y] of this._minimapFrustum) {
+        ctx.moveTo(x+Math.sign(cx-x)*arm,y);
+        ctx.lineTo(x,y);
+        ctx.lineTo(x,y+Math.sign(cy-y)*arm);
       }
-      if (corners.length === 4) {
-        this._minimapFrustum = corners;
-        ctx.save();
-        ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.moveTo(...corners[0]);
-        for (let i=1; i<4; i++) ctx.lineTo(...corners[i]);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(236,240,244,0.07)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(236,240,244,0.54)';
-        ctx.lineWidth = 1.15;
-        ctx.stroke();
-        ctx.restore();
-      }
+      ctx.lineWidth=1.65;
+      ctx.strokeStyle='rgba(246,248,243,.95)';
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 4. Tactical markers over aerial photo: light-olive (#9EB86E) friendly with 1px dark outline, brick-red (#C9453B) spotted enemies
@@ -4993,6 +4971,10 @@ export class UIManager {
     for (let i = 0; i < allUnits.length; i++) {
       const u = allUnits[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (u.team !== 'player' && renderer3d?.getSatelliteRevealFactor?.(u.x, u.y) < 0.2) {
+        hiddenEnemyDotsSkipped++;
+        continue;
+      }
       const cx = offX + (u.x + 0.5) * cellSize;
       const cy = offY + (u.y + 0.5) * cellSize;
       const uDef = getUnitType(u.typeId);

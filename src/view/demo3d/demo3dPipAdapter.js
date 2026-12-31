@@ -465,6 +465,35 @@ class Demo3dPipController {
     this._sharedTextures = sharedTextures;
 
     const diorama = createDiorama(materials);
+    // Each panel block has a full-height interior box. Isolate its materials
+    // from the street and vehicles before shader warmup.
+    if (diorama.root.name === 'Diorama_Alt_Bakhmut') {
+      const facades = new Map();
+      for (const block of diorama.root.children) {
+        if (!block.children.some(o => o.geometry?.type === 'BoxGeometry' &&
+            o.geometry.parameters.width > 8 && o.geometry.parameters.height > 4)) continue;
+        block.traverse(o => {
+          if (!o.isMesh || !o.material?.isMaterial) return;
+          let mat = facades.get(o.material);
+          if (!mat) {
+            mat = o.material.clone();
+            mat.name = 'BakhmutPanel';
+            mat.onBeforeCompile = shader => {
+              // Preserve panel seams and windows through fog and tone mapping.
+              shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', `
+                #include <fog_fragment>
+                float panelLight = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+                gl_FragColor.rgb = vec3(1.12, 1.00, 0.80) * panelLight
+                  + vec3(0.08, 0.065, 0.048) * smoothstep(0.13, 0.46, panelLight);
+              `);
+            };
+            facades.set(o.material, mat);
+            sharedMaterials.add(mat);
+          }
+          o.material = mat;
+        });
+      }
+    }
     diorama.syncLighting(
       this.sunLight.color,
       this.sunLight.intensity,
@@ -775,12 +804,22 @@ class Demo3dPipController {
     }
   }
 
+  _setPipBadge({ text, style = '' }) {
+    if (!this.badgeEl) return;
+    this.badgeEl.textContent = text;
+    this.badgeEl.className = ('demo3d-pip-badge ' + style).trim();
+  }
+
   _fireImpactOnce(run, meta = {}) {
     if (!run || run.impactFired) return;
     const preFireSkip = !run.fireFired;
     // Never fire a delayed launch sound simultaneously with impact/skip
     run.onFire = null;
     run.impactFired = true;
+    if (run.guided && this.currentRun === run && !meta.skipped && !meta.stopped && !meta.preempted) {
+      this._setPipBadge(run.result);
+      this.wrapEl.classList.toggle('is-jammed', run.jammed);
+    }
     this.impactCount += 1;
     this.lastImpactAtSec = Number(run.elapsedSec.toFixed(3));
     const cb = run.onImpact;
@@ -896,30 +935,19 @@ class Demo3dPipController {
       const unitLabel = spec.attackerName || (meta ? meta.nameRu : unitId.toUpperCase());
       this.titleEl.textContent = unitLabel;
     }
-    if (this.badgeEl) {
-      if (jammed) {
-        this.badgeEl.textContent = t(lang, 'demo3d.pip_jammed');
-        this.badgeEl.className = 'demo3d-pip-badge is-jam';
-      } else if (spec.badgeText) {
-        this.badgeEl.textContent = spec.badgeText;
-        this.badgeEl.className = 'demo3d-pip-badge';
-      } else if (killed) {
-        this.badgeEl.textContent = t(lang, 'demo3d.pip_kill');
-        this.badgeEl.className = 'demo3d-pip-badge is-kill';
-      } else if (damageDealt > 0) {
-        this.badgeEl.textContent = t(lang, 'demo3d.pip_hit', { dmg: damageDealt });
-        this.badgeEl.className = 'demo3d-pip-badge is-hit';
-      } else {
-        this.badgeEl.textContent = t(lang, 'demo3d.pip_live');
-        this.badgeEl.className = 'demo3d-pip-badge';
-      }
-    }
+    const guided = unitId === 'fpv' || unitId === 'fpv_fiber';
+    const result = jammed ? { text: t(lang, 'demo3d.pip_jammed'), style: 'is-jam' }
+      : spec.badgeText ? { text: spec.badgeText }
+      : killed ? { text: t(lang, 'demo3d.pip_kill'), style: 'is-kill' }
+      : damageDealt > 0 ? { text: t(lang, 'demo3d.pip_hit', { dmg: damageDealt }), style: 'is-hit' }
+      : { text: t(lang, 'demo3d.pip_live') };
+    this._setPipBadge(guided ? { text: lang === 'ru' ? 'НАВЕДЕНИЕ' : 'GUIDANCE' } : result);
     if (this.skipHintEl) {
       this.skipHintEl.textContent = t(lang, 'demo3d.pip_skip');
     }
 
     this.wrapEl.classList.remove('hidden', 'is-fading');
-    this.wrapEl.classList.toggle('is-jammed', jammed);
+    this.wrapEl.classList.toggle('is-jammed', !guided && jammed);
     this._syncViewportSize();
 
     this._modeObj.gridX = Number.isFinite(spec.gridX) ? spec.gridX : 9;
@@ -940,11 +968,13 @@ class Demo3dPipController {
     this.lastImpactAtSec = 0;
     this.lastEntrenched = entrenched;
     this.currentRun = {
+      guided, result, lang,
       unit,
       unitId,
       isRecon,
       elapsedSec: 0,
       firstFrameRendered: false,
+      flight: spec.flight, impactSec,
       durationSec,
       jammed,
       entrenched,
@@ -987,6 +1017,15 @@ class Demo3dPipController {
     return true;
   }
 
+  syncFlightImpact(flight) {
+    const run = this.currentRun;
+    if (run?.flight !== flight || run.impactFired || !this.active) return;
+    this._cancelRaf();
+    run.firstFrameRendered = true;
+    run.elapsedSec = run.impactSec;
+    this._stepFrame(performance.now());
+  }
+
   _stepFrame(now) {
     this._rafId = null;
     if (!this.active || !this.currentRun || this.paused || this.contextLost) return;
@@ -1006,7 +1045,11 @@ class Demo3dPipController {
     this._lastFrameMs = now;
     this._totalTime += dt;
 
-    run.elapsedSec += dt;
+    if (run.flight && !run.flight.contact) {
+      run.elapsedSec = run.impactSec * run.flight.progress();
+    } else {
+      run.elapsedSec += dt;
+    }
     const wallNorm = Math.min(1, run.elapsedSec / run.durationSec);
     const unitNorm = mapWallNormToUnitNorm(run.unitId, wallNorm, run.durationSec);
     const unitElapsed = unitNorm * (run.unit.duration || run.durationSec);
@@ -1028,6 +1071,10 @@ class Demo3dPipController {
       this.progressBarEl.style.width = `${Math.round(wallNorm * 100)}%`;
     }
 
+    if (run.guided && !run.approach && !run.impactFired && wallNorm >= .4) {
+      run.approach = true;
+      this._setPipBadge({ text: run.lang === 'ru' ? 'ЗАХОД НА ЦЕЛЬ' : 'FINAL APPROACH' });
+    }
     if (!run.fireFired && unitNorm >= run.fireUnitNorm) {
       this._fireLaunchOnce(run);
     }

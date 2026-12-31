@@ -6622,6 +6622,7 @@ export class GameLoop {
         ? (lang === 'en' ? 'UAV-1 · FPV' : 'БПЛА-1 · FPV')
         : (aDef?.nameKey ? t(lang, aDef.nameKey) : attacker.typeId);
     const shotSpec = {
+      flight: hooks?.flight,
       attackerTypeId: attacker.typeId,
       attackerName: pipShortName,
       targetTypeId: targetTypeId || defenderBefore?.typeId || 'inf',
@@ -6646,6 +6647,7 @@ export class GameLoop {
     };
 
     const runWithCtrl = (ctrl) => {
+      if (shotSpec.flight?.contact) return;
       if (!ctrl || !this._isMain3dPipEnabled()) {
         shotSpec.onImpact?.({ skipped: true, fallback: true });
         return;
@@ -7492,6 +7494,7 @@ export class GameLoop {
       this.state.pendingCombat = null;
       this.ui.hideCombatPreview?.();
     }
+    this.uiState.inspectedUnitId = null;
     const u = setSelectedUnit(this.state, uid);
     if (u && u.team === 'player' && u.alive) {
       this.renderer?.renderer3d?.markOverviewManualPan?.(false);
@@ -7780,7 +7783,7 @@ export class GameLoop {
     this.uiState.hoveredWeaponSlot = next;
   }
 
-  triggerSectorSatellitePulse(order = null) {
+  triggerSectorSatellitePulse(order = null, point = null) {
     const s = this.state;
     if (!s || s.over || this.aiRunning || s.activeTeam !== 'player') return false;
     if (s.scenario?.isTutorial) {
@@ -7808,8 +7811,9 @@ export class GameLoop {
 
     const w = Math.max(1, s.width || s.grid?.[0]?.length || 18);
     const h = Math.max(1, s.height || s.grid?.length || 14);
-    const centerX = Math.floor(w * 0.5);
-    const centerY = Math.floor(h * 0.5);
+    const plan = planAutoBattleCameraFrame(s, order || { type: 'satellite' });
+    const centerX = point?.x ?? plan.focusGx;
+    const centerY = point?.y ?? plan.focusGy;
     const satRad = Math.max(HQ_SUPPORT.hq_satellite?.radius || 32, w + h);
     const prevSelectedUnitId = s.selectedUnitId;
     const beforeVisibleIds = this._getVisibleEnemyIds(s);
@@ -7830,29 +7834,39 @@ export class GameLoop {
     this._processHqStrikeAchievements?.('hq_satellite', res);
     this._markTurnStep?.('recon');
     this._clearUndo?.('undo.blocked_intel');
-    soundEngine.playSatelliteRadarScan?.({ pan: 0 });
-    this.playTacticalRadio?.('tact1_satellite');
     revealSector(s);
-    this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(centerX, centerY, satRad, 520);
-    for (const u of s.units) {
-      if (u.team === 'enemy' && u.alive && visibleToPlayer(s, u) && !beforeVisibleIds.includes(u.uid)) {
-        this.renderer?.renderer3d?.openBuildingCutAtTile(s, u.x, u.y, 2400);
-      }
+    const r3d = this.renderer?.renderer3d;
+    const contacts = s.units.filter(u => u.team === 'enemy' && u.alive &&
+      visibleToPlayer(s, u) && !beforeVisibleIds.includes(u.uid));
+    const onScan = () => {
+      if (this.state !== s) return;
+      soundEngine.playSatelliteRadarScan?.({ pan: 0 });
+      this.ui?.triggerMinimapSatelliteScan?.(plan.scanMs);
+    };
+    const onContact = () => {
+      if (this.state !== s) return;
+      this.playTacticalRadio?.('tact1_satellite');
+      this._handleNewlyRevealedEnemies?.(beforeVisibleIds, null, { noCamera: true });
+      this.ui?.invalidateHud6aCache?.();
+      this.ui?.updateHud(s, this.uiState);
+      const n = res.spottedUnitIds?.length ?? contacts.length;
+      const msg = n > 0 ? t(lang, 'hud6a.sat_pulse_toast', { n }) : t(lang, 'hud6a.sat_pulse_clear_toast');
+      this.ui?.showClickFeedback?.(null, null, msg, '', 'info', 2500);
+    };
+    if (this.uiState.graphicsMode !== '3d' || !r3d?.available ||
+        !r3d.triggerSatelliteRevealWave?.(centerX, centerY, satRad, plan.scanMs,
+      { plan, contacts, onScan, onContact })) {
+      onScan();
+      onContact();
+      this._triggerDemo3dReconPip('sat_recon', {
+        tx: centerX, ty: centerY, detectedTargets: this._collectDemo3dReconTargets(s, centerX, centerY, satRad, res)
+      });
+    } else {
+      // The order is spent immediately. Contact feedback still waits for the scan.
+      this.ui?.invalidateHud6aCache?.();
+      this.ui?.updateHud(s, this.uiState);
     }
-    this._triggerDemo3dReconPip('sat_recon', {
-      tx: centerX, ty: centerY, detectedTargets: this._collectDemo3dReconTargets(s, centerX, centerY, satRad, res)
-    });
-    this.ui?.triggerMinimapSatelliteScan?.(520);
-    this._handleNewlyRevealedEnemies?.(beforeVisibleIds, null, { noCamera: true });
     this._recomputeHighlights();
-    this.ui?.invalidateHud6aCache?.();
-    this.ui?.updateHud(s, this.uiState);
-
-    const spottedN = Array.isArray(res.spottedUnitIds) ? res.spottedUnitIds.length : 0;
-    const msg = spottedN > 0
-      ? t(lang, 'hud6a.sat_pulse_toast', { n: spottedN })
-      : t(lang, 'hud6a.sat_pulse_clear_toast');
-    this.ui?.showClickFeedback?.(null, null, msg, '', 'info', 2500);
     return true;
   }
 
@@ -8861,8 +8875,10 @@ export class GameLoop {
             const mvDefNow = getUnitType(actUnitPre.typeId);
             this.renderer?.startUnitMarch?.(actUnitPre, mvPathPre, mvDefNow?.chassis || 'foot', this.state, {
               moveCamMode: 'hq',
+              reverseGear: Boolean(act.reverseGear || actUnitPre.reverseGear),
               threatMap: this.uiState.threatMap
             });
+            if (sourceVisible) this.renderer?.renderer3d?.followCommanderMarch?.(this.state,actUnitPre,mvPathPre);
             act._marchAlreadyStarted = true;
           }
           const actKey = `${act.type || ''}:${act.unitId ?? 'hq'}:${act.fromX ?? ''},${act.fromY ?? ''}->${act.toX ?? ''},${act.toY ?? ''}`;
@@ -10042,6 +10058,9 @@ export class GameLoop {
             reverseGear: Boolean(act.reverseGear || mvUnit.reverseGear),
             threatMap: this.uiState.threatMap
           });
+          if (this.uiState.autoBattleActive || this.aiRunning) {
+            this.renderer?.renderer3d?.followCommanderMarch?.(this.state,mvUnit,path);
+          }
         }
         if (mvUnit.team === 'enemy') {
           this._tryTriggerAlleyEchoForEnemyMove(mvUnit, act.toX, act.toY);
@@ -11039,10 +11058,22 @@ export class GameLoop {
       );
       if (isMortar3dContactSync) {
         this._enrichDamageEvents(res.events, attacker, defenderBefore);
+        const flight = isFpvStrike && attacker.team === 'player' && this._isMain3dPipEnabled()
+          ? {
+              contact: false,
+              progress: () => {
+                const fx = this.renderer?.renderer3d?._fx3d?.find(f => f.kind === 'fpv_dive' && f.attackerUid === attacker.uid);
+                return fx ? Math.max(0, Math.min(.999, fx.elapsed / fx.duration)) : 0;
+              }
+            } : null;
         let mortarContactApplied = false;
         const onMortarContact = () => {
           if (mortarContactApplied || this._matchSession !== matchSessionAtShot || !this.state) return;
           mortarContactApplied = true;
+          if (flight) {
+            flight.contact = true;
+            this._demo3dCtrl?.syncFlightImpact?.(flight);
+          }
           if (!this.uiState.spentAmbushUnitIds) this.uiState.spentAmbushUnitIds = new Set();
           for (let hi = 0; hi < preHoldEntries.length; hi++) {
             const he = preHoldEntries[hi];
@@ -11107,7 +11138,6 @@ export class GameLoop {
         syncedContactHandled = true;
         deferredContactHighlightRefresh = true;
         handledWeaponAudio = true;
-        const fpvOptic = isFpvStrike && attacker.team === 'player' && this._isMain3dPipEnabled();
         const fpvSpeedNow = this._autoBattle?.active ? (this._autoBattle.speed || 1) : (Number(this.uiState?.animSpeed) || 1);
         const fpvTileDistNow = Math.hypot(pending.tx - attacker.x, pending.ty - attacker.y);
         const resolvedFpvFlightMs = isFpvStrike
@@ -11122,10 +11152,10 @@ export class GameLoop {
           deferDamageToContact: true
         }) || combatTiming1;
         dedicatedImpactMs = Math.max(160, Math.round(combatTiming1.impactDelayMs || 520));
-        if (fpvOptic) {
+        if (flight) {
           // The scene projectile owns contact. The isolated optic can never apply damage.
           this._maybeTriggerDemo3dPip(attacker, defenderBefore?.typeId, pending.tx, pending.ty, res,
-            defenderBefore, { syncedFlight: true, durationSec: 2.5 });
+            defenderBefore, { syncedFlight: true, flight, durationSec: 2.5 });
         }
         lastImpactDelayMs = Math.max(lastImpactDelayMs, dedicatedImpactMs);
         this.renderer?.suppressAimLines?.(Math.max(520, dedicatedImpactMs + 220));
@@ -11616,6 +11646,8 @@ export class GameLoop {
     const mode = s.activeActionMode || 'normal';
     const su = getSelectedUnit(s);
     const clickedUnit = getUnitAt(s, x, y);
+    this.uiState.inspectedUnitId = mode === 'normal' && clickedUnit?.typeId === 'ew' &&
+      clickedUnit.team === 'enemy' && visibleToPlayer(s, clickedUnit) ? clickedUnit.uid : null;
 
     // 0. Assault Spotter Target Designation click handler
     if (this.uiState.spotterAimMode) {
@@ -11729,6 +11761,10 @@ export class GameLoop {
         } else if (this.isSquadCamActive()) {
           this._evaluateSquadCamRadioDispatch();
         }
+        return;
+      }
+      if (mode === 'hq_satellite' && s.scenarioId === 'bakhmut' && !s.scenario?.isTutorial && !this.uiState.onboarding?.active) {
+        this.triggerSectorSatellitePulse(null, { x, y });
         return;
       }
       const hqAreaSnaps = mode === 'hq_artillery'
@@ -17954,6 +17990,8 @@ export class GameLoop {
 
   _applyAutoBattleCameraPlan(s, order, camPlan) {
     const r3d = this.renderer?.renderer3d;
+    // The scan owns both camera modes from the accepted order through the reading pause.
+    if (order.type === 'satellite') return true;
     if (this.isSquadCamActive()) {
       const sqPlan = planAutoBattleSquadCamPose(s, order, {
         currentSquadCamUid: r3d?._squadCam?.unitId ?? this.uiState.squadCamUnitId,
@@ -17969,6 +18007,9 @@ export class GameLoop {
         const ordDefSq = ordUnitSq ? getUnitType(ordUnitSq.typeId) : null;
         const isFpvSq = Boolean(ordUnitSq && (ordUnitSq.typeId === 'fpv' || ordUnitSq.typeId === 'fpv_fiber'));
         const tileDSq = Math.hypot(camPlan.targetGx - (camPlan.shooterGx ?? camPlan.targetGx), camPlan.targetGy - (camPlan.shooterGy ?? camPlan.targetGy));
+        if (ordUnitSq && order.type === 'attack') {
+          r3d?.triggerSquadCamShotHold?.(1450,camPlan.targetGx,camPlan.targetGy);
+        }
         r3d?.openCombatCorridorCutaways?.(s, {
           shooter: ordUnitSq,
           fromX: camPlan.shooterGx,
@@ -18146,12 +18187,12 @@ export class GameLoop {
         this._cancelAutoCycleTimer();
         if (s.over) { if (this._autoBattleActive && !this._pendingVictoryAfterFpv) this._finishMatch(); break; }
         const postHoldMs = order.type === 'satellite'
-          ? 520
+          ? 0
           : camPlan.isStrike
             ? camPlan.postExplosionHoldMs
             : Math.max(70, Math.round(140 / pace));
         const minHoldMs = order.type === 'satellite'
-          ? 520
+          ? camPlan.panMs + camPlan.scanMs + camPlan.postExplosionHoldMs
           : camPlan.isStrike
             ? camPlan.postExplosionHoldMs
             : Math.max(90, Math.round(170 / pace));
@@ -18826,7 +18867,11 @@ export class GameLoop {
             this._tickCinemaDemo();
           }
           this._tickPendingAutoAdvance(nowTs);
-          this.renderer.render(this.state, this.uiState);
+          const scene = this.renderer.renderer3d;
+          const frameUi = scene?.isSatelliteOverview?.() && (this.uiState.squadCamActive || this.uiState.inLabyrinthQuarter)
+            ? { ...this.uiState, squadCamActive: false, inLabyrinthQuarter: false } : this.uiState;
+          this.renderer.render(this.state, frameUi);
+          scene?.drawSatelliteScan?.(this.renderer.ctx, this.state);
           if (this.ui) {
             this.ui._lastRenderer3d = this.renderer?.renderer3d || null;
             const isModeTransNow = Boolean(this.renderer?.renderer3d?.isCameraModeTransitioning?.());

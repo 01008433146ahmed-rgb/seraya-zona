@@ -3624,7 +3624,12 @@ export function planAutoBattleCameraFrame(state, order, opts = {}) {
     return { skipCamera: true, isStrike: false, reason: 'empty', postExplosionHoldMs };
   }
   if (order.type === 'satellite') {
-    return { skipCamera: true, isStrike: false, reason: 'satellite_full_scan', postExplosionHoldMs: 520 };
+    // The full-map order has no cursor. Frame the northern staging area on Bakhmut.
+    const city = state.scenarioId === 'bakhmut';
+    const focusGx = city ? Math.floor(state.width / 2) : order.targetX ?? order.toX ?? Math.floor(state.width / 2);
+    const focusGy = city ? Math.floor(state.height / 4) : order.targetY ?? order.toY ?? Math.floor(state.height / 2);
+    return { skipCamera: false, isStrike: false, reason: 'satellite_scan', focusGx, focusGy,
+      panMs: 530, scanMs: 1160, postExplosionHoldMs: 650 };
   }
 
   const u = order.unitId != null
@@ -3726,7 +3731,7 @@ export function planAutoBattleCameraFrame(state, order, opts = {}) {
   }
 
   // Skip camera flights on cold 1-tile rear shifts (or 0-tile ability/defend/EW) without fire contact!
-  if (stepTiles <= 1 && !nearContact) {
+  if (stepTiles <= 1 && !nearContact && (order.type !== 'move' || inCentralWindow(fromX,fromY))) {
     return { skipCamera: true, isStrike: false, reason: 'cold_1tile_shift', postExplosionHoldMs };
   }
   if (inCentralWindow(fromX, fromY) && inCentralWindow(toX, toY)) {
@@ -3737,8 +3742,8 @@ export function planAutoBattleCameraFrame(state, order, opts = {}) {
     skipCamera: false,
     isStrike: false,
     reason: 'frontline_maneuver',
-    focusGx: (fromX + toX) * 0.5,
-    focusGy: (fromY + toY) * 0.5,
+    focusGx: order.type === 'move' ? fromX : (fromX + toX) * 0.5,
+    focusGy: order.type === 'move' ? fromY : (fromY + toY) * 0.5,
     targetGx: toX,
     targetGy: toY,
     dist: Math.max(minDist, Math.min(25.6, Math.max(22.2, curDist))),

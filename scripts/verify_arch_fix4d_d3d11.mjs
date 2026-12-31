@@ -605,16 +605,19 @@ async function verifyScene(browser, port) {
         const [u,v]=q[(i+1)%4],l=Math.hypot(u-x,v-y);
         return [(v-y)/l,(x-u)/l,(u*y-x*v)/l];
       });
-      let n=0,brightConcretePixels=0,blueCyan=0,sum=0,peak=0;
+      let n=0,brightConcretePixels=0,blueCyan=0,sum=0,peak=0,sumR=0,sumG=0,sumB=0;
       for(let j=0;j<h;j++) for(let i=0;i<w;i++){
         if(!es.every(([a,b,c])=>a*i+b*j+c>1) && !es.every(([a,b,c])=>a*i+b*j+c< -1)) continue;
         const k=4*(j*w+i),r=px[k],g=px[k+1],b=px[k+2],l=.2126*r+.7152*g+.0722*b;
         // Test the blue uplift relative to both red and green in the LDR buffer.
         if (b>=34 && b-r>=14 && g-r>=5 && b-g>=3) blueCyan++;
         n++;sum+=l;
-        peak=Math.max(peak,l); if(l>95)brightConcretePixels++;
+        sumR+=r; sumG+=g; sumB+=b;
+        // Warm panels on the eastern block are distinct from cold concrete glare.
+        peak=Math.max(peak,l);
+        if(l>95 && !(r>g && g>b && r-b>=10))brightConcretePixels++;
       }
-      out[name]={visible,n,brightConcretePixels,blueCyan,meanLuma:sum/n,peak};
+      out[name]={visible,n,brightConcretePixels,blueCyan,meanLuma:sum/n,peak,r:sumR/n,g:sumG/n,b:sumB/n};
     }
     return out;
   },regions);
@@ -694,9 +697,12 @@ async function verifyScene(browser, port) {
   // Sample bare asphalt between paint, wheels and kerbs. Keep the viewing
   // distance, screen location and slope identical for each projected patch.
   const asphalt={};
+  // Sample bare asphalt at the centre of the lane, beyond the diagonal crossing.
+  const {BAKHMUT_ROADS:roads}=await import('../src/view/engine3d/terrain3dMeshes.js');
+  const laneZ=36, laneX=roads.seX+(laneZ-28.02)*roads.seGrade-roads.seWidth/4;
   for (const [key,x,z,grade=0] of [
     ['avenue',6.5,22.25], ['east',52,22.25], ['west',-20.5,22.25],
-    ['junction',-9,22.25], ['seRoad',41.6,33,.42], ['nwRoad',-12.1,15.8,.11],
+    ['junction',-9,22.25], ['seRoad',laneX,laneZ,roads.seGrade], ['nwRoad',-12.1,15.8,.11],
     ['left',.46,13.5], ['north',8,1.23]
   ]) {
     await pose(x,z,11,1.20);
@@ -858,12 +864,15 @@ async function verifyScene(browser, port) {
   assert.equal(cut.plumes, 0, `Expected cut.plumes === 0 in global SREZ, got ${cut.plumes}`);
   assert.ok(crowns.visible && crowns.n>500 && crowns.meanLuma>=13 && crowns.meanLuma<=20);
   assert.ok(canopy.visible && canopy.n>500 && canopy.meanLuma>=24 && canopy.meanLuma<=38);
-  for(const face of [south,west]) assert.ok(face.visible && face.n>500 && face.meanLuma<=42 && face.brightConcretePixels<=32);
+  for(const face of [south,west]) {
+    assert.ok(face.visible && face.n>500 && face.brightConcretePixels<=32);
+    assert.ok(face.r>face.g && face.g>face.b && face.r-face.b>=10);
+    assert.ok(face.meanLuma>=48 && face.meanLuma<=65 && face.peak<=120);
+  }
   for(const k of ['nw','front','ne1','ne2']) assert.ok(a.fire[k].count>=50 && a.fire[k].maxR>=180);
   assert.equal(a.fire.cold.count+a.coldHot+a.outerLitWindowsCount,0);
   const lights=await page.evaluate(()=>R._trafficLightsTelemetry.posts);
   assert.equal(lights.length,0);
-  const {BAKHMUT_ROADS:roads}=await import('../src/view/engine3d/terrain3dMeshes.js');
   const trafficLightsOnZebraCount=lights.filter(({wx,wz})=>{
     const gap=wz<20 ? wz-roads.alleyStripeEnd :
       Math.min(...roads.crossings.map(x=>Math.abs(wx-x)-roads.halfCrossing));
