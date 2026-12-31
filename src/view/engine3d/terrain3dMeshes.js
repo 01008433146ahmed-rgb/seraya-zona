@@ -1310,8 +1310,12 @@ export function createInstancedRubbleBatcher3D(cutawayY = 0.435) {
 
 // maxHp=0 is the normal value for an intact, non-enterable urban block.
 export function isBakhmutBattleShell(tile) {
-  return Boolean(tile?.buildingId && (tile.type==='ruins' || tile.destroyed ||
-    tile.damaged || (tile.maxHp>0 && tile.hp<tile.maxHp)));
+  return Boolean(tile?.buildingId && bakhmutDamageStage(tile));
+}
+
+export function bakhmutDamageStage(tile) {
+  if (tile.type==='ruins' || tile.destroyed) return 2;
+  return tile.damaged || tile.breachedWall || (tile.maxHp>0 && tile.hp<tile.maxHp) ? 1 : 0;
 }
 
 function collectBuildingComponents(state) {
@@ -1326,11 +1330,8 @@ function collectBuildingComponents(state) {
   };
   const getBldgId = (gx, gy) => {
     const tl = grid[gy]?.[gx];
-    const id = tl?.buildingId || tl?.urbanBlockId || null;
-    // This facade spans both rows and shares a single mesh across three bays.
-    // Keep its footprint on impact, including the non-playable rubble cells.
-    if (id === 'east_front_ruin_3x2') return id;
-    return state.scenarioId==='bakhmut' && isBakhmutBattleShell(tl) ? id+':breach' : id;
+    // Damage changes a bay's full mesh, never the room and cut topology.
+    return tl?.buildingId || tl?.urbanBlockId || null;
   };
 
   // 1. Collect 4-connected urban block footprints grouped strictly by explicit tile.buildingId when present
@@ -1906,12 +1907,19 @@ export function finishBakhmutMasonry(data, start = 0, eastRoofY = null) {
         data[i+8]=(32+8*dust)/255;
         continue;
       }
-      if (dy>-.055 || g>.18) {
-        const trim = dy>-.055 && g>.09;
-        const value = Math.min(.498,g*1.18+(trim ? .09 : .015));
-        data[i+6]=value*1.19;
+      // Damp streaks follow the same joint across floors. Interpolate soot
+      // into the existing masonry vertices, preserving the recessed sashes.
+      const glazing = tag===-17 && r<g && g<b && g<.15;
+      if (!glazing && (dy>-.055 || g>.10)) {
+        const u = Math.abs(data[i+3])>.7 ? data[i+2] : data[i];
+        const wash = .5+.5*Math.sin(16.7*u+Math.sin(u*5.1));
+        const drain = Math.max(0,1+dy*.64)*wash;
+        const soot = Math.max(0,1-data[i+1]*.52)*(.4+.6*wash);
+        const tint = .92-.20*drain-.21*soot-.07*wash;
+        const value = Math.min(.325, g*tint + .062);
+        data[i+6]=value*1.225;
         data[i+7]=value;
-        data[i+8]=value*.76;
+        data[i+8]=value*.724;
         continue;
       }
     }
@@ -6536,7 +6544,19 @@ export function emitOutskirtsArchitecturalBreach3D(mb, opts = {}) {
       }
     }
 
-    const hCeil = fl === floors - 1 ? floorStep * 0.76 : (floorStep - 0.22);
+    if (fl===floors-1) {
+      // Leave the remaining roof attached to the return wall. The fallen
+      // strip bears on the rear deck, away from the fire in the open bays.
+      const left=sagDir==='E';
+      const a=left ? x0+.05 : xm-.24, b=left ? xm+.28 : x1-.05;
+      emitSlabFragment(mb,a,b,z0+.04,zm+.38,yRoof-.01,yRoof-.16,seed,true,.18);
+      emitSlabFragment(mb,a+.06,b-.08,zm-.42,z1-.16,yFl+.48,yFl+.10,seed+37);
+      emitArchPartitionWall3D(mb,true,zm-.35,a,b,yFl,yFl+.42,{
+        material:'char',stepRightH:.19,seed:seed+391
+      });
+      continue;
+    }
+    const hCeil = floorStep - .22;
     emitArchPartitionWall3D(mb, true, zm, x0 + 0.08, x1 - 0.08, yFl, yFl + hCeil, {
       material: (fl & 1) ? 'plaster' : 'concrete',
       doorU: xm + ((fl & 1) ? -0.28 : 0.24),
@@ -6855,6 +6875,31 @@ function addApartmentBreach(mb) {
   };
 }
 
+// A solid section of a precast deck. The two end heights are measured at
+// the bearing edges. Each facet of the snapped nose has its own exposed core.
+function emitSlabFragment(mb,x0,x1,z0,z1,y0,y1,seed,tar=false,thick=.13) {
+  const k=breachHash01(seed,9,51);
+  const outline=[[0,0],[1,0],[1,.57+.39*k],[.72,.68+.3*k],
+    [.48+.13*k,.52+.29*k],[.18+.19*k,1],[0,.91-.39*k]];
+  // A north-facing cantilever reverses the winding of the outline in XZ.
+  if (z1<z0) outline.reverse();
+  const at=(u,v,dy=0)=>[x0+(x1-x0)*u,y0+(y1-y0)*v+dy,z0+(z1-z0)*v];
+  const top=tar ? [.119,.107,.092] : [.328,.28,.229];
+  const core=[.247,.211,.17], ash=[.122,.108,.092];
+  const above=at(.5,.43), below=at(.5,.43,-thick);
+  const rim=outline.map(([u,v])=>at(u,v));
+  const base=outline.map(([u,v])=>at(u,v,-thick));
+  for(let i=0;i<rim.length;i++){
+    const j=(i+1)%rim.length, a=rim[i], b=rim[j];
+    const outward=[b[2]-a[2],0,a[0]-b[0]];
+    const edge=shadeCol(core,.76+.54*breachHash01(seed,i,92));
+    const scar=shadeCol(top,.72+.32*breachHash01(seed,i,57));
+    ruinTriWound(mb,above,a,b,top,scar,top,.045,0,[0,1,0]);
+    ruinTriWound(mb,below,base[i],base[j],ash,ash,ash,.035,0,[0,-1,0]);
+    ruinQuadWound(mb,a,b,base[j],base[i],edge,edge,ash,core,.05,0,outward);
+  }
+}
+
 function addGuttedCourt(mb) {
   // Clean 1-464 gutted apartment bowl for `east_back_gutted_3x2` (`x = 15..17, y = 5..6`):
   const pTop = 0.51;
@@ -6896,28 +6941,26 @@ function addGuttedCourt(mb) {
   emitArchPartitionWall3D(mb, true, zB - 0.02, 1.06, xR + 0.06, yRoof4, yRoof4 + 0.15, { thick: 0.15, material: 'concrete', seed: 2189 });
   emitArchPartitionWall3D(mb, false, xR + 0.02, zB - 0.04, -0.66, yRoof4, yRoof4 + 0.15, { thick: 0.15, material: 'concrete', seed: 2197 });
 
-  for (const fl of [2, 3]) {
-    const y0 = pTop + (fl - 1) * fStep;
-    const y1 = pTop + fl * fStep - 0.22;
-    emitArchPartitionWall3D(mb, false, -0.84, zB + 0.10, zF - 0.14, y0, y1, {
-      material: fl === 2 ? 'char' : 'plaster', doorU: -1.65,
-      stepRightH: fl === 3 ? fStep * 0.42 : fStep * 0.68, seed: 2203 + fl
-    });
-    emitArchPartitionWall3D(mb, false, 0.80, zB + 0.10, zF - 0.12, y0, y1, {
-      material: fl === 2 ? 'plaster' : 'concrete', doorU: -1.65,
-      stepRightH: fl === 3 ? fStep * 0.48 : null, seed: 2213 + fl
-    });
-    emitArchPartitionWall3D(mb, true, -1.12, xL + 0.12, xR - 0.12, y0, y1, {
-      material: fl === 3 ? 'char' : 'concrete', doorU: -0.06,
-      stepRightH: fl === 3 ? fStep * 0.54 : null, seed: 2221 + fl
-    });
-  }
-  const y3 = pTop + 2 * fStep;
-  emitArchPartitionWall3D(mb, false, 0.96, zB + 0.12, zF - 0.16, y3 + fStep, y3 + fStep * 1.74, {
-    material: 'plaster', doorU: -1.55, stepRightH: fStep * 0.42, seed: 2237
+  // The spine survives below the second-floor deck. Above it, the
+  // staggered wall stumps carry torn roofing and two inclined PK panels.
+  const y2=pTop+fStep, y3=y2+fStep, y4=y3+fStep;
+  emitArchPartitionWall3D(mb,true,-1.12,xL+.12,xR-.12,y2,y3-.22,{
+    material:'concrete',doorU:-.06,seed:2223
   });
-
-
+  emitArchPartitionWall3D(mb,false,-.84,zB+.10,-1.38,y2,y4-.22,{
+    material:'char',stepRightH:.47,seed:2205
+  });
+  emitArchPartitionWall3D(mb,false,.87,zB+.10,-.77,y2,y4-.19,{
+    material:'concrete',doorU:-1.64,stepRightH:.72,seed:2215
+  });
+  emitArchPartitionWall3D(mb,true,-1.92,1.02,xR-.1,y4,yRoof4-.13,{
+    material:'char',stepLeftH:.32,seed:2237
+  });
+  emitSlabFragment(mb,xL+.05,-1.22,zB+.07,-.63,y4+.15,y4-.09,2211,true);
+  emitSlabFragment(mb,-1.83,-.32,-1.57,-.19,y4+.08,y2+.10,2217);
+  emitSlabFragment(mb,.12,1.47,-2.12,-.41,y3+.10,y2+.11,2226);
+  emitSlabFragment(mb,1.04,xR-.03,-.95,.48,yRoof4-.02,y4+.09,2242,true);
+  emitSlabFragment(mb,-2.62,-1.98,-.61,.28,y3+.22,y3+.08,2251);
   return { x: -0.14, y: pTop + 1.85 * fStep, z: -1.08, phase: 0.69, scale: 0.96, kind: 'smolder' };
 }
 
@@ -7395,14 +7438,11 @@ function addEastSlope(mb, outer) {
       material: mat, doorU: doorPos, stepRightH: stepR, seed: sd
     });
   }
-  // 4F -> 5F apartment partitions climbing toward the eastern half
-  emitArchPartitionWall3D(mb, true, zSpine, -1.80, xE - 0.04, y4F, y4F + hCeil, {
-    material: 'concrete', doorU: -0.96, stepLeftH: hCeil * 0.56, seed: 3271
+  // One stepped support and a fallen floor replace the exposed cross.
+  emitArchPartitionWall3D(mb,true,zSpine,-1.62,-.12,y4F,y4F+.36,{
+    material:'char',stepLeftH:.18,seed:3681
   });
-  emitArchPartitionWall3D(mb, false, -0.28, zN + 0.22, zS - 0.24, y4F, y4F + hCeil, {
-    material: 'plaster', doorU: -1.85, stepRightH: hCeil * 0.64, seed: 3299
-  });
-
+  emitSlabFragment(mb,-1.67,-.10,zSpine-.18,zS-.23,y4F+.44,y3F+.10,3686);
 }
 
 export function addEastRuinSection3D(mb) {
@@ -7448,14 +7488,11 @@ export function addEastRuinSection3D(mb) {
   emitArchPartitionWall3D(mb, false, 38.55, zN + 0.22, zS - 0.24, y4F, y4F + hCeil, {
     material: 'plaster', doorU: 18.65, chipped: false, seed: 3773
   });
-  emitArchPartitionWall3D(mb, true, 17.95, 36.76, 40.34, y5F, y5F + fStep * 0.82, {
-    material: 'plaster', doorU: 37.65, stepLeftH: fStep * 0.52, seed: 3779
+  emitArchPartitionWall3D(mb,false,38.55,zN+.22,17.58,y5F,y5F+.51,{
+    material:'char',stepRightH:.24,seed:3793
   });
-  emitArchPartitionWall3D(mb, false, 38.55, zN + 0.22, zS - 0.26, y5F, y5F + fStep * 0.78, {
-    material: 'concrete', doorU: 17.12, stepRightH: fStep * 0.44, seed: 3793
-  });
-
-
+  emitSlabFragment(mb,38.48,39.64,16.26,17.99,4.93,4.18,3797,true);
+  emitSlabFragment(mb,36.95,38.33,17.32,19.08,y5F+.11,y4F+.09,3799);
   // Standing right 5F dark tar roof (`wx = 40.36..45.54` full width + rear anchor bay `wx = 39.28..40.38, wz = 16.22..17.75` under Site 7 [39.62, 16.72]!)
   // Finished with crisp 0.20 m hollow-core PK concrete slab fracture edges (ZERO hanging black origami roof_tear triangles!)
   const tarDeck = [0.044, 0.049, 0.057];
@@ -7480,85 +7517,115 @@ export function addEastRuinSection3D(mb) {
   return { x: 38.65, z: 18.35, smokeY: y5F + 0.24, smokeOnly: true, smokeScale: 1.48, kind: 'crater5f' };
 }
 
-// A continuous utility roof, with coping only on the exposed edges. The
-// service door uses the same clear span as the walkable plan, even at seams.
+// The parking-lot shop shares its floor and doorway positions with the cut plan.
 function emitUtilityBay(mb, info, bounds) {
   const {gx,gy,cluster:cl,cellIdx} = info;
   const {xMin,xMax,zMin,zMax,joinW,joinE,joinN,joinS,hs} = bounds;
   const w=xMax-xMin, d=zMax-zMin, cx=(xMin+xMax)/2, cz=(zMin+zMax)/2, h=cl.wallH;
-  const panel=panelConcrete1464(cl.cHash+cellIdx*823);
-  const cast=[.393,.335,.264], steel=[.173,.146,.111], tar=[.108,.093,.078];
-  const box=(x,y,z,sx,sy,sz,col)=>mb.addBox(x,y,z,sx,sy,sz,col,{noBottom:true,heat:-14});
-  // Embed the foundation below grade so no fallback plinth batch is needed.
-  box(cx,.15,cz,w,.34,d,[.224,.211,.191]);
-  box(cx,h+.045,cz,w,.09,d,cast);
-  box(cx,h+.099,cz,w,.018,d,tar);
+  const cast=[.458,.384,.29], joint=[.126,.105,.082], tar=[37/255,34/255,31/255];
+  const steel=[.22,.199,.16], frame=[.375,.338,.264], plinth=[.196,.163,.126];
+  const box=(x,y,z,sx,sy,sz,col)=>mb.addBox(x,y,z,sx,sy,sz,col,{heat:-17});
+  box(cx,.15,cz,w,.34,d,plinth);
+  box(cx,h+.04,cz,w,.08,d,cast);
+  box(cx,h+.09,cz,w,.02,d,tar);
+  for(let i=1;i<3;i++) box(xMin+w*i/3,h+.102,cz,.021,.006,d,[.108,.098,.084]);
   const room=info.planRooms?.[0];
   let doorSide=null;
   for (const [side,dx,dz] of roomSides) {
     if (info['conn'+side]) continue;
-    const sign=dx+dz, face=dx ? (dx<0 ? xMin:xMax) : (dz<0 ? zMin:zMax);
-    const lo=dx?zMin:xMin, hi=dx?zMax:xMax, mid=(lo+hi)/2;
-    const strip=(u,y,v,len,height,depth,col)=>{
-      if (len<.001) return;
-      const k=face+v*sign;
-      box(dx?k:u,y,dx?u:k,dx?depth:len,height,dx?len:depth,col);
-    };
-    // Precast bays with recessed services above a continuous dark plinth.
-    const skin=(a,b,y,t,out,col)=>{
-      const pt=(u,h)=>dx?[face+sign*out,h,u]:[u,h,face+sign*out];
-      if (dz-dx<0) [a,b]=[b,a];
-      mb.addQuad(pt(a,y),pt(b,y),pt(b,t),pt(a,t),col,.04,-14);
-    };
-    const pier=(a,b)=>{
-      if (b-a<.002) return;
-      strip((a+b)/2,(h+.32)/2,-.13,b-a,h-.32,.26,panel);
-      for (const y of [.40,1.67,h-.18]) skin(a,b,y,y+.026,.004,steel);
-      skin(a,Math.min(b,a+.024),.32,h,.006,steel);
-      skin(Math.max(a,b-.012),b,.32,h,.006,steel);
-    };
+    const plane=dx ? (dx<0 ? xMin:xMax) : (dz<0 ? zMin:zMax);
+    const lo=dx?zMin:xMin, hi=dx?zMax:xMax, mid=(lo+hi)/2, span=hi-lo;
+    const {rect,box:bar,ledge}=panelJoinery(mb,side,plane,.055,0);
     const wall=room?.walls.find(s=>s.exterior && s.side===side);
-    const gap=wall?.gaps[0];
+    const gap=wall?.gaps.find(g=>g.width>.1);
     const offset=((dx?gy:gx)+.5)*TILE_WORLD_SIZE;
     const center=gap ? (dx?gap.wz:gap.wx)-offset : mid;
-    const half=gap ? gap.width/2 : Math.min(.39,(hi-lo)*.32);
+    const half=gap ? gap.width/2 : span*.36;
     const a=Math.max(lo,center-half), b=Math.min(hi,center+half);
-    strip(mid,h+.15,-.065,hi-lo,.13,.13,steel);
-    strip(mid,.19,.012,hi-lo,.23,.032,steel);
-    if (gap || (!room && side==='S' && cellIdx===0)) {
-      doorSide=side;
-      pier(lo,a); pier(b,hi);
-      const head=ROOM_FLOOR_Y+2.06;
-      strip((a+b)/2,(h+head)/2,-.13,b-a,h-head,.26,cast);
-      // Fold the ribbed leaf back into the jamb of an open entrance.
-      if (gap) {
-        const hinge=hi-b> a-lo ? b+.02 : a-.02;
-        strip(hinge,1.34,-.43,.035,2.04,.84,steel);
-        strip(hinge,1.38,-.76,.085,.07,.07,cast);
-      } else strip(mid,1.35,-.06,b-a,2.06,.045,steel);
-      strip((a+b)/2,head+.07,.025,b-a+.10,.13,.05,steel);
-    } else {
-      pier(lo,hi);
-      skin(a-.04,b+.04,1.91,2.49,.009,cast);
-      skin(a,b,1.96,2.44,.013,[.071,.063,.054]);
-      for (const u of [a+.04,mid,b-.04]) strip(u,2.2,.022,.024,.48,.024,steel);
-      strip(mid,2.48,.035,b-a+.13,.075,.07,cast);
-      strip(mid,1.92,.032,b-a+.12,.044,.064,cast);
+    const seed=gy*17+side.charCodeAt(0);
+    const panel=shadeCol(cast,.96+.045*(seed%4));
+    const pier=(l,r,bottom,top,col)=>{
+      if (r-l>.001) bar((l+r)/2,(bottom+top)/2,-.122,r-l,top-bottom,.244,col);
+    };
+    const seam=(l,r,y)=>rect(l,r,y,y+.031,.005,joint);
+    // Rusticated skirt and two courses of panels, wrapping the window returns.
+    const skirt=(l,r)=>{
+      if (r-l<.001) return;
+      bar((l+r)/2,.19,.007,r-l,.38,.045,plinth);
+      seam(l,r,.38);
+      rect(l,r,.18,.204,.031,joint);
+      for(let u=l+.4;u<r;u+=.44) rect(u-.016,u,.03,.38,.032,joint);
+    };
+    const bottom=.82, head=2.38;
+    pier(lo,a,.32,h,panel);
+    if(a-lo>.68) {
+      const u=(lo+a)/2;
+      rect(u-.012,u+.012,.38,h,.006,joint);
+      rect(lo+.061,a-.061,.548,.58,.006,steel);
+      rect(lo+.061,a-.061,2.23,2.26,.006,steel);
     }
+    pier(b,hi,.32,h,shadeCol(panel,.94));
+    pier(a,b,head,h,panel);
+    if (gap) {
+      doorSide=side;
+      skirt(lo,a); skirt(b,hi);
+      // Clip the shared canopy to each bay to avoid pulling the roof
+      // away from the seam when the renderer fits its local bounds.
+      const l=Math.max(lo,center-half-.115), r=Math.min(hi,center+half+.115);
+      bar((l+r)/2,head+.108,.106,r-l,.13,.31,plinth,cast);
+      bar((l+r)/2,head+.163,.109,r-l,.045,.34,frame);
+      for(const u of [center-half-.045,center+half+.045])
+        if(u>=lo && u<=hi) bar(u,head-.058,.053,.065,.196,.13,steel);
+      const hinge=hi-b>a-lo ? b+.018 : a-.018;
+      if (center>=lo && center<hi) {
+        bar(hinge,1.34,-.43,.035,2.04,.84,steel);
+        bar(hinge,1.38,-.76,.085,.07,.07,cast);
+      }
+    } else {
+      skirt(lo,hi);
+      pier(a,b,.32,bottom,panel);
+      // Dark oxidised glass sits behind the concrete jambs and metal drip.
+      bar(mid,(head+bottom)/2,-.174,b-a,head-bottom,.042,[.077,.068,.058]);
+      for(const u of [a+.026,mid+(seed%3-1)*.124,b-.026])
+        bar(u,(head+bottom)/2,-.104,.049,head-bottom,.086,frame);
+      for(const y of [bottom+.028,1.94,head-.025])
+        bar(mid,y,-.104,b-a,.052,.086,frame);
+      ledge(a-.05,b+.05,bottom+.004,-.15,.092,frame);
+      bar(mid,bottom-.031,.066,b-a+.1,.067,.062,steel);
+      seam(lo,hi,.61);
+    }
+    for (const [l,r] of [[lo,a],[b,hi]]) {
+      if(r-l<.01) continue;
+      seam(l,r,1.54);
+      rect(l,l+.021,.38,h,.008,joint);
+    }
+    seam(lo,hi,2.71);
+    rect(mid-.015,mid+.015,2.74,h,.008,joint);
+    // Tapered rain wash on the spandrels, deepest under the coping.
+    for(let j=0;j<4;j++){
+      const u=lo+span*(.10+j*.263), v=breachHash01(seed,gy,j);
+      const tip=h-.22-v*.43;
+      const pt=(x,y)=>dx?[plane+dx*.003,y,x]:[x,y,plane+dz*.003];
+      ruinTriWound(mb,pt(u-.06,h),pt(u+.047,h),pt(u+.03,tip),steel,plinth,panel,.03,-17,[dx,0,dz]);
+    }
+    bar(mid,h-.04,.018,span,.084,.057,joint);
+    bar(mid,h+.153,-.06,span,.162,.13,plinth);
+    bar(mid,h+.251,-.054,span,.065,.19,cast);
   }
-  const vent=cellIdx%2===0;
+  const vent=cellIdx===1;
   if (vent) {
-    box(cx,h+.22,cz,.46,.23,.36,steel);
-    box(cx,h+.352,cz,.54,.04,.44,cast);
-    for (const dy of [.17,.225,.28]) box(cx,h+dy,cz+.181,.37,.026,.012,tar);
+    box(cx,h+.274,cz,.41,.35,.44,cast);
+    box(cx,h+.469,cz,.52,.06,.54,steel);
+    for(const sign of [-1,1]) for(const dy of [.27,.325,.38])
+      box(cx+sign*.207,h+dy,cz,.014,.029,.36,joint);
   }
-  const fullHeight=h+(vent ? .372 : .215);
+  const fullHeight=h+(vent ? .499 : .284);
   return {fullHeight,floors:1,damage255:{doorSide,balconies1464Count:0,breachSides:[]},
-    facadeSpec:{xMin,xMax,zMin,zMax,hs,cxOff:cx,czOff:cz,w,d,h,yStart:.32,winH:.48,
+    facadeSpec:{xMin,xMax,zMin,zMax,hs,cxOff:cx,czOff:cz,w,d,h,yStart:.32,winH:1.56,
       floors:1,cols:1,clusterId:cl.id,utility:true,isSingle1x1Tp:cl.isSingle1x1Tp,
       extW:!joinW,extE:!joinE,extN:!joinN,extS:!joinS,hasEntranceSouth:doorSide==='S',
       balconies1464Count:0,roofType:'flat_bitumen',roofVentShafts:Number(vent),
-      roofSpec:{cxOff:cx,czOff:cz,w,d,yOff:h+.108}}};
+      roofSpec:{cxOff:cx,czOff:cz,w,d,yOff:h+.10}}};
 }
 
 function addBakhmutStitchedBuildingCell(
@@ -7699,10 +7766,27 @@ function addBakhmutStitchedBuildingCell(
 
   if (!shattered && !isCollapsed1x1 && !isLowRuinShell && !isOpen1x2Half && !isSteppedCascade && !isSkeleton3F) {
     const coreIn = isTp ? 0.075 : 0.135;
-    const cX0 = joinW ? -hs : (edgeW + coreIn);
-    const cX1 = joinE ?  hs : (edgeE - coreIn);
-    const cZ0 = joinN ? -hs : (edgeN + coreIn);
-    const cZ1 = joinS ?  hs : (edgeS - coreIn);
+    // A hit may expose any party wall without re-uploading the adjoining
+    // room. Bring the backing to that joint and line it with smoke-stained
+    // panels and the ends of the surviving floor plates.
+    const lining = !isTp && floors===5 && !breachCorner && !hasRoofCrater;
+    if (lining) {
+      for(const [side,dx,dz] of roomSides) {
+        if (!cellInfo['conn'+side]) continue;
+        const {rect}=panelJoinery(mb,side,(dx+dz)*.995,.08,0);
+        const a=dx ? zMin:xMin, b=dx ? zMax:xMax;
+        rect(a,b,.32,h,0,[.216,.184,.14]);
+        for(let f=1;f<5;f++){
+          const top=.51+PANEL_STEP*f;
+          rect(a,b,top-.117,top,.003,[.322,.276,.217]);
+        }
+      }
+    }
+    const back=lining ? .99:hs;
+    const cX0 = joinW ? -back : (edgeW + coreIn);
+    const cX1 = joinE ? back : (edgeE - coreIn);
+    const cZ0 = joinN ? -back : (edgeN + coreIn);
+    const cZ1 = joinS ? back : (edgeS - coreIn);
     if (cX1 > cX0 + 0.08 && cZ1 > cZ0 + 0.08) {
       if (breachCorner) {
         const bxSign = breachCorner === 'SE' ? 1 : -1;
@@ -12492,8 +12576,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const bakhmutCellInfo = bakhmutUrbanPlan ? (bakhmutUrbanPlan.cellMap.get(`${gx},${gy}`) || null) : null;
         const eastWing = bakhmutCellInfo?.cluster.isEastFrontCascade;
         if (tile.sealedRubble && eastWing) continue;
-        const battleShell = isBakhmutMain && bakhmutCellInfo?.planRooms &&
-          (isDamaged || (eastWing && bakhmutCellInfo.cluster.anyDamaged));
+        const battlePlan = isBakhmutMain && bakhmutCellInfo?.planRooms ? bakhmutCellInfo : null;
+        const damageStage = battlePlan ? Math.max(...battlePlan.planRooms.map(
+          r=>bakhmutDamageStage(state.grid[r.gy][r.gx]))) : 0;
         const isEnterable = tType === 'building' || tType === 'ruins';
         const bMb = new MeshBuilder3D();
         const winGlowMb = isEnterable ? new MeshBuilder3D() : null;
@@ -12501,8 +12586,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         let blockFullH = 2.95;
         const rubbleStart = rubbleBatcher.highVertCount;
         let stitchedBuilt = null;
-        if (battleShell) {
-          stitchedBuilt = emitBattleShell(bMb,bakhmutCellInfo);
+        if (damageStage) {
+          stitchedBuilt = emitBattleShell(bMb,battlePlan,damageStage);
         } else if (bakhmutCellInfo) {
           const warmWindowCtx = isEnterable
             ? {
@@ -12884,7 +12969,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           isBlockedCourtyard: !isEnterable,
           _bMb: bMb,
           data: null,
-          interiorData: !battleShell && bakhmutCellInfo?.planRooms ? buildFirstFloor(bakhmutCellInfo) : null,
+          battlePlan, damageStage,
+          interiorData: !damageStage && bakhmutCellInfo?.planRooms ? buildFirstFloor(bakhmutCellInfo) : null,
           cutawayData,
           winGlowData: winGlowMb ? winGlowMb.build() : null
         });
@@ -13529,7 +13615,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     const b = buildings[bi];
     if (b && b._bMb) {
       b.data = b._bMb.build();
-      if (isBakhmutMain) finishBakhmutMasonry(b.data);
+      if (isBakhmutMain && !b.facadeSpec?.utility && !b.facadeSpec?.battleShell) finishBakhmutMasonry(b.data);
       delete b._bMb;
     }
   }
@@ -14156,7 +14242,7 @@ function addWallSolid(mb, alongX, axis, a, b, depth, bottom, top, color, cap=CUT
   const first=mb.data.length;
   mb.addBox(alongX ? u : axis, (bottom+top)/2, alongX ? axis : u,
     alongX ? b-a : depth, top-bottom, alongX ? depth : b-a, color,
-    {topCol:cap, heat:top<=.45 ? -25 : -17, spec:.04});
+    {topCol:cap, heat:top<=.45 ? -25 : 0, spec:.04});
   // Bake a dark contact strip by interpolating from the bottom corners.
   // Leave the top cap uniform across both of its triangles.
   for(let i=first;i<mb.data.length;i+=11) {
@@ -14180,12 +14266,20 @@ function emitRoomCutaway(mb, info) {
   return mb.build();
 }
 
-// A hit removes the upper storeys of the affected bay only. Keep both the
-// original door clearances and a clear central area for the squad.
-function emitBattleShell(mb, info) {
+// Keep the assembled floor plan (including openings that cross a bay seam)
+// for both the loading path and in-place combat updates.
+export function buildBakhmutBattleShell3D(info,stage) {
+  const mb=new MeshBuilder3D();
+  const built=emitBattleShell(mb,info,stage);
+  return {...built,data:mb.build()};
+}
+
+function emitBattleShell(mb,info,stage) {
   const ox=(info.gx+.5)*TILE_WORLD_SIZE, oz=(info.gy+.5)*TILE_WORLD_SIZE;
-  const y=ROOM_FLOOR_Y;
-  let fullHeight=y;
+  const y=ROOM_FLOOR_Y, destroyed=stage===2, shop=info.cluster.utility;
+  const soot=[30/255,27/255,24/255], burn=[58/255,51/255,43/255];
+  const joint=[.108,.094,.078], chip=[.326,.285,.221];
+  let fullHeight=y, floors=1, balconies=0;
   for (const r of info.planRooms) {
     const seed=r.gx*79+r.gy*137;
     const l=r.x0-ox, h=r.x1-ox, n=r.z0-oz, s=r.z1-oz;
@@ -14196,47 +14290,173 @@ function emitBattleShell(mb, info) {
       const origin=alongX ? ox : oz, axis=w.axis-(alongX ? oz : ox);
       const sign=side==='N' || side==='W' ? -1 : 1;
       const salt=seed+side.charCodeAt(0);
-      wallRuns(w,(lo,hi)=>{
-        const count=Math.max(1,Math.round((hi-lo)/(exterior ? .34 : .72)));
-        for (let j=0;j<count;j++) {
-          const a=lo-origin+(hi-lo)*j/count, b=lo-origin+(hi-lo)*(j+1)/count;
-          const k=breachHash01(salt,j,Math.round(lo*100));
-          const height=exterior ? (r.destroyed ? .96+.65*k : 1.20+.46*k) : .35+.26*k;
-          const top=y+height;
-          fullHeight=Math.max(fullHeight,top);
-          addWallSolid(mb,alongX,axis,a,b,depth,y-.012,top,
-            exterior ? shadeCol(archConcMid,.80+.24*k) : archConcWall,
-            shadeCol(CUT_CAP,.89+.17*k));
-          if (!exterior) continue;
-          // An inset break in the cladding reveals the sand-coloured core.
-          const face=axis+sign*(depth/2+.009);
-          const finish=shadeCol(panelConcrete1464(salt*73+j),.86+.15*k);
-          if(b-a>.024) {
-            addWallSolid(mb,alongX,face,a+.005,b-.005,.022,y+.025,top-.075-.15*k,finish,archFloorEdge);
-            if(k>.56) emitBreachRebarRod3D(mb,alongX?a+.04:axis,top-.035,alongX?axis:a+.04,
-              alongX?.3:0,1,alongX?0:.3,.085,-.034,.052);
-          }
-          // Restrict loose chips to the foot of the wall, away from boots.
-          const inner=axis-sign*depth/2;
-          const pieces=Math.floor(7*breachHash01(seed,j,salt))+1;
-          for (let i=0;i<pieces && b-a>.12;i++) {
-            const pick=n=>breachHash01(salt,j*43+i,n);
-            const u=a+(b-a)*(.1+.8*pick(21));
-            const bed=inner-sign*(.005+.102*pick(22));
-            const x=alongX ? u : bed, z=alongX ? bed : u;
-            const size=.021+.092*pick(23), yaw=6.28*pick(24);
-            const tip=[x+size*(pick(29)-.5),y+size*(.35+.67*pick(26)),z];
-            const stone=pick(25)<.29 ? archSootMid : archFloorEdge;
-            const point=n=>[x+Math.cos(yaw+n*Math.PI/2)*size,y-.007,z+Math.sin(yaw+n*Math.PI/2)*size*.8];
-            for(let f=0;f<4;f++) mb.addTri(point(f+1),point(f),tip,shadeCol(stone,.51+.54*pick(f)),.045,-17);
+      const plane=axis+sign*depth/2;
+      const {rect,box}=panelJoinery(mb,side,plane,.05,0);
+      if (!exterior) {
+        wallRuns(w,(lo,hi)=>{
+          const k=breachHash01(salt,7,Math.round(lo*100));
+          addWallSolid(mb,alongX,axis,lo-origin,hi-origin,depth,y-.012,
+            y+.22+k*(destroyed ? .27 : .56),burn,chip);
+        });
+        continue;
+      }
+      // Each surviving pier, lintel and sill is a closed solid. The recess
+      // ends on a charred inner reveal so it also reads from inside the bay.
+      const solid=(a,b,bottom,top,col,cap=chip)=>{
+        if (b-a<.001 || top<=bottom) return;
+        addWallSolid(mb,alongX,axis,a,b,depth,bottom,top,col,cap);
+        fullHeight=Math.max(fullHeight,top);
+      };
+      const bay=(a,b,j,base,levels)=>{
+        const width=b-a, mid=(a+b)/2;
+        const step=shop ? (destroyed ? 1.1 : 1.85) : PANEL_STEP;
+        const k=breachHash01(salt,j,8);
+        floors=Math.max(floors,levels);
+        for(let f=0;f<levels;f++){
+          const low=base+f*step, top=low+step;
+          const outer=shadeCol(panelConcrete1464(salt*79+f*373+j*73),.92+.08*k);
+          const wall=f===levels-1 ? mixCol(outer,burn,.30+.32*k) : outer;
+          const u=a+width*.205, v=b-width*.205;
+          const sill=low+step*.21, head=top-step*.19;
+          solid(a,u,low,top,wall);
+          solid(v,b,low,top,wall);
+          solid(u,v,low,sill,wall,burn);
+          solid(u,v,head,top,f===levels-1 ? burn:wall,soot);
+          if(f===levels-1 || k>.49)
+            emitSootPlumeFan3D(mb,side,plane,mid,head,width*.30,.22+.09*k,.07,salt+f);
+          box(mid,(sill+head)/2,-depth+.034,v-u,head-sill,.068,[.041,.034,.027]);
+          rect(a,b,low,low+.032,.004,joint);
+          rect(a,a+.027,low,top,.005,joint);
+          rect(mid-.014,mid+.014,sill,sill+(head-sill)*(.21+.58*k),-depth+.07,chip);
+          rect(u-.03,v+.03,sill-.036,sill,.004,burn);
+          // A torn balcony roots in the wall and stays within its setback.
+          if (f===0 && alongX && !shop && j===0 && !w.gaps.length) {
+            const reach=Math.min(.39,.95-Math.abs(plane));
+            if (reach>.11) {
+              emitSlabFragment(mb,a+.02,b-.02,plane-sign*.13,plane+sign*reach,
+                top+.038,top-.07,salt,false,.096);
+              balconies++;
+            }
           }
         }
+        // Broken crown with two shoulders and a soot gradient into the joint.
+        const start=base+levels*step;
+        for(let i=0;i<3;i++){
+          const u=a+width*i/3, v=a+width*(i+1)/3;
+          const rise=.045+.11*breachHash01(salt,j,i)+.105*(k>.5 ? i:2-i);
+          const first=mb.data.length;
+          solid(u,v,start,start+rise,i===1 ? soot:burn,shadeCol(chip,.64+.46*k));
+          // Shear the closed cap together with both returns. Keep the two
+          // cuts on each long edge aligned even at a chipped corner.
+          for(let p=first;p<mb.data.length;p+=11){
+            if(mb.data[p+1]<start+.001)continue;
+            const t=(mb.data[p+(alongX?0:2)]-u)/(v-u);
+            mb.data[p+1]-=rise*.53*(i===1 ? t : 1-t);
+          }
+          if(i===0 && k>.29) {
+            const m=(u+v)*.5;
+            emitBreachRebarRod3D(mb,alongX?m:axis,start+rise*.52,alongX?axis:m,
+              alongX ? .42 : 0,1,alongX ? 0 : .42,.14,-.025,.09);
+          }
+        }
+      };
+      const base=shop ? .42 : .51;
+      let jambs=0;
+      wallRuns(w,(lo,hi)=>{
+        const a=lo-origin,b=hi-origin;
+        solid(a,b,y-.02,base,burn,soot);
+        if(w.gaps.length){
+          if(b-a>.62) {
+            const u=a+.24*(b-a),v=b-.24*(b-a);
+            const wall=shadeCol(panelConcrete1464(salt),.83);
+            solid(a,u,base,base+PANEL_STEP,wall);
+            solid(v,b,base,base+PANEL_STEP,wall);
+            solid(u,v,base,base+.19,wall);
+            solid(u,v,base+.64,base+PANEL_STEP,burn);
+            box((u+v)/2,base+.415,-depth+.03,v-u,.45,.06,[.041,.034,.027]);
+          } else solid(a,b,base,base+PANEL_STEP,shadeCol(panelConcrete1464(salt),.67));
+          rect(a,a+.025,base,base+PANEL_STEP,.006,joint);
+          jambs++;
+          return;
+        }
+        const count=b-a>1.46 && !shop ? 2:1;
+        for(let j=0;j<count;j++){
+          const high=count===1 || j===(salt&1);
+          const levels=shop ? 1 : (destroyed ? 1:2)+Number(high && (count>1 || salt%3!==0));
+          bay(a+(b-a)*j/count,a+(b-a)*(j+1)/count,j,base,levels);
+        }
       });
+      if(jambs) {
+        // Preserve the full clearance of the portal, including shared doors.
+        const a=w.lo-origin, b=w.hi-origin;
+        const lintel=base+PANEL_STEP;
+        solid(a,b,lintel,lintel+.095,burn);
+        if(shop || destroyed) {
+          bay(a,b,0,lintel+.095,1);
+        } else {
+          const mid=(a+b)/2;
+          bay(a,mid,0,lintel+.095,1);
+          bay(mid,b,1,lintel+.095,2);
+        }
+        floors=Math.max(floors,shop ? 1:destroyed ? 2:3);
+      }
+    }
+    // Keep the central boot positions clear. The low edge of each fallen
+    // slab beds in the floor, the high edge rests against a wall stump.
+    const left=(seed&1)===0, edge=left ? l+.025 : h-.025;
+    const reach=Math.min(.37,(h-l)*.23);
+    const a=left ? edge : edge-reach, b=a+reach;
+    const front=info.connN && !info.connS;
+    const back=front?s-.09:n+.09, end=front?n+.26:s-.26;
+    const rise=destroyed ? .68 : 1.04;
+    emitSlabFragment(mb,a,b,back,end,y+rise,y+.09,seed);
+    // The transverse return supports the fractured floor stack even if the
+    // opposite room collapses later. Leave the central walk-through clear.
+    if(!shop && (info.connN || info.connS)){
+      const levels=destroyed ? 1:2;
+      const z=front ? n+.09:s-.09;
+      const toward=front ? 1:-1;
+      const x=left ? l+.24:h-.24;
+      const top=.51+PANEL_STEP*(levels+.56+.31*breachHash01(seed,12,11));
+      const portal=r.doors[front?'N':'S'];
+      if (portal) {
+        const u=portal.wx-ox, a=u-portal.width/2, b=u+portal.width/2;
+        if(a>l+.04) addWallSolid(mb,true,z,l+.035,a,.146,y,top,burn,chip);
+        if(b<h-.04) addWallSolid(mb,true,z,b,h-.035,.146,y,top,burn,chip);
+        addWallSolid(mb,true,z,a,b,.146,y+.80,top,soot,chip);
+      } else addWallSolid(mb,true,z,l+.035,h-.035,.146,y,top,burn,chip);
+      addWallSolid(mb,false,x,Math.min(z,z+toward*.47),Math.max(z,z+toward*.47),.105,y,top-.17,burn,chip);
+      for(let f=1;f<=levels;f++){
+        const sy=.51+f*PANEL_STEP;
+        const len=.56+.42*breachHash01(seed,f,82);
+        emitSlabFragment(mb,l+.058,h-.058,z,z+toward*len,sy,sy-.12*f,seed+f);
+      }
+      const highZ=z+toward*.035;
+      const sag=breachHash01(seed,9,72);
+      emitSlabFragment(mb,l+.06,h-.11,highZ,z+toward*(.64+.54*sag),
+        top-.035,top-.44-.34*sag,seed+15,sag<.36);
+      const edgeY=.51+PANEL_STEP*levels;
+      for(let i=0;i<3;i++){
+        const u=l+(h-l)*(.21+.27*i);
+        emitBreachRebarRod3D(mb,u,top-.06,z,.22,1,toward*.45,.12+.12*sag,-.075,.13);
+      }
+      emitInteriorFloorDebris3D(mb,l+.15,h-.14,Math.min(z,z+toward*.5),Math.max(z,z+toward*.5),edgeY-.025,seed);
+      fullHeight=Math.max(fullHeight,top);
+    }
+    emitSlabFragment(mb,l+.13,h-.16,back,back+(front?-.31:.31),y+.21,y+.083,seed+17,false,.10);
+    // Small crushed concrete fans stay on the non-walkable apron.
+    if(front && !shop && s<.65){
+      const side=left ? h-.38 : l+.38;
+      for(let i=0;i<9;i++){
+        const k=breachHash01(seed,i,63), dx=breachHash01(seed,i,78)-.5;
+        mb.addBox(side+.66*dx,.067+.07*k,s+.068+k*.093,.13+.12*k,.14+.09*k,.121,
+          shadeCol(chip,.58+.42*k),{rotX:.46*dx,rotY:4*k,rotZ:dx,heat:0});
+      }
     }
   }
   const r=info.planRooms[0], last=info.planRooms.at(-1);
-  return {fullHeight,floors:1,facadeSpec:{
-    battleShell:true, clusterId:info.cluster.id, h:fullHeight, floors:1,
+  return {fullHeight,floors,facadeSpec:{
+    battleShell:true, clusterId:info.cluster.id, h:fullHeight, floors, balconies1464Count:balconies,
     w:last.x1-r.x0,d:r.z1-r.z0,cxOff:(r.x0+last.x1)/2-ox,czOff:(r.z0+r.z1)/2-oz,
     extW:!info.connW,extE:!info.connE,extN:!info.connN,extS:!info.connS,
     multiCellRuinAnchor:info.planRooms.length>1,mainBarRect:info.cluster.mainBarRect
@@ -14663,12 +14883,10 @@ export function emitSouthernDistrict3D(mb) {
   // Offsets leave a sightline between the rows to the factory chimneys.
   const block=(x,z,w,floors,seed)=>{
     const h=floors*1.17, d=4.2, a=x-w/2, b=x+w/2;
-    const wall=seed%2 ? [.295,.265,.226]:[.272,.243,.214];
-    // The general horizon mist starts beyond z=80. Carry its colour down
-    // to street level here, while retaining the roofline of each row.
-    const haze=Math.max(0,(z-53)/25);
-    const roof=mixCol(wall,[.56,.535,.488],.56*haze);
-    const foot=mixCol(roof,[.55,.535,.496],.32+.18*haze);
+    // Amber earth haze, with the base a little darker than the cornice.
+    const dust=Math.min(1,(z-53)/24);
+    const roof=mixCol([.25,.224,.19],[77/255,68/255,57/255],.28+.52*dust+.17*(seed%2));
+    const foot=mixCol([59/255,53/255,45/255],roof,.14+.12*dust);
     const face=(x0,z0,x1,z1,nx,nz)=>{
       const v=(u,y,t)=>mb.pushVertex(u,y,t,nx,0,nz,y ? roof : foot,y/1.17,-20);
       v(x0,0,z0); v(x1,0,z1); v(x1,h,z1);
@@ -15240,9 +15458,10 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
       } else section(a,b,yBot,fBot);
     };
     const tone = .97 + .06 * outUnit(seed, 2, 213);
-    const wall = shadeCol(mixCol([.392,.338,.262],panelConcrete1464(seed),.32),tone*(street ? .87 : .77));
+    const wall = shadeCol([.287,.253,.211],tone*(street ? 1.03 : .97));
     const end  = shadeCol(wall,.86);
     const roof = shadeCol([.061,.069,.077],tone);
+    finishBakhmutMasonry(cutFullMb.data,shellStart);
     const a = [-w / 2, d / 2], b = [w / 2, d / 2], e = [w / 2, -d / 2], f = [-w / 2, -d / 2];
     face(a, b, 0, 1, wall);
     face(b, e, 1, 0, end);
@@ -15255,7 +15474,6 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     cutFullMb.pushVertex(...r0, 0, 1, 0, roof, 1.0, -21.0);
     cutFullMb.pushVertex(...r2, 0, 1, 0, roof, 1.0, -21.0);
     cutFullMb.pushVertex(...r3, 0, 1, 0, roof, 1.0, -21.0);
-    finishBakhmutMasonry(cutFullMb.data,shellStart,street && x>=32 && z>=-20 ? yTop : null);
   };
 
   // Intact five-storey courts facing the NW street and the east parking lot.

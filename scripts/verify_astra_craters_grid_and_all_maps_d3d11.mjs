@@ -13,7 +13,7 @@ const shots = [
   'highway_or_mixed_map_squadcam_grounded_frame'
 ].map((name,i) => 'cratgrid'+(i+1)+'_'+name+'_d3d11.png');
 
-async function install() {
+export async function install() {
   const ver = new URL(document.querySelector('script[type=module]').src).search;
   window.L = window.__gzLoop;
   window.S = L.state;
@@ -166,7 +166,7 @@ async function hoverAudit() {
 // Render the real draw calls against their untouched depth/stencil attachment.
 // Read coverage twice, first normally, then without depth, in a window on the
 // open road. The diagnostic frame is discarded before taking any screenshots.
-function geometry([uid,x,y,yaw]) {
+export function geometry([uid,x,y,yaw]) {
   const gl=R.gl, drawArrays=gl.drawArrays;
   const W=gl.drawingBufferWidth,H=gl.drawingBufferHeight;
   const unit=S.units.find(u=>u.uid===uid);
@@ -202,7 +202,8 @@ function geometry([uid,x,y,yaw]) {
       return drawArrays.apply(gl,args);
     }
     if (groundComplete && !sequence.length && !isGrid && !isFrame &&
-        buf!==R.cache._map.get('prim:crater_rim')?.buf) return;
+        buf!==R.cache._map.get('prim:crater_rim')?.buf &&
+        !R._terrainField.marks.some(m=>R.cache._map.get(m.key)?.buf===buf)) return;
     if (!isGrid && !isFrame) {
       if (sequence.length && sequence.at(-1)!=='rig' && gl.getParameter(gl.STENCIL_REF)===4 &&
         gl.getParameter(gl.DEPTH_WRITEMASK)) sequence.push('rig');
@@ -214,6 +215,13 @@ function geometry([uid,x,y,yaw]) {
     gl.getBufferSubData(gl.ARRAY_BUFFER,0,data);
     if (isFrame) frame=data; else grid=data;
     const half=Math.min(450,Math.floor(H/2)),left=Math.round(W/2)-half,bottom=Math.round(H/2)-half;
+    // Exclude other allied cells outside the test strip from this depth probe.
+    if (isFrame) {
+      const start=data.findIndex((v,i)=>i%66===0 && Math.abs(data[i+10]-.175)<1e-5 &&
+        Math.abs(v-2*x-.065)<1e-5 && Math.abs(data[i+2]-2*y-.065)<1e-5);
+      if(start<0) throw Error('Missing active cell fill');
+      args=[gl.TRIANGLES,start/11,78];
+    }
     const clear=gl.getParameter(gl.COLOR_CLEAR_VALUE);
     gl.clearColor(0,0,0,1);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -240,10 +248,12 @@ function geometry([uid,x,y,yaw]) {
   if (!frame || !grid) throw Error('Missing cell geometry '+sequence);
   // Each new tile consists of a fill and four strips. Check actual VBO positions,
   // independent of tessellation. Neighbouring shelves can differ in elevation.
-  function checkSquare(data,gx,white) {
+  let planeError=0;
+  function checkSquare(data,gx,white,origin=false) {
     const vertices=[];
     let area=0;
     for(let j=0;j<data.length;j+=66){
+      if(origin && Math.abs(data[j+10]-.175)>1e-5)continue;
       if(white && (data[j+6]<.9 || data[j+7]<.9 || data[j+8]<.9))continue;
       const quad=[];
       for(let k=j;k<j+66;k+=11)quad.push([data[k],data[k+1],data[k+2]]);
@@ -253,27 +263,35 @@ function geometry([uid,x,y,yaw]) {
       area+=Math.abs((quad[2][0]-quad[0][0])*(quad[2][2]-quad[0][2]));
       if(white && Math.abs(data[j+10]-.96)>1e-5)throw Error('Faded frame');
     }
-    if(white ? vertices.length!==72 : Math.abs(area-4)>1e-4)throw Error('Incomplete cell '+[gx,y,white,vertices.length,area]);
-    if(vertices.some(v=>Math.abs(v[1]-vertices[0][1])>1e-5))throw Error('Non-planar overlay');
-    for(const axis of [0,2])for(const side of [0,2]){
+    if(white ? vertices.length!==72 : Math.abs(area-(2-2*.065)**2)>1e-4)throw Error('Incomplete cell '+[gx,y,white,vertices.length,area]);
+    const field=R._terrainField;
+    let top=-Infinity;
+    for(let iz=y*12+2;iz<=y*12+10;iz++) for(let ix=gx*12+2;ix<=gx*12+10;ix++)
+      top=Math.max(top,field.data[iz*field.w+ix]);
+    const expected=field.blocked[y*S.width+gx] || S.grid[y][gx].buildingId!=null || R.getBuildingCutRec(gx,y) ? .342 : top+.024;
+    for(const v of vertices) planeError=Math.max(planeError,Math.abs(v[1]-vertices[0][1]),Math.abs(v[1]-expected));
+    if(planeError>=1e-5)throw Error('Non-planar overlay '+planeError);
+    for(const axis of [0,2])for(const side of [.065,1.935]){
       const start=2*(axis===0?gx:y)+side, other=2-axis;
       const edge=vertices.filter(p=>Math.abs(p[axis]-start)<1e-5).sort((a,b)=>a[other]-b[other]);
-      if(edge.length<3 || Math.abs(edge.at(-1)[other]-edge[0][other]-2)>1e-5)throw Error('Short edge');
+      if(edge.length<3 || Math.abs(edge.at(-1)[other]-edge[0][other]-1.87)>1e-5)throw Error('Short edge');
       lineError(edge.map(v=>project(...v)));
     }
     return vertices;
   }
-  const tiles=[x-1,x,x+1].map(gx=>checkSquare(grid,gx,false));
+  const tiles=[checkSquare(grid,x-1,false),checkSquare(frame,x,false,true),checkSquare(grid,x+1,false)];
+  const gaps=[];
   const white=checkSquare(frame,x,true);
   if(Math.abs(tiles[1][0][1]-white[0][1])>1e-5)throw Error('Frame height mismatch');
   for(let i=1;i<3;i++){
     const right=Math.max(...tiles[i-1].map(p=>p[0])),left=Math.min(...tiles[i].map(p=>p[0]));
-    if(Math.abs(right-left)>1e-5)black++;
+    gaps.push(left-right);
+    if(Math.abs(left-right-.13)>1e-5)black++;
   }
   const soldiers=R._lastRenderedUnitMeta.get(uid)?.visibleSoldiers||0;
   const occluded=!modeOK || sequence.join('/')!=='grid/frame/rig' || (unit.typeId==='inf' && soldiers===0);
   draw();
-  return {uid,x,y,yaw,edges,measured,sequence,soldiers,maxCellEdgeStraightnessDeviationPx:worst,
+  return {uid,x,y,yaw,edges,planeError,gaps,measured,sequence,soldiers,maxCellEdgeStraightnessDeviationPx:worst,
     craterBermClippedCellPixels:clipped,firstClip,openJoins:black,unitBootsOccludedByOverlay:occluded};
 }
 
@@ -364,7 +382,7 @@ async function checkBattlefield(page,shot,report) {
   });
 }
 
-await withBattle('dist',async(first,refs,budget)=>{
+if (import.meta.main) await withBattle('dist',async(first,refs,budget)=>{
   const browser=first.context().browser();
   const url=first.url();
   const report={...budget,shots,errors:[],maps:[]};
@@ -483,23 +501,31 @@ await withBattle('dist',async(first,refs,budget)=>{
         const gl=R.gl,buf=R.cache._map.get('ov:ground'),data=new Float32Array(buf.count*11);
         gl.bindBuffer(gl.ARRAY_BUFFER,buf.buf);
         gl.getBufferSubData(gl.ARRAY_BUFFER,0,data);
-        // A level square clears the highest point of its cell, including curb peaks.
-        // Retain a separate penetration check against the ground under each vertex.
         const {x,y}=R._lastActiveUnitWhiteFrame;
         const field=R._terrainField;
         let top=-Infinity;
-        for(let iz=y*12;iz<=(y+1)*12;iz++)for(let ix=x*12;ix<=(x+1)*12;ix++){
-          const k=iz*field.w+ix;
-          top=Math.max(top,field.data[k],field.peaks[k]);
-        }
+        for(let iz=y*12+2;iz<=y*12+10;iz++)for(let ix=x*12+2;ix<=x*12+10;ix++)
+          top=Math.max(top,field.data[iz*field.w+ix]);
+        const expected=field.blocked[y*S.width+x] || S.grid[y][x].buildingId!=null || R.getBuildingCutRec(x,y) ? .342 : top+.024;
+        // Convert the actual projection bias back to metres along the eye ray.
+        // Curb-edge nodes may stand above the plane but must clear its biased depth.
+        const original=R._getOvGroundVpMat;
+        let bias;
+        R._getOvGroundVpMat=function(squad,amount) {
+          const matrix=original.apply(this,arguments);
+          if(amount>0) bias=this._ovGroundProjMat[14]/this.camera.projMat[14];
+          return matrix;
+        };
+        try { draw(); } finally { R._getOvGroundVpMat=original; }
+        const clearance=(R.camera.eyePos[1]-expected)*(1-1/bias);
         let n=0,max=-Infinity,min=Infinity,planeError=0;
         for(let i=0;i<data.length;i+=11){
-          if (Math.abs(data[i+6]-.95)>.001 || Math.abs(data[i+7]-.96)>.001) continue;
+          if (Math.abs(data[i+6]-.98)>.001 || Math.abs(data[i+7]-.97)>.001) continue;
           const dy=data[i+1]-R._sampleGroundY(data[i],data[i+2]);
-          planeError=Math.max(planeError,Math.abs(data[i+1]-top-.026));
+          planeError=Math.max(planeError,Math.abs(data[i+1]-expected));
           max=Math.max(max,dy);min=Math.min(min,dy);n++;
         }
-        return {n,max,min,planeError,near:R.camera.near,...snapshot()};
+        return {n,max,min,clearance,planeError,near:R.camera.near,...snapshot()};
       });
       if (id==='kyiv_highway_2022') await shot(6);
       await page.evaluate(()=>L.exitSquadCam(true,{silent:true}));
@@ -554,7 +580,7 @@ await withBattle('dist',async(first,refs,budget)=>{
   assert.equal(report.impact.clippedSplashOverlayVertsCount,0);
   for (const g of report.geometry) {
     assert.ok(g.edges===16 && g.measured>10000);
-    assert.ok(g.maxCellEdgeStraightnessDeviationPx<=1.2);
+    assert.ok(g.planeError<1e-5 && g.maxCellEdgeStraightnessDeviationPx<=.8);
     assert.equal(g.craterBermClippedCellPixels,0);
     assert.equal(g.openJoins,0);
     assert.equal(g.unitBootsOccludedByOverlay,false);
@@ -578,7 +604,7 @@ await withBattle('dist',async(first,refs,budget)=>{
     assert.equal(m.consoleErrorsCount,0);
     assert.ok(m.pan && m.cut.active && m.cut.cut===m.cut.buildings,m.id);
     assert.ok(Math.abs(m.rotation[0]-m.rotation[1])>.1 && Math.abs(m.rotation[1]-m.rotation[2])>.1,m.id);
-    assert.ok(m.squad.n===72 && m.squad.min>-.001 && m.squad.planeError<1e-5,m.id);
+    assert.ok(m.squad.n===72 && m.squad.min+m.squad.clearance>-.001 && m.squad.planeError<1e-5,m.id);
     for (const pass of [m.start,m.squad,m.battle]) {
       for (const k of ['error','buildError','fusedVboLeaked','fireColdPixels','minimapBlueCyanPixels',
         'unspottedRenderedEnemies3DCount','unspottedMinimapEnemyDotsCount']) assert.equal(pass[k],0,m.id+' '+k);

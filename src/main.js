@@ -17722,6 +17722,7 @@ export class GameLoop {
     this._autoBattle.mode = mode;
     this.uiState.autoSingleTurn = Boolean(active && this._autoBattle.singleTurn);
     this.uiState.autoBattleActive = active;
+    if (!active) this.uiState.autoOrderUnitId = null;
     this.uiState.autobattleMode = mode;
     this.uiState.isSpectatorAutoBattle = active;
     this.uiState.autoBattleDoctrine = this.state?.autoDoctrine || 'balanced';
@@ -17875,6 +17876,8 @@ export class GameLoop {
       this._sanitizePlayerInputLocks();
       r3d?.cancelSmoothOverviewGlide?.();
       this.uiState.weaponSelectActive = false;
+      this.uiState.weaponExplicitUid = this.uiState.weaponExplicitSlot = null;
+      this.uiState.weaponAimMode = false;
       const selected = getSelectedUnit(this.state);
       if (!selected || MapEngine.getRemainingMoveApBudget(selected) <= 0) {
         const ready = this.state.units.find(a => a.team === 'player' && a.alive && MapEngine.getRemainingMoveApBudget(a)>0);
@@ -18148,6 +18151,9 @@ export class GameLoop {
           if (this._autoBattle.singleTurn) break;
           continue;
         }
+        // Keep the executing ally through camera travel, selection changes and the
+        // post-action hold. HQ orders have no mobile actor of their own.
+        if (order.unitId != null) this.uiState.autoOrderUnitId = order.unitId;
         const r3d = this.renderer?.renderer3d;
         const zb = r3d?.getOverviewZoomBounds?.(s);
         const camPlan = planAutoBattleCameraFrame(s, order, {

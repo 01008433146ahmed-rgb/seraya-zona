@@ -11,7 +11,6 @@ const shots=["overview_no_bullseye_clean_move_carpet","squadcam_planar_square_on
 function probe(auto) {
   const gl=R.gl, ui=L.ui, map=R.cache._map;
   const priorDraw=gl.drawArrays;
-  const moving=[...R._unitMarches].map(([uid,m])=>[uid,Math.floor(m.curWx/2),Math.floor(m.curWz/2)]);
   let ground,grid,mvp,offset,rings=0;
   gl.drawArrays=function(...args) {
     const buf=gl.getParameter(gl.ARRAY_BUFFER_BINDING);
@@ -65,11 +64,13 @@ function probe(auto) {
     Object.assign(hud,saved);
     Object.assign(ctx,old);
   }
+  const moving=[...R._unitMarches].map(([uid,m])=>[uid,Math.floor(m.curWx/2),Math.floor(m.curWz/2)]);
   const frame=R._lastActiveUnitWhiteFrame;
   if(!ground || !frame?.active || !rect) throw Error('Missing draw '+JSON.stringify({frame,rect,offset,auto,sel:S.selectedUnitId,story:R.isStoryMoveCamActive(),ovError:R._lastOvErr,groundCount:map.get("ov:ground")?.count}));
   const {x,y,uid}=frame;
   const unit=S.units.find(u=>u.uid===uid);
-  const points=[],ys=[],bounds=[2*x,2*x+2,2*y,2*y+2];
+  const X=frame.gx*2+1,Z=frame.gy*2+1;
+  const points=[],ys=[],bounds=[X-.935,X+.935,Z-.935,Z+.935];
   const project=(a,b,c)=>{
     const w=a*mvp[3]+b*mvp[7]+c*mvp[11]+mvp[15];
     return [(1+(a*mvp[0]+b*mvp[4]+c*mvp[8]+mvp[12])/w)*gl.drawingBufferWidth/2,
@@ -81,20 +82,19 @@ function probe(auto) {
     const vertices=[];
     for(let i=j;i<j+66;i+=11) vertices.push([ground[i],ground[i+1],ground[i+2]]);
     const mx=vertices.reduce((s,v)=>s+v[0],0)/6,mz=vertices.reduce((s,v)=>s+v[2],0)/6;
-    if(Math.abs(mx-x*2-1)>1.01 || Math.abs(mz-y*2-1)>1.01) continue;
+    if(Math.abs(mx-X)>1.01 || Math.abs(mz-Z)>1.01) continue;
     if(new Set(vertices.map(v=>v[0])).size!==2 || new Set(vertices.map(v=>v[2])).size!==2 ||
-       vertices.some(([a,,c])=>Math.max(Math.abs(a-x*2-1),Math.abs(c-y*2-1))<.88)) rings++;
+       vertices.some(([a,,c])=>Math.max(Math.abs(a-X),Math.abs(c-Z))<.85)) rings++;
     for(const v of vertices) { points.push(v); ys.push(v[1]); }
   }
   if(points.length!==72) throw Error('No white square '+points.length);
   const field=R._terrainField;
   const plane=(gx,gy)=>{
+    if (field.blocked[gy*S.width+gx] || S.grid[gy][gx].buildingId!=null || R.getBuildingCutRec(gx,gy)) return .342;
     let top=-Infinity;
-    for(let iz=gy*12;iz<=gy*12+12;iz++) for(let ix=gx*12;ix<=gx*12+12;ix++) {
-      const k=iz*field.w+ix;
-      top=Math.max(top,field.data[k],field.peaks[k]);
-    }
-    return top+.026;
+    for(let iz=gy*12+2;iz<=gy*12+10;iz++) for(let ix=gx*12+2;ix<=gx*12+10;ix++)
+      top=Math.max(top,field.data[iz*field.w+ix]);
+    return top+.024;
   };
   const expected=plane(x,y);
   let bottom=Infinity;
@@ -104,8 +104,8 @@ function probe(auto) {
   for(const [j,side] of bounds.entries()) {
     const edge=points.filter(v=>Math.abs(v[j<2?0:2]-side)<.00001);
     if(edge.length<3) throw Error('Missing frame edge '+j);
-    const start=project(j<2?side:2*x,expected,j<2?2*y:side);
-    const end=project(j<2?side:2*x+2,expected,j<2?2*y+2:side);
+    const start=project(j<2?side:bounds[0],expected,j<2?bounds[2]:side);
+    const end=project(j<2?side:bounds[1],expected,j<2?bounds[3]:side);
     const dx=end[0]-start[0],dy=end[1]-start[1];
     for(const v of edge) {
       const p=project(...v);
@@ -116,18 +116,18 @@ function probe(auto) {
   for(let j=0;grid && j<grid.length;j+=66) {
     const gx=Math.floor((grid[j]+grid[j+22])/4),gy=Math.floor((grid[j+2]+grid[j+24])/4);
     const index=gx+gy*S.width;
-    if(field.blocked[index]) continue;
+    if(!S.grid[gy]?.[gx]) throw Error("Out of bounds");
     const tile=cells.get(index) || {area:0,y:plane(gx,gy),err:0,fill:0};
     for(let i=j;i<j+66;i+=11) {
       const tx=grid[i]-2*gx,tz=grid[i+2]-2*gy;
-      tile.err=Math.max(tile.err,Math.abs(grid[i+1]-tile.y),-tx,-tz,tx-2,tz-2);
+      tile.err=Math.max(tile.err,Math.abs(grid[i+1]-tile.y),.065-tx,.065-tz,tx-1.935,tz-1.935);
     }
     const area=Math.abs((grid[j+22]-grid[j])*(grid[j+24]-grid[j+2]));
     tile.area+=area;
     if(area>2) tile.fill=grid[j+10];
     cells.set(index,tile);
   }
-  const invalidTiles=[...cells.values()].filter(c=>c.err>1e-5 || Math.abs(c.area-4)>1e-4 || c.fill<.10 || c.fill>.14);
+  const invalidTiles=[...cells.values()].filter(c=>c.err>=1e-5 || Math.abs(c.area-(2-2*.065)**2)>1e-4 || c.fill<.13 || c.fill>.16);
   const [l,t,w,h]=rect.bounds;
   const corners=ui._minimapFrustum;
   const mm=ui._mmProj;
@@ -233,7 +233,7 @@ async function run(browser,port) {
   await page.evaluate(uid=>pick(uid,7,12),infantry);
   await wait(600);
   const curb=await check();
-  assert.ok(curb.squad && curb.x===7 && curb.y===12 && curb.plane>.15 && curb.bottom<.05);
+  assert.ok(curb.squad && curb.x===7 && curb.y===12 && curb.plane<.05 && curb.bottom<.05);
   await check(true);
   await page.click('#hud6a-cam-mode-btn');
   await page.waitForFunction(()=>!R.isSquadCamEngaged());
@@ -250,7 +250,7 @@ async function run(browser,port) {
   await page.evaluate(()=>pose(17,25,10,1.18,-.18));
   await shot(2);
   const live=await check(null);
-  assert.ok(live.liveAuto && live.auto && live.uid===apc && live.plane>.15);
+  assert.ok(live.liveAuto && live.auto && live.uid===apc && live.plane<.05);
   const report={...info,samples,errors,
     unitGroundCircleReticlesCount:samples.reduce((a,s)=>a+s.rings,0),
     maxEdgeDeviationPx:Math.max(...samples.map(s=>s.deviation)),
@@ -274,6 +274,7 @@ async function run(browser,port) {
   for (const s of overview) for(const k of [2,3])
     assert.ok(Math.abs(s.viewport[k]/s.distance-overview[0].viewport[k]/overview[0].distance)<1e-5);
   for(const s of samples) {
+    if(s.auto) assert.equal(s.tiles,0);
     assert.deepEqual(s.offset,[true,-2.5,-3]);
     assert.ok(s.clipOK && s.centerError<1e-5 && s.planeError<1e-5 && !s.badTiles,JSON.stringify(s));
   }

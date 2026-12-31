@@ -867,7 +867,8 @@ async function verifyScene(browser, port) {
   for(const face of [south,west]) {
     assert.ok(face.visible && face.n>500 && face.brightConcretePixels<=32);
     assert.ok(face.r>face.g && face.g>face.b && face.r-face.b>=10);
-    assert.ok(face.meanLuma>=48 && face.meanLuma<=65 && face.peak<=120);
+    assert.equal(face.blueCyan,0);
+    assert.ok(face.meanLuma>=36 && face.meanLuma<=47 && face.peak<98);
   }
   for(const k of ['nw','front','ne1','ne2']) assert.ok(a.fire[k].count>=50 && a.fire[k].maxR>=180);
   assert.equal(a.fire.cold.count+a.coldHot+a.outerLitWindowsCount,0);

@@ -3338,11 +3338,11 @@ export class VfxSystem3D {
 
     // 1. Crisp 58ms incandescent muzzle core + forward axial propellant flame cone
     this._pushParticle({
-      x: mx + dx * 0.08, y: my, z: mz + dz * 0.08,
-      vx: dx * 1.6, vy: dirY * 0.8, vz: dz * 1.6,
+      x: mx, y: my, z: mz,
+      vx: 0, vy: 0, vz: 0,
       drag: 4.2, grav: 0,
       age: 0, life: 0.058,
-      size0: 0.62, size1: 1.28,
+      size0: 0.42, size1: 0.76,
       rot: this._rnd() * 6.28, vrot: 0,
       quad: 2, additive: true, ribbon: false,
       r0: 1.0, g0: 0.94, b0: 0.64,
@@ -3365,6 +3365,18 @@ export class VfxSystem3D {
       });
     }
 
+    // An expanding annulus normal to the bore. Use the existing smoke atlas.
+    for (let i=0;i<9;i++) {
+      const t=i*Math.PI*2/9, c=Math.cos(t), s=Math.sin(t);
+      const rx=px*c-dx*dirY*s, ry=dLen*s, rz=pz*c-dz*dirY*s;
+      this._pushParticle({
+        x:mx+rx*.045,y:my+ry*.045,z:mz+rz*.045,
+        vx:dirX*.9+rx*2.8,vy:dirY*.9+ry*2.8,vz:dirZ*.9+rz*2.8,
+        drag:5,grav:0,age:0,life:.28,size0:.12,size1:.43,
+        rot:t,vrot:1,quad:0,additive:false,ribbon:false,
+        r0:.88,g0:.80,b0:.67,r1:.46,g1:.45,b1:.42,a0:.46,a1:0
+      });
+    }
     // 2. Forward & V-cone powder-gas plume + forward powder sparks
     for (let i = 0; i < 8; i++) {
       const side = (i % 2 === 0 ? 1 : -1) * (0.45 + (i >> 1) * 0.36);
@@ -3567,8 +3579,8 @@ export class VfxSystem3D {
    */
   spawnAutocannon30mmMuzzleAndCasing(mx, my, mz, breechX, breechY, breechZ, dirX, dirY, dirZ, rightX, rightZ, groundY = 0) {
     this._pushParticle({
-      x: mx + dirX * 0.05, y: my, z: mz + dirZ * 0.05,
-      vx: dirX * 1.4, vy: dirY * 0.5, vz: dirZ * 1.4,
+      x: mx, y: my, z: mz,
+      vx: 0, vy: 0, vz: 0,
       drag: 4.6, grav: 0,
       age: 0, life: 0.048,
       size0: 0.28, size1: 0.58,
@@ -3599,11 +3611,11 @@ export class VfxSystem3D {
     const sideSpd = 1.75 + this._rnd() * 0.85;
     const backSpd = 0.20 + this._rnd() * 0.35;
     this._pushParticle({
-      x: breechX + rx * 0.12,
+      x: breechX + rx * 0.25,
       y: breechY + 0.06,
-      z: breechZ + rz * 0.12,
+      z: breechZ + rz * 0.25,
       vx: rx * sideSpd - dirX * backSpd,
-      vy: 2.25 + this._rnd() * 0.75,
+      vy: .75 + this._rnd() * .4,
       vz: rz * sideSpd - dirZ * backSpd,
       drag: 0.42, grav: 9.8, floorY: groundY + 0.03, bounce: 0.32,
       age: 0, life: 0.62 + this._rnd() * 0.22,

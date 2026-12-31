@@ -627,10 +627,13 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       return Boolean(cTile && !URBAN_WALL_TYPES.has(cTile.type) && cTile.type !== 'water');
     };
     const pushBypassPt = (refCp, candWx, candWz, nextCp, kind, extra = null) => {
+      const defaultWy = (!refCp.room && !nextCp.room)
+        ? evalOutdoorGroundY(candWx, candWz, (refCp.wy + nextCp.wy) * 0.5)
+        : (refCp.wy + nextCp.wy) * 0.5;
       refined.push({
         ...refCp,
         wx: candWx,
-        wy: extra?.wy !== undefined ? extra.wy : (refCp.wy + nextCp.wy) * 0.5,
+        wy: extra?.wy !== undefined ? extra.wy : defaultWy,
         wz: candWz,
         ox: candWx - refCp.baseWx,
         oz: candWz - refCp.baseWz,
@@ -939,6 +942,7 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     const wallDist = destType === 'ruins' ? 0.44 : 0.70;
     const doorWxExact = destPortal ? (bWx + destPortal.ox) : (bWx + nx * wallDist);
     const doorWzExact = destPortal ? (bWz + destPortal.oz) : (bWz + nz * wallDist);
+    const doorGroundWy = evalOutdoorGroundY(doorWxExact, doorWzExact, bWy);
     const garAnchor = destTile ? getBuildingGarrisonAnchor3D(destTile, lastPt.x, lastPt.y) : { y: 1.8 };
     entryFacade = {
       gx: lastPt.x,
@@ -951,7 +955,7 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       bldgWy: bWy,
       bldgWz: bWz,
       doorWx: doorWxExact,
-      doorWy: bWy + 0.04,
+      doorWy: destRoom ? ROOM_FLOOR_Y : (doorGroundWy + 0.04),
       doorWz: doorWzExact,
       nx,
       nz,
@@ -1341,7 +1345,7 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     // ── Final 0.55s: Assault Stack-Up & Smooth Doorway Entry (interior floor in SquadCam cutaway OR window breach in overview!) ──
     if (hasBreach && breachU > 0) {
       const f = plan.entryFacade;
-      if (isCutawayEntry) {
+      if (isCutawayEntry || plan.controlPoints.at(-1)?.room) {
         // Cutaway SquadCam entry: ZERO levitation to 1.86m roof windows & ZERO vertical snap on arrival!
         // Soldiers step cleanly through doorway straight onto the 0.10m interior room concrete slab!
         const roomSlots = [
@@ -1438,6 +1442,9 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     poses.push({
       soldierIdx: idx,
       roomDoor: sp.roomDoor,
+      // The support cell follows each staggered step before flank scatter.
+      stepX: Math.floor((hasBreach && breachU>0 ? wx : sp.wx)/TILE_WORLD_SIZE),
+      stepY: Math.floor((hasBreach && breachU>0 ? wz : sp.wz)/TILE_WORLD_SIZE),
       wx,
       wy,
       wz,

@@ -4668,9 +4668,9 @@ export class UIManager {
           bctx.fillStyle = isBakhmut ? 'rgba(19,14,10,.74)' : 'rgba(5,7,7,.66)';
           bctx.fillRect(rx + 2.2, ry + 2.2, rw, rh);
           const eastWing = isBakhmut && wx1>36;
-          bctx.fillStyle = eastWing ? '#665541' : isBakhmut ? '#4B4034' : '#31302D';
+          bctx.fillStyle = eastWing ? '#4D4031' : isBakhmut ? '#4B4034' : '#31302D';
           bctx.fillRect(rx, ry, rw, rh);
-          bctx.strokeStyle = eastWing ? '#A88E6D' : isBakhmut ? '#8D7659' : '#42403C';
+          bctx.strokeStyle = eastWing ? '#8A7354' : isBakhmut ? '#8D7659' : '#42403C';
           bctx.lineWidth = 0.85;
           bctx.strokeRect(rx + 0.4, ry + 0.4, Math.max(1, rw - 0.8), Math.max(1, rh - 0.8));
           for (let sy = ry + 1.5; sy < ry + rh - 1.8; sy += 3.2) {
@@ -4755,16 +4755,17 @@ export class UIManager {
           const b = roofBlocks[bi];
           const rx = wxToX(b.wx0), ry = wzToY(b.wz0);
           const rw = Math.max(3, wxToX(b.wx1) - rx), rh = Math.max(3, wzToY(b.wz1) - ry);
+          const east = isBakhmut && b.wx0>=36;
           const roof=bctx.createLinearGradient(rx,ry,rx+rw,ry+rh);
-          roof.addColorStop(0,isBakhmut ? (b.muted ? '#685B4A' : '#80705B') : (b.muted ? '#595C55' : '#6B6E65'));
-          roof.addColorStop(1,isBakhmut ? (b.muted ? '#483F35' : '#5D5144') : (b.muted ? '#40433D' : '#565952'));
+          roof.addColorStop(0,east ? '#6D5A43' : isBakhmut ? (b.muted ? '#685B4A' : '#80705B') : (b.muted ? '#595C55' : '#6B6E65'));
+          roof.addColorStop(1,east ? '#493D30' : isBakhmut ? (b.muted ? '#483F35' : '#5D5144') : (b.muted ? '#40433D' : '#565952'));
           bctx.fillStyle=roof;
           bctx.fillRect(rx,ry,rw,rh);
           for (let y=ry+3; y<ry+rh-1; y+=4) {
             line(rx+1,y,rx+rw-1,y,.6,'rgba(23,23,20,.42)');
             line(rx+1,y+.7,rx+rw-1,y+.7,.5,'rgba(225,221,200,.27)');
           }
-          bctx.strokeStyle=isBakhmut ? (b.muted ? '#857156' : '#AB9573') : (b.muted ? '#696C63' : '#989B8D');
+          bctx.strokeStyle=east ? '#917654' : isBakhmut ? (b.muted ? '#857156' : '#AB9573') : (b.muted ? '#696C63' : '#989B8D');
           bctx.lineWidth = 0.95;
           bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
 
