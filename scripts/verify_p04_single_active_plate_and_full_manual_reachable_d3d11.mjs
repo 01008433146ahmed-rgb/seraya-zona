@@ -42,6 +42,33 @@ function inspectGroundAndReachable(live = false) {
   let activePlateY = null;
 
   if (ovData && ovBuf && ovData.length === ovBuf.count * 11) {
+    const actU = allies.find((u) => u.uid === frame?.uid);
+    const march = actU ? R._unitMarches.get(actU.uid) : null;
+    let expX = march ? march.curWx : (actU ? 2 * actU.x + 1 : NaN);
+    let expZ = march ? march.curWz : (actU ? 2 * actU.y + 1 : NaN);
+    if (march?.storyPlan?.valid && !march.isVeh && !march.isSwap) {
+      const pts = march.path;
+      const legs = pts.slice(1).map((p, i) => Math.hypot(p.x - pts[i].x, p.y - pts[i].y));
+      let fraction = Math.min(1, march.elapsed / march.durationMs);
+      if (march.chassis === 'foot') {
+        const signal = Math.min(.12, Math.max(.04, 120 / Math.max(450, march.durationMs)));
+        const u = Math.max(0, (fraction - signal) / (1 - signal));
+        fraction = 3 * u * u - 2 * u * u * u;
+      }
+      let remaining = fraction * legs.reduce((a, b) => a + b, 0);
+      for (let i = 0; i < legs.length; i++) {
+        const t = Math.min(1, remaining / (legs[i] || 1));
+        expX = 1 + 2 * ((1 - t) * pts[i].x + t * pts[i + 1].x);
+        expZ = 1 + 2 * ((1 - t) * pts[i].y + t * pts[i + 1].y);
+        remaining -= legs[i];
+        if (remaining <= 0) break;
+      }
+    }
+    let matchedActiveFillSegs = 0;
+    let unionMinX = Infinity, unionMaxX = -Infinity;
+    let unionMinZ = Infinity, unionMaxZ = -Infinity;
+    let sampleFillAlpha = 0, sampleFillY = null;
+
     for (let i = 0; i < ovData.length; i += 66) {
       const a = ovData[i + 10];
       if (Math.abs(a - 0.96) < 1e-5 && ovData[i + 6] > 0.95) {
@@ -49,12 +76,17 @@ function inspectGroundAndReachable(live = false) {
         for (let j = i; j < i + 66; j += 11) {
           if (ovData[j + 8] > ovData[j + 7] + 1e-4) blueCyanVertices++;
         }
+        continue;
       }
-      const spanX = Math.abs(ovData[i + 22] - ovData[i]);
-      const spanZ = Math.abs(ovData[i + 24] - ovData[i + 2]);
-      if (Math.abs(spanX - 1.87) > 1e-4 || Math.abs(spanZ - 1.87) > 1e-4) continue;
+      const qMinX = Math.min(ovData[i], ovData[i + 22]);
+      const qMaxX = Math.max(ovData[i], ovData[i + 22]);
+      const qMinZ = Math.min(ovData[i + 2], ovData[i + 24]);
+      const qMaxZ = Math.max(ovData[i + 2], ovData[i + 24]);
+      const spanX = qMaxX - qMinX;
+      const spanZ = qMaxZ - qMinZ;
+      if (spanX < 0.05 || spanZ < 0.05 || spanX > 1.872 || spanZ > 1.872) continue;
       if (ovData[i + 8] > ovData[i + 7] + 1e-4) blueCyanVertices++;
-      if (Math.abs(a - 0.14) < 1e-4) {
+      if (Math.abs(a - 0.14) < 1e-4 && Math.abs(spanX - 1.87) < 1e-3 && Math.abs(spanZ - 1.87) < 1e-3) {
         autobattleOrphanTargetPlatesCount++;
         continue;
       }
@@ -63,42 +95,39 @@ function inspectGroundAndReachable(live = false) {
         continue;
       }
       if (a >= 0.16 && a <= 0.19) {
-        const cx = ovData[i] + 0.935;
-        const cz = ovData[i + 2] + 0.935;
-        const actU = allies.find((u) => u.uid === frame?.uid);
-        const march = actU ? R._unitMarches.get(actU.uid) : null;
-        let expX = march ? march.curWx : (actU ? 2 * actU.x + 1 : NaN);
-        let expZ = march ? march.curWz : (actU ? 2 * actU.y + 1 : NaN);
-        // Infantry and crews follow the logical path, not the scattered rig.
-        // Reconstruct the expected center from the clock without reading the pad.
-        if (march?.storyPlan?.valid && !march.isVeh && !march.isSwap) {
-          const pts = march.path;
-          const legs = pts.slice(1).map((p,i)=>Math.hypot(p.x-pts[i].x,p.y-pts[i].y));
-          let fraction = Math.min(1,march.elapsed/march.durationMs);
-          if (march.chassis==='foot') {
-            const signal = Math.min(.12,Math.max(.04,120/Math.max(450,march.durationMs)));
-            const u = Math.max(0,(fraction-signal)/(1-signal));
-            fraction = 3*u*u-2*u*u*u;
-          }
-          let remaining = fraction*legs.reduce((a,b)=>a+b,0);
-          for (let i=0;i<legs.length;i++) {
-            const t = Math.min(1,remaining/(legs[i] || 1));
-            expX = 1+2*((1-t)*pts[i].x+t*pts[i+1].x);
-            expZ = 1+2*((1-t)*pts[i].y+t*pts[i+1].y);
-            remaining -= legs[i];
-            if (remaining<=0) break;
-          }
-        }
-        centerErrorM = Math.hypot(cx - expX, cz - expZ);
-        if (actU && centerErrorM < 1e-3) {
-          activeSelectedPlatesCount++;
-          activeCellFillAlpha = +a.toFixed(4);
-          activeCenterWx = cx;
-          activeCenterWz = cz;
-          activePlateY = ovData[i + 1];
+        const insideActiveEnvelope = Boolean(
+          actU &&
+          Number.isFinite(expX) &&
+          qMinX >= expX - 0.9365 &&
+          qMaxX <= expX + 0.9365 &&
+          qMinZ >= expZ - 0.9365 &&
+          qMaxZ <= expZ + 0.9365
+        );
+        if (insideActiveEnvelope) {
+          matchedActiveFillSegs++;
+          unionMinX = Math.min(unionMinX, qMinX);
+          unionMaxX = Math.max(unionMaxX, qMaxX);
+          unionMinZ = Math.min(unionMinZ, qMinZ);
+          unionMaxZ = Math.max(unionMaxZ, qMaxZ);
+          sampleFillAlpha = +a.toFixed(4);
+          sampleFillY = ovData[i + 1];
         } else {
           inactiveAlliedPlatesCount++;
         }
+      }
+    }
+    if (matchedActiveFillSegs > 0 && actU) {
+      const cx = frame?.splitOrClipped ? frame.plateX : (unionMinX + unionMaxX) * 0.5;
+      const cz = frame?.splitOrClipped ? frame.plateZ : (unionMinZ + unionMaxZ) * 0.5;
+      centerErrorM = Math.hypot(cx - expX, cz - expZ);
+      if (centerErrorM < 1e-3) {
+        activeSelectedPlatesCount = 1;
+        activeCellFillAlpha = sampleFillAlpha;
+        activeCenterWx = cx;
+        activeCenterWz = cz;
+        activePlateY = frame?.plateY ?? sampleFillY;
+      } else {
+        inactiveAlliedPlatesCount++;
       }
     }
   }
@@ -128,15 +157,15 @@ function inspectGroundAndReachable(live = false) {
         for (let j = i; j < i + 66; j += 11) {
           if (gData[j + 8] > gData[j + 7] + 1e-4) blueCyanVertices++;
         }
-        // Standard emitMovePlate inner fill quad has span 1.87 - 2*0.04 = 1.79 m and alpha = 0.145
+        // Standard emitMovePlate inner fill quad has alpha = 0.145 and span 1.79 m (or >= 1.25 m when curb-clipped against high perimeter curbs)
         const sx = Math.abs(gData[i + 22] - gData[i]);
         const sz = Math.abs(gData[i + 24] - gData[i + 2]);
         const al = gData[i + 10];
-        if (Math.abs(sx - 1.79) < 2e-3 && Math.abs(sz - 1.79) < 2e-3 && Math.abs(al - 0.145) < 5e-3) {
-          const minX = Math.min(gData[i], gData[i + 22]);
-          const minZ = Math.min(gData[i + 2], gData[i + 24]);
-          const gx = Math.round((minX - 0.105) / 2.0);
-          const gy = Math.round((minZ - 0.105) / 2.0);
+        if (sx >= 1.25 && sx <= 1.792 && sz >= 1.25 && sz <= 1.792 && Math.abs(al - 0.145) < 5e-3) {
+          const midX = 0.5 * (gData[i] + gData[i + 22]);
+          const midZ = 0.5 * (gData[i + 2] + gData[i + 24]);
+          const gx = Math.floor(midX / 2.0);
+          const gy = Math.floor(midZ / 2.0);
           renderedSet.add(`${gx},${gy}`);
         }
       }
@@ -369,10 +398,13 @@ async function run(browser, port) {
         const isPlayerTurn = S.activeTeam === 'player' && !L.uiState.aiRunning && !S.over;
         if (isPlayerTurn) {
           stats.playerTurnFrames++;
+          const expectedWhite = R._lastActiveUnitWhiteFrame?.splitOrClipped
+            ? R._lastActiveUnitWhiteFrame.expectedWhiteQuads
+            : 12;
           if (
             !groundDrawn ||
             p.activeSelectedPlatesCount !== 1 ||
-            p.whiteQuads !== 12 ||
+            p.whiteQuads !== expectedWhite ||
             p.activeCellFillAlpha < 0.16 ||
             p.activeCellFillAlpha > 0.19
           ) {

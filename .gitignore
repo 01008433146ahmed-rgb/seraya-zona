@@ -21,3 +21,5 @@ test-results/
 playwright-report/
 tmp_*.png
 tmp_*/
+
+_probe*.mjs

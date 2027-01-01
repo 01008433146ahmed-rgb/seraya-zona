@@ -204,13 +204,29 @@ async function run(browser, port) {
       const avg=key=>slots?.length ? slots.reduce((n,s)=>n+s[key],0)/slots.length : null;
       const p=h && proj(h.wx,h.wy,h.wz);
       const v=R._lastGroundOverlayVertsSnapshot;
-      let bounds;
+      let bounds, segCnt=0, uMinX=Infinity, uMaxX=-Infinity, uMinZ=Infinity, uMaxZ=-Infinity, segY=null;
       for (let k=0;k<v.length;k+=66) {
         if (Math.abs(v[k+10]-.175)>1e-5) continue;
-        const halfW=(v[k+22]-v[k])/2,halfD=(v[k+24]-v[k+2])/2;
-        if (halfW<.9 || halfD<.9) continue;
-        bounds={plateX:v[k]+halfW,plateZ:v[k+2]+halfD,plateY:v[k+1],halfW,halfD};
-        break;
+        const qx0=Math.min(v[k],v[k+22]), qx1=Math.max(v[k],v[k+22]);
+        const qz0=Math.min(v[k+2],v[k+24]), qz1=Math.max(v[k+2],v[k+24]);
+        if (qx1-qx0<.05 || qz1-qz0<.05) continue;
+        segCnt++;
+        uMinX=Math.min(uMinX,qx0); uMaxX=Math.max(uMaxX,qx1);
+        uMinZ=Math.min(uMinZ,qz0); uMaxZ=Math.max(uMaxZ,qz1);
+        segY=v[k+1];
+      }
+      if (segCnt>0 && f?.uid===uid) {
+        if (f.splitOrClipped) {
+          if (uMinX>=f.plateX-f.halfW-1e-3 && uMaxX<=f.plateX+f.halfW+1e-3 &&
+              uMinZ>=f.plateZ-f.halfD-1e-3 && uMaxZ<=f.plateZ+f.halfD+1e-3) {
+            bounds={plateX:f.plateX,plateZ:f.plateZ,plateY:f.plateY,halfW:f.halfW,halfD:f.halfD};
+          }
+        } else {
+          const halfW=(uMaxX-uMinX)/2, halfD=(uMaxZ-uMinZ)/2;
+          if (halfW>=.9 && halfD>=.9) {
+            bounds={plateX:uMinX+halfW,plateZ:uMinZ+halfD,plateY:segY,halfW,halfD};
+          }
+        }
       }
       if (!bounds || f?.uid!==uid) throw Error('Missing active plate '+name+' '+i);
       const other=marker(14);

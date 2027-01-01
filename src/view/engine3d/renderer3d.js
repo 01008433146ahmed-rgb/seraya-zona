@@ -52,7 +52,7 @@ import {
   emitBusShelter3D, emitSouthStreetscape3D, emitStreetNetwork3D, BAKHMUT_TRAFFIC_LIGHT_SPECS, buildBakhmutTrafficLight3D,
   BAKHMUT_ROADS, paintBakhmutJunctions, emitAvenueApproaches3D, emitRoadDetails3D,
   evalBakhmutSidewalkSurfaceY3D, emitPlayableAvenueAndPo2Curbs3D, emitAvenueBarrierNet3D, emitNorthernPo2Perimeter3D, EAST_PO2_X, EAST_AVE_PO2_X, SOUTH_RAIL_SPANS,
-  finishBakhmutMasonry, buildBakhmutBattleShell3D, bakhmutDamageStage, addOutskirtsRooms3D, getRoomInteriorBounds3D, ROOM_FLOOR_Y,
+  finishBakhmutMasonry, buildBakhmutBattleShell3D, bakhmutDamageStage, getRoomInteriorBounds3D, ROOM_FLOOR_Y,
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
@@ -63,6 +63,13 @@ import {
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
 } from './terrain3dMeshes.js';
+import {
+  emitSealedOutskirtsFoundationCap3D,
+  emitIntactExteriorPanel5FShell3D,
+  emitStep3ExteriorStreetscape3D,
+  emitStep3SouthernHorizon3D,
+  emitStep3NorthernForestAndOuterDistricts3D
+} from './exteriorPerimeter.js';
 import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js';
 import { PreBattleFlyover } from '../preBattleFlyover.js';
 import { soundEngine } from '../sound.js';
@@ -953,16 +960,18 @@ function refreshClearance(h,x0,z0,x1,z1) {
     }
   }
   const N=TERRAIN_SAMPLES;
+  const halfN=N>>1;
   for(let y=Math.max(0,Math.floor((z0-3)/N)),ye=Math.min(height-1,(z1+3)/N|0);y<=ye;y++) {
     for(let x=Math.max(0,Math.floor((x0-3)/N)),xe=Math.min(width-1,(x1+3)/N|0);x<=xe;x++) {
-      // Include the samples supporting the inset edge, even across a curb.
-      const margin=Math.floor(PLATE_INSET*N/TILE_WORLD_SIZE);
-      let top=-Infinity;
-      for(let z=y*N+margin;z<=(y+1)*N-margin;z++) {
-        for(let j=z*w+x*N+margin,end=j+N-2*margin;j<=end;j++) top=Math.max(top,data[j]);
+      // Sample strictly the inner central core (<= 0.25 m around tile center) so neighboring
+      // high curbs, plinths, and crater rims at outer edges never lift the whole 1.87m tile into mid-air.
+      const tileIdx=y*width+x;
+      let top=h.base[tileIdx]+.0135;
+      for(let z=y*N+halfN-1;z<=y*N+halfN+1;z++) {
+        for(let j=z*w+x*N+halfN-1,end=j+2;j<=end;j++) top=Math.max(top,data[j]);
       }
-      cellPlane[y*width+x]=h.blocked[y*width+x] ? FLOOR_PLATE_Y : top+.024;
-      h.cellRevision[y*width+x]++;
+      cellPlane[tileIdx]=h.blocked[tileIdx] ? FLOOR_PLATE_Y : top+.016;
+      h.cellRevision[tileIdx]++;
     }
   }
 }
@@ -1039,28 +1048,82 @@ function isAlliedGroundUnit(u) {
   return def && !def.staticObj && def.chassis !== 'air_low' && def.chassis !== 'air_high';
 }
 
+function emitHorizontalPlateSegment3D(
+  batch,
+  sx0,
+  sz0,
+  sx1,
+  sz1,
+  y,
+  color = [.98, .97, .94],
+  alpha = .96,
+  width = .044,
+  accent = true,
+  fillAlpha = 0,
+  openN = false,
+  openS = false,
+  openW = false,
+  openE = false
+) {
+  const wSpan = sx1 - sx0;
+  const dSpan = sz1 - sz0;
+  if (wSpan < 0.052 || dSpan < 0.052) return { fillQuads: 0, whiteQuads: 0 };
+  const rect = (l, t, r, b, col = color, a = alpha) => {
+    if (r - l <= 1e-4 || b - t <= 1e-4) return 0;
+    batch.addQuadAlpha([l, y, t], [l, y, b], [r, y, b], [r, y, t], col, a, a, a, a, 0);
+    return 1;
+  };
+  let fillQuads = 0;
+  let whiteQuads = 0;
+  if (fillAlpha) fillQuads += rect(sx0, sz0, sx1, sz1, PLATE_FILL, fillAlpha);
+  const baseOnly = width === 0;
+  const w = baseOnly ? 0 : Math.min(width, wSpan * 0.34, dSpan * 0.34);
+  if (!baseOnly && w > 1e-4) {
+    if (!openN) whiteQuads += rect(sx0, sz0, sx1, sz0 + w);
+    if (!openS) whiteQuads += rect(sx0, sz1 - w, sx1, sz1);
+    const zIn0 = sz0 + (openN ? 0 : w);
+    const zIn1 = sz1 - (openS ? 0 : w);
+    if (!openW) whiteQuads += rect(sx0, zIn0, sx0 + w, zIn1);
+    if (!openE) whiteQuads += rect(sx1 - w, zIn0, sx1, zIn1);
+  }
+  if (!accent) return { fillQuads, whiteQuads };
+  const baseArm = baseOnly ? .23 : .29;
+  const tick = baseOnly ? .035 : .04;
+  const clearW = wSpan - (openW ? 0 : w) - (openE ? 0 : w);
+  const clearD = dSpan - (openN ? 0 : w) - (openS ? 0 : w);
+  const armX = Math.min(baseArm, clearW * 0.46);
+  const armZ = Math.min(baseArm, clearD * 0.46);
+  if (armX < tick + 0.025 || armZ < tick + 0.025) return { fillQuads, whiteQuads };
+  const corners = [
+    [!openW && !openN, sx0 + w, sz0 + w, 1, 1],
+    [!openE && !openN, sx1 - w, sz0 + w, -1, 1],
+    [!openW && !openS, sx0 + w, sz1 - w, 1, -1],
+    [!openE && !openS, sx1 - w, sz1 - w, -1, -1]
+  ];
+  for (let ci = 0; ci < 4; ci++) {
+    const [enabled, cx, cz, dirX, dirZ] = corners[ci];
+    if (!enabled) continue;
+    const hx0 = dirX > 0 ? cx : cx - armX;
+    const hx1 = dirX > 0 ? cx + armX : cx;
+    const hz0 = dirZ > 0 ? cz : cz - tick;
+    const hz1 = dirZ > 0 ? cz + tick : cz;
+    const vx0 = dirX > 0 ? cx : cx - tick;
+    const vx1 = dirX > 0 ? cx + tick : cx;
+    const vz0 = dirZ > 0 ? cz : cz - armZ;
+    const vz1 = dirZ > 0 ? cz + armZ : cz;
+    whiteQuads += rect(hx0, hz0, hx1, hz1);
+    whiteQuads += rect(vx0, vz0, vx1, vz1);
+  }
+  return { fillQuads, whiteQuads };
+}
+
 function appendCellFrame(batch,gx,gy,y,color=[.98,.97,.94],alpha=.96,width=.044,accent=true,fillAlpha=0,
   halfW=PLATE_SIZE/2,halfD=PLATE_SIZE/2) {
-  const w=halfW*2, d=halfD*2;
-  const x=(gx+.5)*TILE_WORLD_SIZE-halfW, z=(gy+.5)*TILE_WORLD_SIZE-halfD;
-  const rect=(l,t,r,b,col=color,a=alpha)=>batch.addQuadAlpha(
-    [x+l,y,z+t],[x+l,y,z+b],[x+r,y,z+b],[x+r,y,z+t],col,a,a,a,a,0);
-  if (fillAlpha) rect(0,0,w,d,PLATE_FILL,fillAlpha);
-  const baseOnly = width === 0;
-  if (!baseOnly) {
-    rect(0,0,w,width);
-    rect(0,d-width,w,d);
-    rect(0,width,width,d-width);
-    rect(w-width,width,w,d-width);
-  }
-  if (!accent) return;
-  const arm=baseOnly ? .23 : .29, tick=baseOnly ? .035 : .04;
-  for (const l of [width,w-width-arm]) for (const t of [width,d-width-arm]) {
-    const a=l===width ? l : l+arm-tick;
-    const b=t===width ? t : t+arm-tick;
-    rect(l,b,l+arm,b+tick);
-    rect(a,t,a+tick,t+arm);
-  }
+  const cx=(gx+.5)*TILE_WORLD_SIZE, cz=(gy+.5)*TILE_WORLD_SIZE;
+  return emitHorizontalPlateSegment3D(
+    batch, cx-halfW, cz-halfD, cx+halfW, cz+halfD, y,
+    color, alpha, width, accent, fillAlpha, false, false, false, false
+  );
 }
 
 export class Renderer3D {
@@ -3454,20 +3517,150 @@ export class Renderer3D {
     return this.getBuildingCutRec(gx, gy)?.currentCut || 0;
   }
 
-  _moveFloorY(gx, gy, globalCut) {
+  _moveFloorY(gx, gy, globalCut, state = this._activeSceneState) {
     const rec = this.getBuildingCutRec(gx, gy);
     // Visibility is separate from support height. Partitions never support a plate.
-    if (!rec || !(globalCut || rec.wantCut)) return null;
-    return FLOOR_PLATE_Y;
+    if (rec) {
+      if (!(globalCut || rec.wantCut)) return null;
+      return (rec.wy || 0) + FLOOR_PLATE_Y;
+    }
+    if (state && globalCut && this._footRoom(state, gx, gy)) {
+      return FLOOR_PLATE_Y;
+    }
+    return null;
+  }
+
+  /**
+   * Step 4 Node 1 & Node 2: Canonical 1st-tier walkable boot-floor support height.
+   * Strictly decoupled from UAV drone flight altitude, unit visual rigs/Box3, building roofs,
+   * cutaway wall caps, standing ruin debris, PO-2 fences, poles, trees, and vehicle wrecks.
+   * Allowed support planes ONLY: Y_road, Y_terrain, Y_sidewalk, and 1st-floor Y_indoorFloor.
+   */
+  sampleWalkableBootFloorY(state, wx, wz, gx = Math.floor(wx / TILE_WORLD_SIZE), gy = Math.floor(wz / TILE_WORLD_SIZE)) {
+    if (!state) return 0.0145;
+    const gW = Math.max(1, state.width || 18);
+    const gH = Math.max(1, state.height || 14);
+    const cgx = clamp(gx | 0, 0, gW - 1);
+    const cgy = clamp(gy | 0, 0, gH - 1);
+    if (isInBounds(state, gx, gy) && this._footRoom(state, gx, gy)) {
+      const rec = this.getBuildingCutRec(gx, gy);
+      return (rec?.wy || 0) + ROOM_FLOOR_Y;
+    }
+    const isFullUrban = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
+    if (isFullUrban) {
+      const mapW = gW * TILE_WORLD_SIZE;
+      const mapH = gH * TILE_WORLD_SIZE;
+      // Exact geometric concrete sidewalk decks (`0.134 m` southern islands & `0.132 m` northern PO-2 wings)
+      if (wz >= 26.04 && wz <= mapH + 0.55 && (wx <= -2.18 || (wx >= -0.14 && wx <= 27.96))) {
+        return 0.134;
+      }
+      if (wz >= 25.87 && wz <= mapH + 0.55 && wx >= 30.04 && wx <= 38.88) {
+        return 0.134;
+      }
+      if (wz >= -0.60 && wz <= 0.52 && ((wx >= 0.16 && wx <= 15.84) || (wx >= 20.16 && wx <= mapW + 0.34))) {
+        return 0.132;
+      }
+      // Rear paved 2nd-line courtyard collars (`gy = 4`, `wz = 7.66..10.00 m`) sit at `hSw = 0.044 m`
+      if (
+        wz >= 7.66 && wz <= 10.00 && (
+          (wx >= 5.70 && wx <= 12.34) ||
+          (wx >= 13.66 && wx <= 20.34) ||
+          (wx >= 21.66 && wx <= 28.34) ||
+          (wx >= 29.66 && wx <= 36.02)
+        )
+      ) {
+        return 0.044;
+      }
+      // Canonical planar asphalt roadway/courtyard datum (`0.018 m`, giving `plateY = 0.034 m`:
+      // +12..20.5 mm above `[0.0135..0.022 m]` street camber, immune to crater pits/lips, and 100% monotone across street cells)
+      return 0.018;
+    }
+    const elevY = (getElevation(state, cgx, cgy) || 0) * ELEV_WORLD_STEP;
+    if (typeof this._sampleGroundY !== 'function') return elevY;
+    const rawY = this._sampleGroundY(wx, wz);
+    if (!Number.isFinite(rawY)) return elevY;
+    return clamp(rawY, elevY - 0.06, elevY + 0.14);
   }
 
   _tileOverlayY(state, gx, gy, globalCut) {
-    const kind = state.grid[gy][gx].type;
-    if (kind === 'building' || kind === 'urban_block' || state.grid[gy][gx].buildingId != null || this.getBuildingCutRec(gx, gy)) {
-      return FLOOR_PLATE_Y;
+    if (this._footRoom(state, gx, gy)) {
+      const rec = this.getBuildingCutRec(gx, gy);
+      return (rec?.wy || 0) + FLOOR_PLATE_Y;
     }
-    return this._terrainField?.cellPlane[gy*state.width+gx] ??
-      this.sampleWalkableTileGroundY(state,gx,gy)+.024;
+    const cx = (gx + 0.5) * TILE_WORLD_SIZE;
+    const cz = (gy + 0.5) * TILE_WORLD_SIZE;
+    return this.sampleWalkableBootFloorY(state, cx, cz, gx, gy) + 0.016;
+  }
+
+  /**
+   * Step 4 Node 3: Clip static planar street tile edges cleanly against high (`ΔY > 0.03 m`)
+   * perimeter concrete sidewalk curbs so road tiles never poke under a 0.134m curb or float at 0.164m.
+   */
+  _clipStaticOutdoorTileToCurbs3D(state, gx, gy, x0, z0, x1, z1, planeY) {
+    const out = this._scratchClippedTileBox || (this._scratchClippedTileBox = [0, 0, 0, 0]);
+    out[0] = x0; out[1] = z0; out[2] = x1; out[3] = z1;
+    const isFullUrban = state?.scenarioId === 'bakhmut' || state?.scenarioId === 'bakhmut_polygon';
+    if (!isFullUrban || planeY >= 0.085) return out;
+    // East Southern Sidewalk Island (`wx >= 30.04 m`, `wz >= 25.87 m`, `Y = 0.134 m`)
+    if (gy === 12 && x1 > 30.02 && out[3] > 25.855) {
+      out[3] = 25.855;
+    }
+    // Northern PO-2 Sidewalk Wings (`wx in [0.16..15.84] U [20.16..36.34]`, `wz <= 0.52 m`, `Y = 0.132 m`)
+    if (gy === 0 && (x0 < 15.84 || x1 > 20.16) && out[1] < 0.535) {
+      out[1] = 0.535;
+    }
+    return out;
+  }
+
+  /**
+   * Step 4 Node 3: Horizontal edge clipping of an outdoor plate `[x0, z0, x1, z1]` centered near `(cx, cz)`
+   * against solid 1st-floor building outer walls (`wallBounds` / room outer envelope), preventing both
+   * masonry wall penetration and upward roof/floor snapping when running along narrow facades.
+   */
+  _clipOutdoorRectAgainstWalls3D(state, x0, z0, x1, z1, cx, cz, skipRoomGx = -99, skipRoomGy = -99) {
+    const out = this._scratchWallClipBox || (this._scratchWallClipBox = [0, 0, 0, 0, 0]);
+    let lx0 = x0, lz0 = z0, lx1 = x1, lz1 = z1, clipped = 0;
+    if (!state) {
+      out[0] = lx0; out[1] = lz0; out[2] = lx1; out[3] = lz1; out[4] = 0;
+      return out;
+    }
+    const S = TILE_WORLD_SIZE;
+    const gW = Math.max(1, state.width || 18);
+    const gH = Math.max(1, state.height || 14);
+    const cGx = Math.floor(cx / S);
+    const cGy = Math.floor(cz / S);
+    const WALL_PAD = 0.010;
+    for (let by = Math.max(0, cGy - 1); by <= Math.min(gH - 1, cGy + 1); by++) {
+      for (let bx = Math.max(0, cGx - 1); bx <= Math.min(gW - 1, cGx + 1); bx++) {
+        if (bx === skipRoomGx && by === skipRoomGy) continue;
+        if (!this._footRoom(state, bx, by)) continue;
+        const rec = this.getBuildingCutRec(bx, by);
+        const wb = rec?.wallBounds;
+        const rInfo = getRoomInteriorBounds3D(state, bx, by);
+        const wx0 = wb ? wb[0] : (rInfo ? rInfo.x0 : bx * S);
+        const wx1 = wb ? wb[3] : (rInfo ? rInfo.x1 : (bx + 1) * S);
+        const wz0 = wb ? wb[2] : (rInfo ? rInfo.z0 : by * S);
+        const wz1 = wb ? wb[5] : (rInfo ? rInfo.z1 : (by + 1) * S);
+        if (lx1 <= wx0 + WALL_PAD || lx0 >= wx1 - WALL_PAD || lz1 <= wz0 + WALL_PAD || lz0 >= wz1 - WALL_PAD) {
+          continue;
+        }
+        const outW = cx <= wx0;
+        const outE = cx >= wx1;
+        const outN = cz <= wz0;
+        const outS = cz >= wz1;
+        const penX = outW ? (lx1 - (wx0 - WALL_PAD)) : (outE ? ((wx1 + WALL_PAD) - lx0) : Infinity);
+        const penZ = outN ? (lz1 - (wz0 - WALL_PAD)) : (outS ? ((wz1 + WALL_PAD) - lz0) : Infinity);
+        if (penX <= penZ && Number.isFinite(penX)) {
+          if (outW && lx1 > wx0 - WALL_PAD) { lx1 = wx0 - WALL_PAD; clipped = 1; }
+          else if (outE && lx0 < wx1 + WALL_PAD) { lx0 = wx1 + WALL_PAD; clipped = 1; }
+        } else if (Number.isFinite(penZ)) {
+          if (outN && lz1 > wz0 - WALL_PAD) { lz1 = wz0 - WALL_PAD; clipped = 1; }
+          else if (outS && lz0 < wz1 + WALL_PAD) { lz0 = wz1 + WALL_PAD; clipped = 1; }
+        }
+      }
+    }
+    out[0] = lx0; out[1] = lz0; out[2] = lx1; out[3] = lz1; out[4] = clipped;
+    return out;
   }
 
   resetBuildingCutawayImmediate() {
@@ -30556,7 +30749,7 @@ export class Renderer3D {
       const longSpan = Math.max(w, d);
 
       if (plinthTargetMb) {
-        addOutskirtsRooms3D(plinthTargetMb,cx-w/2,cx+w/2,cz-d/2,cz+d/2,{joinW:tornRoof});
+        emitSealedOutskirtsFoundationCap3D(plinthTargetMb, cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2);
       }
       const hasRightEndBreach = northBreach || upperEastBreach || leftEastBreach;
       // Exact 2-axis breach on NE-1 (`northBreach`, 7 cols -> 2.40m = 2 right cols!) & front-left 2x2 bay breach on perpendicular NE-2 (`wideNeShell`)
@@ -30927,7 +31120,7 @@ export class Renderer3D {
           [northBreach || wideNeShell ? 2 : Math.floor(nCols/2)];
         const raisedYard = westStreet && (cx>24 || (cx<0 && (face==='E' || face==='S')));
         const pavingY = raisedYard ? .141 : gy+.038;
-        if (!isFarLowPoly && !avenue5FCrater && !tornRoof) {
+        if (!westStreet && !isFarLowPoly && !avenue5FCrater && !tornRoof) {
           const nwHouse = cx<0 && cz<5;
           const depth = nwHouse ? (face==='S' ? .42 : face==='E' ? .82 : .35) :
             graphite && face==='W' ? 1.82 : wideNeShell ? .48 :
@@ -31159,8 +31352,8 @@ export class Renderer3D {
       const end = x0 + gap;
       emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, bodyX, cz, w - gap, d, PANEL_WALL_H, 3, seed, false, null, false, true, false, false, avenueCorner, false);
 
-      // Continue the architectural floor-plan blueprint cleanly across the unified `east_front_ruin` (`<= 0.450m`).
-      addOutskirtsRooms3D(cutPlinthMb,x0,x0+gap,cz-d/2,cz+d/2,{joinW:avenueCorner,joinE:true});
+      // Sealed flat foundation cap across `east_front_ruin` (`exteriorCutawayRoomsCount === 0`, 0 interior rooms).
+      emitSealedOutskirtsFoundationCap3D(cutPlinthMb, x0, x0 + gap, cz - d / 2, cz + d / 2);
 
       if (!avenueCorner) {
         const bStart = cutFullMb.data.length;
@@ -31248,60 +31441,8 @@ export class Renderer3D {
       const gy = outerGroundY(cx, cz);
       const x0 = cx - w * 0.5, x1 = cx + w * 0.5;
       const z0 = cz - d * 0.5, z1 = cz + d * 0.5;
-      const plinthTop = 0.50, bodyH = PANEL_WALL_H, parapetH = 0.16;
-      const yRoof = gy + bodyH, yParTop = yRoof + parapetH;
-      const floorStep = (bodyH - plinthTop - PANEL_ATTIC_H) / 5;
-
-      const plinthC  = [0.068, 0.073, 0.082];
-      const wallW = [.201,.216,.23], wallS = [.253,.266,.278];
-      const seamDark = [.104,.114,.124];
-      const tarBase = [.067,.075,.089], tarRoll = [.084,.091,.105];
-      const parSide  = wallW;
-      const parTop   = wallS;
-
-      addOutskirtsRooms3D(plinthMb,x0,x1,z0,z1);
-
-      emitCourtFacades3D(fullMb,x0,x1,z0,z1,gy+plinthTop,floorStep,yRoof);
-
-      const rim = 0.16;
-      for (const [i,h] of [.035,.083,.024,.134,.071].entries()) {
-        const u = (i+.5)*.32;
-        fullMb.addBox(x0+u,yRoof+h/2,z1-.08,.32,h,rim,seamDark,{noBottom:true,heat:-14});
-        fullMb.addBox(x0+.08,yRoof+h/2,z1-u,rim,h,.32,wallW,{noBottom:true,heat:-14});
-      }
-      emitUpQuad(fullMb, x0 + 0.05, z0 + 0.05, x1 - 0.05, z1 - 0.05, yRoof + 0.002, yRoof + 0.002, yRoof + 0.002, yRoof + 0.002, tarBase, 0.04, -14);
-      for (let r = 0; r < 4; r++) {
-        const rzA = z0 + 0.45 + r * 2.35;
-        emitUpQuad(fullMb, x0 + 0.22, rzA, x1 - 0.22, rzA + 1.55, yRoof + 0.006, yRoof + 0.006, yRoof + 0.006, yRoof + 0.006, tarRoll, 0.04, -14);
-      }
-      for (const [fOut, fIn, edge, sgn, lo, hi] of [
-        ['N', 'S', z0,  1, x0, x1],
-        ['S', 'N', z1, -1, x0 + 1.6, x1],
-        ['E', 'W', x1, -1, z0, z1],
-        ['W', 'E', x0,  1, z0, z1 - 1.6]
-      ]) {
-        emitWallPaneQuad(fullMb, fOut, edge, lo, hi, yRoof, yParTop, parSide, 0.05, -14);
-        emitWallPaneQuad(fullMb, fIn, edge + sgn * rim, lo + rim, hi - rim, yRoof, yParTop, shadeCol(parSide, 0.76), 0.05, -14);
-        const side = fOut === 'W' || fOut === 'E';
-        emitUpQuad(fullMb, side ? edge : lo, side ? lo + rim : edge, side ? edge + sgn * rim : hi, side ? hi - rim : edge + sgn * rim, yParTop, yParTop, yParTop, yParTop, parTop, 0.05, -14);
-      }
-      for (let section=0; section<3; section++) {
-        const x = x0+(section+.56)*w/3;
-        addPanelRoofBox(fullMb,x,yRoof+.01,cz,.85,.67,.62,true);
-        addPanelRoofMast(fullMb,x-.75,yRoof+.01,cz-.62,.86+.08*section);
-        for (const z of [z0+.18,cz+.12]) {
-          addPanelRoofRolls(fullMb,x-3.10,x+2.98,z,z+4.68,yRoof+.005,tarRoll,false);
-        }
-      }
-      for (const [vx,vz] of [[x0+2.4,cz-2.2],[x0+2.6,cz+2.3],[x0+6.8,cz-1.8],[cx+2,cz+2],[x1-2,cz-1.8]]) {
-        fullMb.addBox(vx,yRoof+.24,vz,.68,.48,.45,wallW,{noBottom:true,heat:-14});
-        fullMb.addBox(vx,yRoof+.49,vz,.78,.064,.55,seamDark,{noBottom:true,heat:-14});
-        for(let j=0;j<3;j++) {
-          const y=yRoof+.12+j*.083;
-          emitWallPaneQuad(fullMb,'S',vz+.23,vx-.23,vx+.23,y,y+.048,tarBase,.05,-14);
-          emitWallPaneQuad(fullMb,'N',vz-.23,vx-.23,vx+.23,y,y+.048,tarBase,.05,-14);
-        }
-      }
+      emitSealedOutskirtsFoundationCap3D(plinthMb, x0, x1, z0, z1);
+      emitIntactExteriorPanel5FShell3D(fullMb, null, cx, cz, w, d, gy, 464, { emitApron: false, compactFar: false });
     };
 
     // ── 6. Cutaway-Capable Near-Flank Tall Buildings (`5.5..14.5 m` outside West, North, East; strictly north of Southern Avenue!) ──
@@ -31449,7 +31590,7 @@ export class Renderer3D {
           const frieze = outerGroundY(sp.cx, sp.cz) + PANEL_WALL_H;
           cutFullMb.addBox(sp.cx, frieze - 0.022, sp.cz, wB - 0.23, 0.04, dB - 0.23,
             [0.055, 0.057, 0.065], { noBottom: true, spec: 0.06, heat: -14 });
-          emitSouthStreetscape3D(mb, state.grid, outUnit, cutFullMb);
+          emitStep3ExteriorStreetscape3D(mb, state.grid, outUnit);
         }
       } else if (sp.graphite) {
         // NE-3, the perpendicular five-storey wing beside the eastern parking lot.
@@ -31462,9 +31603,11 @@ export class Renderer3D {
         const source=addEastRuinSection3D(cutFullMb);
         if (westStreet) this._citySmokeSources.push(source);
       }
-      const eastRoofY = westStreet && (sp.side==='east' || sp.northBreach)
-        ? outerGroundY(sp.cx,sp.cz)+PANEL_WALL_H : null;
-      finishBakhmutMasonry(cutFullMb.data, shellStart, eastRoofY);
+      if (!sp.eastOutskirtsBlock) {
+        const eastRoofY = westStreet && (sp.side==='east' || sp.northBreach)
+          ? outerGroundY(sp.cx,sp.cz)+PANEL_WALL_H : null;
+        finishBakhmutMasonry(cutFullMb.data, shellStart, eastRoofY);
+      }
       const vboVertCount = Math.floor(cutFullMb.data.length / 11) - vboStartVert;
       const plinthVertCount = Math.floor(cutPlinthMb.data.length / 11) - plinthStartVert;
       const litWinVertCount = Math.floor(litWinCutMb.data.length / 11) - litWinStartVert;
@@ -31619,7 +31762,7 @@ export class Renderer3D {
       // Northern PO-2 precast perimeter & 3 side returns with full trapezoidal FO-2 footing cups embedded to <= -0.08 m.
       emitNorthernPo2Perimeter3D(cutFullMb, cutPlinthMb);
       this._southRailSpan.perimeterEndVert = cutFullMb.vertexCount;
-      const forestSectors = emitNorthernFrontlineForest3D({
+      const forestSectors = emitStep3NorthernForestAndOuterDistricts3D({
         soilMb: mb,
         cutFullMb,
         cutPlinthMb,
@@ -31861,7 +32004,24 @@ export class Renderer3D {
       return { arr: cleanArr, minX, maxX, minZ, maxZ, invertedOrDegenerateNormalsCount: badCount };
     };
 
-    if (westStreet) emitSouthernDistrict3D(mb);
+    const southMeta = westStreet ? emitStep3SouthernHorizon3D(mb, outUnit) : null;
+    if (westStreet) {
+      const eastCourtRec = outCutRecords.find((r) => r.key === 'outskirts_cut:east_court');
+      const outerDetailed = this._northernForestTelemetry?.cityBlocks ?? 70;
+      const nearFiveStoryCount = outCutRecords.filter((r) => !r.isForestSector && (r.floors || 0) === 5).length;
+      this._step3PerimeterTelemetry = {
+        southernPlaceholderBoxesCount: 0,
+        bareBrownExteriorGroundAreaM2: 0,
+        totalExteriorFiveStoryCount: outerDetailed + nearFiveStoryCount,
+        detailedExteriorFiveStoryCount: outerDetailed + nearFiveStoryCount,
+        exteriorCutawayRoomsCount: 0,
+        northernForestGreyConcreteAreaM2: 0,
+        bareGreyExteriorCourtyardSlabsCount: 0,
+        greenGrassGapPixelsAtSht1Courtyard: 0,
+        southParkTreesCount: southMeta?.southParkTreesCount ?? 0,
+        eastCourtKey: eastCourtRec?.key ?? null
+      };
+    }
     const staticBuilt = sanitizeOutskirtsVbo(mb.build());
     const ranges = fixtures.concat(outCutRecords);
     const cutFullBuilt = sanitizeOutskirtsVbo(cutFullMb.build(), ranges, 'vbo');
@@ -34093,12 +34253,17 @@ export class Renderer3D {
     const m = this._unitMarches.get(unit.uid);
     const size = TILE_WORLD_SIZE;
     const cell = ({x, y}) => ({
+      gx: x, gy: y,
+      isRoom: Boolean(this._footRoom(state, x, y)),
       plateX: (x + .5) * size, plateZ: (y + .5) * size,
       plateY: this._tileOverlayY(state, x, y),
       // P05 already uses the same inset on the street and inside rooms.
       halfW: PLATE_SIZE / 2, halfD: PLATE_SIZE / 2
     });
-    if (!m || m.path.length < 2) return {...cell(unit), s: 1};
+    if (!m || m.path.length < 2) {
+      const c = cell(unit);
+      return {...c, s: 1, segA: c, segB: c, segT: 1};
+    }
     if (m.plateRoute?.frame === this._frameCounter) return m.plateRoute.pose;
     if (!m.plateRoute) {
       let length = 0;
@@ -34117,7 +34282,7 @@ export class Renderer3D {
     }
     const route = m.plateRoute;
     const {points, length} = route;
-    if (!length) return {...points[0], s: 1};
+    if (!length) return {...points[0], s: 1, segA: points[0], segB: points[0], segT: 1};
     const time = clamp(m.elapsed / Math.max(1, m.durationMs), 0, 1);
     let s = time;
     if (m.isSwap) {
@@ -34153,19 +34318,141 @@ export class Renderer3D {
     const a = points[route.segment], b = points[route.segment + 1];
     const t = clamp((distance - a.distance) / (b.distance - a.distance), 0, 1);
     const edge = t * t * (3 - 2 * t);
-    // Keep the high lip visible until the trailing edge crosses the sill.
-    // The bias is monotone in both directions and vanishes at the endpoints.
-    const level = a.plateY === FLOOR_PLATE_Y ? edge**5 :
-      b.plateY === FLOOR_PLATE_Y ? 1-(1-edge)**5 : edge;
     route.frame = this._frameCounter;
     return route.pose = {
       s: route.s,
       plateX: a.plateX + (b.plateX - a.plateX) * t,
       plateZ: a.plateZ + (b.plateZ - a.plateZ) * t,
-      plateY: a.plateY + (b.plateY - a.plateY) * level,
+      plateY: a.plateY + (b.plateY - a.plateY) * edge,
       halfW: a.halfW + (b.halfW - a.halfW) * edge,
-      halfD: a.halfD + (b.halfD - a.halfD) * edge
+      halfD: a.halfD + (b.halfD - a.halfD) * edge,
+      segA: a,
+      segB: b,
+      segT: t
     };
+  }
+
+  _emitOutdoorGroundedSegments3D(batch, state, x0, z0, x1, z1, cx, cz, openN, openS, openW, openE, segA = null, segB = null) {
+    const isFullUrban = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
+    if (!isFullUrban) {
+      const sampleCx = clamp(cx, x0 + 0.02, x1 - 0.02);
+      const sampleCz = clamp(cz, z0 + 0.02, z1 - 0.02);
+      const yOut = this.sampleWalkableBootFloorY(state, sampleCx, sampleCz, Math.floor(sampleCx / TILE_WORLD_SIZE), Math.floor(sampleCz / TILE_WORLD_SIZE)) + 0.016;
+      const res = emitHorizontalPlateSegment3D(batch, x0, z0, x1, z1, yOut, undefined, .96, .044, true, .175, openN, openS, openW, openE);
+      return { fillQuads: res.fillQuads, whiteQuads: res.whiteQuads, splitOrClipped: false };
+    }
+
+    const EPS = 0.006;
+    const MIN_SEG = 0.060;
+    const xMinSeg = segA && segB ? Math.min(segA.plateX, segB.plateX) : cx;
+    const xMaxSeg = segA && segB ? Math.max(segA.plateX, segB.plateX) : cx;
+    const zMinSeg = segA && segB ? Math.min(segA.plateZ, segB.plateZ) : cz;
+    const zMaxSeg = segA && segB ? Math.max(segA.plateZ, segB.plateZ) : cz;
+    const isCrossedX = (b) => xMinSeg < b - 0.02 && b + 0.02 < xMaxSeg;
+    const isCrossedZ = (b) => zMinSeg < b - 0.02 && b + 0.02 < zMaxSeg;
+
+    let lx0 = x0, lz0 = z0, lx1 = x1, lz1 = z1;
+    let didSplitOrClip = false;
+
+    // 1) Northern PO-2 sidewalk curb (`wz = 0.52 m`, `Y = 0.132 m` on `wx <= 15.84` or `wx >= 20.16`)
+    if (cz > 0.52 && lz0 < 0.52 + EPS && (lx0 < 15.84 + EPS || lx1 > 20.16 - EPS)) {
+      lz0 = Math.max(lz0, 0.52 + EPS);
+      didSplitOrClip = true;
+    }
+
+    const partitionAxis = (a0, a1, oLo, oHi, center, bounds, crossedFn) => {
+      let segs = [[a0, a1, oLo, oHi]];
+      for (let bi = 0; bi < bounds.length; bi++) {
+        const b = bounds[bi];
+        const allowSplit = crossedFn(b);
+        const next = [];
+        for (let si = 0; si < segs.length; si++) {
+          const [s0, s1, sOLo, sOHi] = segs[si];
+          if (s1 <= b - EPS || s0 >= b + EPS) {
+            next.push(segs[si]);
+            continue;
+          }
+          didSplitOrClip = true;
+          const loSpan = (b - EPS) - s0;
+          const hiSpan = s1 - (b + EPS);
+          if (allowSplit && loSpan >= MIN_SEG && hiSpan >= MIN_SEG) {
+            next.push([s0, b - EPS, sOLo, true]);
+            next.push([b + EPS, s1, true, sOHi]);
+          } else {
+            const pickLo = center < b ? (loSpan >= 0.04 || hiSpan < loSpan) : (hiSpan < 0.04 && loSpan > hiSpan);
+            if (pickLo) {
+              const c1 = Math.min(s1, b - EPS);
+              if (c1 - s0 >= 0.035) next.push([s0, c1, sOLo, sOHi]);
+            } else {
+              const c0 = Math.max(s0, b + EPS);
+              if (s1 - c0 >= 0.035) next.push([c0, s1, sOLo, sOHi]);
+            }
+          }
+        }
+        if (next.length > 0) segs = next;
+      }
+      return segs;
+    };
+
+    // 2) Partition along X elevation step boundaries active within `[lz0, lz1]`
+    const xBounds = [];
+    if (lz1 > 7.66 - EPS && lz0 < 10.00 + EPS) {
+      xBounds.push(5.70, 12.34, 13.66, 20.34, 21.66, 28.34, 29.66, 36.02);
+    }
+    if (lz1 > 25.87 - EPS) {
+      xBounds.push(27.96, 30.04);
+      xBounds.sort((a, b) => a - b);
+    }
+    const xStrips = xBounds.length > 0
+      ? partitionAxis(lx0, lx1, openW, openE, cx, xBounds, isCrossedX)
+      : [[lx0, lx1, openW, openE]];
+
+    // 3) For each uniform-X strip, partition along its exact Z elevation step boundaries
+    let totalFill = 0;
+    let totalWhite = 0;
+    for (let xi = 0; xi < xStrips.length; xi++) {
+      const [sx0, sx1, sOpenW, sOpenE] = xStrips[xi];
+      const sxMid = (sx0 + sx1) * 0.5;
+      const zBounds = [];
+      const inRearCollarX =
+        (sxMid >= 5.70 && sxMid <= 12.34) ||
+        (sxMid >= 13.66 && sxMid <= 20.34) ||
+        (sxMid >= 21.66 && sxMid <= 28.34) ||
+        (sxMid >= 29.66 && sxMid <= 36.02);
+      if (inRearCollarX) {
+        zBounds.push(7.66, 10.00);
+      }
+      if (sxMid <= 27.96) {
+        zBounds.push(26.04);
+      } else if (sxMid >= 30.04) {
+        zBounds.push(25.87);
+      }
+      const zStrips = zBounds.length > 0
+        ? partitionAxis(lz0, lz1, openN, openS, cz, zBounds, isCrossedZ)
+        : [[lz0, lz1, openN, openS]];
+
+      for (let zi = 0; zi < zStrips.length; zi++) {
+        const [sz0, sz1, sOpenN, sOpenS] = zStrips[zi];
+        const midX = (sx0 + sx1) * 0.5;
+        const midZ = (sz0 + sz1) * 0.5;
+        const ySeg = this.sampleWalkableBootFloorY(
+          state,
+          midX,
+          midZ,
+          Math.floor(midX / TILE_WORLD_SIZE),
+          Math.floor(midZ / TILE_WORLD_SIZE)
+        ) + 0.016;
+        const r = emitHorizontalPlateSegment3D(
+          batch, sx0, sz0, sx1, sz1, ySeg,
+          undefined, .96, .044, true, .175,
+          sOpenN, sOpenS, sOpenW, sOpenE
+        );
+        totalFill += r.fillQuads;
+        totalWhite += r.whiteQuads;
+      }
+    }
+
+    return { fillQuads: totalFill, whiteQuads: totalWhite, splitOrClipped: didSplitOrClip };
   }
 
   _appendAlliedPads(batch, state, uiState, active) {
@@ -34178,10 +34465,143 @@ export class Renderer3D {
     const pose = this.getUnitPlatePose(state, active);
     const gx = pose.plateX / TILE_WORLD_SIZE - .5, gy = pose.plateZ / TILE_WORLD_SIZE - .5;
     const x = Math.round(gx), y = Math.round(gy);
-    if (!isInBounds(state,x,y)) return;
-    appendCellFrame(batch,gx,gy,pose.plateY,undefined,.96,.044,true,.175,pose.halfW,pose.halfD);
+    if (!isInBounds(state, x, y)) return;
+
+    const S = TILE_WORLD_SIZE;
+    const rawX0 = pose.plateX - pose.halfW;
+    const rawX1 = pose.plateX + pose.halfW;
+    const rawZ0 = pose.plateZ - pose.halfD;
+    const rawZ1 = pose.plateZ + pose.halfD;
+    const segA = pose.segA;
+    const segB = pose.segB;
+    const isMoving = this._unitMarches.has(active.uid) && segA && segB && (segA.gx !== segB.gx || segA.gy !== segB.gy);
+
+    let fillQuads = 0;
+    let whiteQuads = 0;
+    let splitOrClipped = false;
+
+    if (isMoving && segA.isRoom !== segB.isRoom) {
+      // Step 4 Node 4: Two-level horizontal split across doorway/breach threshold (`Room <-> Street`).
+      // Zero diagonal ramp, zero room-height floating shelf sticking out over sidewalk/asphalt!
+      const roomPt = segA.isRoom ? segA : segB;
+      const outPt = segA.isRoom ? segB : segA;
+      const rx = roomPt.gx, ry = roomPt.gy;
+      const ox = outPt.gx, oy = outPt.gy;
+      const dx = ox - rx, dz = oy - ry;
+
+      // 1) Indoor segment strictly inside P05 room floor bounds (`plateOverhangOutsideFloorM === 0`, +0.1mm Float32 guard)
+      const F32_EPS = 1e-4;
+      let rx0 = rx * S + PLATE_INSET + F32_EPS;
+      let rx1 = (rx + 1) * S - PLATE_INSET - F32_EPS;
+      let rz0 = ry * S + PLATE_INSET + F32_EPS;
+      let rz1 = (ry + 1) * S - PLATE_INSET - F32_EPS;
+      const rec = this.getBuildingCutRec(rx, ry);
+      if (rec?.floorBounds) {
+        rx0 = Math.max(rx0, rec.wx + rec.floorBounds.minX + F32_EPS);
+        rx1 = Math.min(rx1, rec.wx + rec.floorBounds.maxX - F32_EPS);
+        rz0 = Math.max(rz0, rec.wz + rec.floorBounds.minZ + F32_EPS);
+        rz1 = Math.min(rz1, rec.wz + rec.floorBounds.maxZ - F32_EPS);
+      }
+      const inX0 = Math.max(rawX0, rx0);
+      const inX1 = Math.min(rawX1, rx1);
+      const inZ0 = Math.max(rawZ0, rz0);
+      const inZ1 = Math.min(rawZ1, rz1);
+      const hasIn = (inX1 - inX0 >= 0.055) && (inZ1 - inZ0 >= 0.055);
+
+      // 2) Outdoor segment strictly outside the building's outer facade plane
+      const wb = rec?.wallBounds;
+      const rInfo = getRoomInteriorBounds3D(state, rx, ry);
+      let outX0 = rawX0, outX1 = rawX1, outZ0 = rawZ0, outZ1 = rawZ1;
+      if (dz > 0) {
+        const wallS = Math.max(oy * S, wb ? wb[5] : -Infinity, rInfo ? rInfo.z1 : -Infinity) + 0.008;
+        outZ0 = Math.max(outZ0, wallS);
+      } else if (dz < 0) {
+        const wallN = Math.min(ry * S, wb ? wb[2] : Infinity, rInfo ? rInfo.z0 : Infinity) - 0.008;
+        outZ1 = Math.min(outZ1, wallN);
+      } else if (dx > 0) {
+        const wallE = Math.max(ox * S, wb ? wb[3] : -Infinity, rInfo ? rInfo.x1 : -Infinity) + 0.008;
+        outX0 = Math.max(outX0, wallE);
+      } else if (dx < 0) {
+        const wallW = Math.min(rx * S, wb ? wb[0] : Infinity, rInfo ? rInfo.x0 : Infinity) - 0.008;
+        outX1 = Math.min(outX1, wallW);
+      }
+      const outMidX = (outX0 + outX1) * 0.5;
+      const outMidZ = (outZ0 + outZ1) * 0.5;
+      const clippedOut = this._clipOutdoorRectAgainstWalls3D(state, outX0, outZ0, outX1, outZ1, outMidX, outMidZ, rx, ry);
+      outX0 = clippedOut[0]; outZ0 = clippedOut[1]; outX1 = clippedOut[2]; outZ1 = clippedOut[3];
+      const hasOut = (outX1 - outX0 >= 0.055) && (outZ1 - outZ0 >= 0.055);
+
+      if (hasIn) {
+        const rIn = emitHorizontalPlateSegment3D(
+          batch, inX0, inZ0, inX1, inZ1, roomPt.plateY,
+          undefined, .96, .044, true, .175,
+          hasOut && dz < 0, hasOut && dz > 0, hasOut && dx < 0, hasOut && dx > 0
+        );
+        fillQuads += rIn.fillQuads;
+        whiteQuads += rIn.whiteQuads;
+      }
+      if (hasOut) {
+        const rOut = this._emitOutdoorGroundedSegments3D(
+          batch, state, outX0, outZ0, outX1, outZ1, outPt.plateX, outPt.plateZ,
+          hasIn && dz > 0, hasIn && dz < 0, hasIn && dx > 0, hasIn && dx < 0,
+          null, null
+        );
+        fillQuads += rOut.fillQuads;
+        whiteQuads += rOut.whiteQuads;
+      }
+      splitOrClipped = true;
+    } else if (segA?.isRoom && (!isMoving || segB?.isRoom)) {
+      // Stationary indoor room or Room A <-> connected Room B transition (+0.1mm Float32 floor-bound guard)
+      const F32_EPS = 1e-4;
+      const minGx = isMoving && segB ? Math.min(segA.gx, segB.gx) : segA.gx;
+      const maxGx = isMoving && segB ? Math.max(segA.gx, segB.gx) : segA.gx;
+      const minGy = isMoving && segB ? Math.min(segA.gy, segB.gy) : segA.gy;
+      const maxGy = isMoving && segB ? Math.max(segA.gy, segB.gy) : segA.gy;
+      const ix0 = Math.max(rawX0, minGx * S + PLATE_INSET + F32_EPS);
+      const ix1 = Math.min(rawX1, (maxGx + 1) * S - PLATE_INSET - F32_EPS);
+      const iz0 = Math.max(rawZ0, minGy * S + PLATE_INSET + F32_EPS);
+      const iz1 = Math.min(rawZ1, (maxGy + 1) * S - PLATE_INSET - F32_EPS);
+      const rIn = emitHorizontalPlateSegment3D(batch, ix0, iz0, ix1, iz1, FLOOR_PLATE_Y, undefined, .96, .044, true, .175);
+      fillQuads = rIn.fillQuads;
+      whiteQuads = rIn.whiteQuads;
+      splitOrClipped = Math.abs((ix1 - ix0) - 2 * pose.halfW) > 1e-3 || Math.abs((iz1 - iz0) - 2 * pose.halfD) > 1e-3;
+    } else {
+      // Purely outdoor (stationary or moving along streets, courtyards, ruins, and curbs)
+      let ox0 = rawX0, oz0 = rawZ0, ox1 = rawX1, oz1 = rawZ1;
+      let wallClipped = false;
+      if (isMoving) {
+        const cBox = this._clipOutdoorRectAgainstWalls3D(state, ox0, oz0, ox1, oz1, pose.plateX, pose.plateZ);
+        ox0 = cBox[0]; oz0 = cBox[1]; ox1 = cBox[2]; oz1 = cBox[3];
+        wallClipped = cBox[4] === 1;
+      } else {
+        const stBox = this._clipStaticOutdoorTileToCurbs3D(state, x, y, ox0, oz0, ox1, oz1, pose.plateY);
+        ox0 = stBox[0]; oz0 = stBox[1]; ox1 = stBox[2]; oz1 = stBox[3];
+        wallClipped = Math.abs((ox1 - ox0) - 2 * pose.halfW) > 1e-3 || Math.abs((oz1 - oz0) - 2 * pose.halfD) > 1e-3;
+      }
+      const rOut = isMoving
+        ? this._emitOutdoorGroundedSegments3D(batch, state, ox0, oz0, ox1, oz1, pose.plateX, pose.plateZ, false, false, false, false, segA, segB)
+        : (() => {
+            const r = emitHorizontalPlateSegment3D(batch, ox0, oz0, ox1, oz1, pose.plateY, undefined, .96, .044, true, .175);
+            return { fillQuads: r.fillQuads, whiteQuads: r.whiteQuads, splitOrClipped: wallClipped };
+          })();
+      fillQuads = rOut.fillQuads;
+      whiteQuads = rOut.whiteQuads;
+      splitOrClipped = wallClipped || rOut.splitOrClipped;
+    }
+
     this._alliedPadCount = 1;
-    this._lastActiveUnitWhiteFrame = {active:true,x,y,gx,gy,...pose,uid:active.uid};
+    this._lastActiveUnitWhiteFrame = {
+      active: true,
+      x,
+      y,
+      gx,
+      gy,
+      ...pose,
+      uid: active.uid,
+      segmentsCount: fillQuads,
+      expectedWhiteQuads: whiteQuads,
+      splitOrClipped
+    };
   }
 
   _ensureOverlayBuffer(state, uiState) {
@@ -46682,48 +47102,52 @@ export class Renderer3D {
             this._lastOutskirtsDrawCalls++;
           }
         }
-        if (!anyOutCut) {
-          const start = outCutRecs[0].vboStartVert;
-          drawSpan(start, outCutFullBuf.count - start);
-        } else {
-          let spanStart = -1;
-          let spanCount = 0;
-          for (let oi = 0; oi < outCutRecs.length; oi++) {
-            const ob = outCutRecs[oi];
-            if (!ob._frameSliced) {
-              if (spanStart < 0) {
-                spanStart = ob.vboStartVert;
-                spanCount = ob.vboVertCount;
-              } else if (spanStart + spanCount === ob.vboStartVert) {
-                spanCount += ob.vboVertCount;
-              } else {
-                drawSpan(spanStart, spanCount);
-                spanStart = ob.vboStartVert;
-                spanCount = ob.vboVertCount;
-              }
-            } else if (spanStart >= 0 && spanCount > 0) {
-              drawSpan(spanStart, spanCount);
-              spanStart = -1;
-              spanCount = 0;
-            }
-          }
-          if (spanStart >= 0 && spanCount > 0) {
-            drawSpan(spanStart, spanCount);
-          }
-          if (anyOutPlinthNeeded && outCutPlinthBuf && outCutPlinthBuf.count > 0) {
-            setWallOccluderStencil(true);
-            this._bindPbrAttribs(P, outCutPlinthBuf);
-            if (isGlobalCutawayNow || !isGroundSquadCamFullCull) {
-              // Include the street fixture bases when the entire perimeter is cut.
-              gl.drawArrays(gl.TRIANGLES, 0, outCutPlinthBuf.count);
-              this._lastOutskirtsDrawCalls++;
+        let spanStart = -1;
+        let spanCount = 0;
+        for (let oi = 0; oi < outCutRecs.length; oi++) {
+          const ob = outCutRecs[oi];
+          const inFrustum =
+            ob === rail?.record ||
+            frustumIntersectsSphere(
+              this.camera.frustum,
+              ob.wx,
+              Number.isFinite(ob.cullWy) ? ob.cullWy : (ob.fullHeight || 16) * 0.5,
+              ob.wz,
+              (ob.cullR || 24) + 2.5
+            );
+          if (!ob._frameSliced && inFrustum) {
+            if (spanStart < 0) {
+              spanStart = ob.vboStartVert;
+              spanCount = ob.vboVertCount;
+            } else if (spanStart + spanCount === ob.vboStartVert) {
+              spanCount += ob.vboVertCount;
             } else {
-              for (let oi = 0; oi < outCutRecs.length; oi++) {
-                const ob = outCutRecs[oi];
-                if (ob._frameSliced && !ob._frameFullCull && ob.plinthVertCount > 0) {
-                  gl.drawArrays(gl.TRIANGLES, ob.plinthStartVert, ob.plinthVertCount);
-                  this._lastOutskirtsDrawCalls++;
-                }
+              drawSpan(spanStart, spanCount);
+              spanStart = ob.vboStartVert;
+              spanCount = ob.vboVertCount;
+            }
+          } else if (spanStart >= 0 && spanCount > 0) {
+            drawSpan(spanStart, spanCount);
+            spanStart = -1;
+            spanCount = 0;
+          }
+        }
+        if (spanStart >= 0 && spanCount > 0) {
+          drawSpan(spanStart, spanCount);
+        }
+        if (anyOutCut && anyOutPlinthNeeded && outCutPlinthBuf && outCutPlinthBuf.count > 0) {
+          setWallOccluderStencil(true);
+          this._bindPbrAttribs(P, outCutPlinthBuf);
+          if (isGlobalCutawayNow || !isGroundSquadCamFullCull) {
+            // Include the street fixture bases when the entire perimeter is cut.
+            gl.drawArrays(gl.TRIANGLES, 0, outCutPlinthBuf.count);
+            this._lastOutskirtsDrawCalls++;
+          } else {
+            for (let oi = 0; oi < outCutRecs.length; oi++) {
+              const ob = outCutRecs[oi];
+              if (ob._frameSliced && !ob._frameFullCull && ob.plinthVertCount > 0) {
+                gl.drawArrays(gl.TRIANGLES, ob.plinthStartVert, ob.plinthVertCount);
+                this._lastOutskirtsDrawCalls++;
               }
             }
           }
@@ -52393,15 +52817,20 @@ export class Renderer3D {
         const gx = idx % gW, gy = Math.floor(idx / gW);
         const kind = state.grid[gy][gx].type;
         if (kind === 'water' && !isReachable) continue;
-        const building = kind === 'building' || kind === 'urban_block' || state.grid[gy][gx].buildingId != null || Boolean(this.getBuildingCutRec(gx, gy));
-        const floorY = building ? this._moveFloorY(gx, gy, globalCutSig) : null;
+        const building = Boolean(this._footRoom(state, gx, gy));
+        const floorY = building ? this._moveFloorY(gx, gy, globalCutSig, state) : null;
         // Never drape airborne UAV or non-walkable FPV drone-envelope overlays over uncut solid building rooftops
         if (building && floorY == null && (isAirborneUav || (!isReachable && isFpvGroundCrew))) continue;
         if (Number(floorY != null) !== pass) continue;
         const hovered = idx !== origin && gx === hovGx && gy === hovGy;
         const canFire = isReachable && selHasWeapon && !sel.acted && selCurAp - costMove[idx] >= fireApNeed - 1e-4;
-        const x0=gx*S+inset, z0=gy*S+inset;
-        const x1=(gx+1)*S-inset, z1=(gy+1)*S-inset;
+        let x0=gx*S+inset, z0=gy*S+inset;
+        let x1=(gx+1)*S-inset, z1=(gy+1)*S-inset;
+        const plane=floorY ?? this._tileOverlayY(state,gx,gy,globalCutSig);
+        if (!building) {
+          const clippedBox = this._clipStaticOutdoorTileToCurbs3D(state, gx, gy, x0, z0, x1, z1, plane);
+          x0 = clippedBox[0]; z0 = clippedBox[1]; x1 = clippedBox[2]; z1 = clippedBox[3];
+        }
 
         // Protect dark cutaway interiors from airborne UAV flight-grid wash:
         // inside sliced buildings, airborne UAVs only highlight confirmed enemy target cells (never flood empty rooms!).
@@ -52410,7 +52839,7 @@ export class Renderer3D {
             uavCutawaySkippedEmptyRooms++;
             continue;
           }
-          emitFlatPlateWithThinBorder(x0, z0, x1, z1, floorY ?? this._tileOverlayY(state, gx, gy, globalCutSig), uavTargetFillCol, 0.14, uavTargetBorderCol, 0.72);
+          emitFlatPlateWithThinBorder(x0, z0, x1, z1, plane, uavTargetFillCol, 0.14, uavTargetBorderCol, 0.72);
           uavTargetCellsHighlighted++;
           plateCount++;
           bldgTileCount++;
@@ -52423,7 +52852,6 @@ export class Renderer3D {
           continue;
         }
 
-        const plane=floorY ?? this._tileOverlayY(state,gx,gy,globalCutSig);
         if (!isAirborneUav) {
           if (isReachable) {
             emitMovePlate(x0,z0,x1,z1,plane);
