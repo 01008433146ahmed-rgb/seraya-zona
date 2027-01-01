@@ -6,6 +6,7 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
+import { SmokeLaunch } from './smokeLaunch.js';
 import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js';
 import { getRemainingMoveApBudget, hasLos, isOverwatchUnitReady } from '../../core/map.js';
 import { canExecutePlayerAttack, getEffectiveAttackRange } from '../../core/combat.js';
@@ -1295,6 +1296,7 @@ export class Renderer3D {
     this._trackRuts3D = []; // Persistent 3D mud track ruts behind vehicles
     this._supplyBursts = []; // Animated 3D resupply ammo crate drops
     this._supplyArcs3D = []; // Tact 5 sky-blue parabolic resupply arcs (+БК 1/2, 2/2)
+    this.smokeLaunch = new SmokeLaunch();
     this._fx3d = []; // 3D projectiles, explosions, diesel exhaust, mud spray, turret pop-offs
     this._lastVisualImpactAtMs = 0; // Stage 2.36: Post-impact readability hold timestamp (400 ms)
     this._kinematics236Telemetry = {
@@ -21714,6 +21716,7 @@ export class Renderer3D {
     if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
     this._wreckClockMs = 0;
     this._trackRuts3D = [];
+    this.smokeLaunch.reset(null);
     this._fx3d = [];
     this._explosionCount = 0;
     this._lastVisibleGarrisonIds = new Set();
@@ -36837,6 +36840,7 @@ export class Renderer3D {
     if (this.contextLost || !this.available || !this.gl || this.gl.isContextLost?.() || !state || !state.grid) return;
     const _renderCpuStart = typeof performance !== 'undefined' ? performance.now() : 0;
     if (this._lastState !== state) this._enemyLightPillars.clear();
+    if (this.smokeLaunch.state !== state) this.smokeLaunch.reset(state);
     this._lastState = state;
     this._boundPbrLoc = null;
     this._boundPbrVbo = null;
@@ -42345,6 +42349,9 @@ export class Renderer3D {
         directSlotMats = uMatCacheEntry.mats;
         nodeMats = uMatCacheEntry.nodeMap;
       }
+      if (nodeMats && (isFootSquad || armor || u.typeId === 'mor')) {
+        this.smokeLaunch.capture(u, rootMat, nodeMats, rig, gun);
+      }
       if (nodeMats && isFootSquad && rig._soldierScratch) {
         const scCnt = Math.min(5, rig._soldierScratch.length);
         let maxSwingNow = 0;
@@ -45752,6 +45759,7 @@ export class Renderer3D {
       gl.stencilMask(0x00);
       gl.disable(gl.STENCIL_TEST);
     }
+    this.smokeLaunch.update(this, state, P, mvp);
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);
     // 5d-echo. «Эхо переулка» + Hidden-Enemy Acoustic Ground Rings (0 new shaders, 0 GC!)
     this._updateAndRenderAlleyEchoes(effDtMs, timeSec);
@@ -47475,6 +47483,10 @@ export class Renderer3D {
     const buf = this._uploadDynamicCacheSubData('ov:flightFiber', data, data.length);
     this._bindPbrAttribs(shader, buf);
     gl.drawArrays(gl.TRIANGLES, 0, buf.count);
+  }
+
+  launchSmoke(state, cue) {
+    this.smokeLaunch.launch(this, state, cue);
   }
 
   _renderFx3D(state, dtMs, timeSec, P, mvp) {
@@ -49742,7 +49754,7 @@ export class Renderer3D {
     this._smoke3dIcoVerts = ico;
     this._smoke3dVertsPerPuff = subTris.length * 3;
     this._smoke3dMaxTiles = 16;
-    this._smoke3dTiles = Array.from({ length: this._smoke3dMaxTiles }, () => ({}));
+    this._smoke3dTiles = Array.from({ length: this._smoke3dMaxTiles }, () => ({ world: new Float32Array(3) }));
     const maxVerts = this._smoke3dMaxTiles * puffsPerTile * this._smoke3dVertsPerPuff;
     this._smoke3dCpuBuf = new Float32Array(maxVerts * VERTEX_FLOATS);
     this._smoke3dLayerRanges = this._smoke3dLayers.map(() => ({ first: 0, count: 0 }));
@@ -50685,23 +50697,43 @@ export class Renderer3D {
     this._lastActiveSmokeZonesCount = 0;
     this._lastSmoke3dSmoothNormals = true;
     const smList = state?.smokeTiles;
-    if (!Array.isArray(smList) || smList.length === 0) return;
+    const zones = this.smokeLaunch.zones;
+    if (!smList?.length && !zones.length) return;
     if (!this._ensureVolumetricSmoke3DBuffer()) return;
     const curTurn = state.turn || 1;
     const tiles = this._smoke3dTiles;
     let activeTiles = 0;
-    for (let i = 0; i < smList.length && activeTiles < tiles.length; i++) {
-      const st = smList[i];
-      if (!activeSmokeTile(st, curTurn)) continue;
+    // Animated zones replace their authoritative tile even before impact.
+    // The second pass covers restored saves and newly observed enemy smoke.
+    for (let i = 0; i < zones.length + (smList?.length || 0) && activeTiles < tiles.length; i++) {
+      const zone = zones[i];
+      const st = zone ? zone.tile : smList[i - zones.length];
+      if (!st) continue;
+      if (!zone) {
+        if (!activeSmokeTile(st, curTurn)) continue;
+        if (st.team === 'enemy' && state.fog?.player?.[st.y]?.[st.x] !== 0) continue;
+        let claimed = false;
+        for (let k = 0; k < zones.length; k++) if (zones[k].tile === st) { claimed = true; break; }
+        if (claimed) continue;
+      } else {
+        if (!zone.alpha) continue;
+        if (st.team === 'enemy' && state.fog?.player?.[st.y]?.[st.x] !== 0) continue;
+      }
       let j = 0;
       while (j < activeTiles && (tiles[j].x !== st.x || tiles[j].y !== st.y)) j++;
       if (j < activeTiles) continue;
       const tile = tiles[activeTiles++];
       tile.x = st.x;
       tile.y = st.y;
-      tile.world = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
+      const scale = zone?.scale ?? 1;
+      const spread = zone ? clamp((scale - .18) / .82, 0, 1) : 1;
+      const x = (st.x + .5) * TILE_WORLD_SIZE, z = (st.y + .5) * TILE_WORLD_SIZE;
+      tile.world[0] = zone ? lerp(zone.wx, x, spread) : x;
+      tile.world[1] = zone ? zone.wy : this._sampleGroundY(x, z);
+      tile.world[2] = zone ? lerp(zone.wz, z, spread) : z;
+      tile.scale = scale;
       tile.edges = smokeEdges(state, st.x, st.y);
-      tile.opacity = smokeOpacity(tile.edges);
+      tile.opacity = smokeOpacity(tile.edges) * (zone?.alpha ?? 1);
       tile.phase = (st.x + 3 * st.y) % 5;
     }
     this._lastActiveSmokeZonesCount = activeTiles;
@@ -50726,7 +50758,7 @@ export class Renderer3D {
       const firstVert = Math.floor(wp / VERTEX_FLOATS);
       for (let si = 0; si < activeTiles; si++) {
         const st = tiles[si];
-        const [swx, swy, swz] = st.world;
+        const swx = st.world[0], swy = st.world[1], swz = st.world[2], scale = st.scale;
         const tSeed = st.x * 1.37 + st.y * 2.13;
         const nNeigh = (st.edges & 1) + ((st.edges >> 1) & 1) + ((st.edges >> 2) & 1) + ((st.edges >> 3) & 1);
         // Mutual darkening of lower inner layers inside multi-cell smoke corridors (like x = 10 alley)
@@ -50744,12 +50776,12 @@ export class Renderer3D {
           const driftZ = Math.cos(timeSec * 0.29 + ph * 1.19) * 0.13;
           const bobY = Math.sin(timeSec * 0.46 + ph) * 0.035;
           const breath = 1.0 + Math.sin(timeSec * 0.52 + ph * 0.85) * 0.045;
-          const cx = swx + pf.ox + driftX;
-          const cy = swy + pf.oy + bobY;
-          const cz = swz + pf.oz + driftZ;
-          const rx = pf.rx * breath;
-          const ry = pf.ry * breath;
-          const rz = pf.rz * breath;
+          const cx = swx + (pf.ox + driftX)*scale;
+          const cy = swy + (pf.oy + bobY)*scale;
+          const cz = swz + (pf.oz + driftZ)*scale;
+          const rx = pf.rx * breath * scale;
+          const ry = pf.ry * breath * scale;
+          const rz = pf.rz * breath * scale;
           const cr = pf.r, cg = pf.g, cb = pf.b;
           const isDarkFold = pf.role === 0;
           let vdx = eyeX - cx, vdy = eyeY - cy, vdz = eyeZ - cz;
@@ -50761,14 +50793,14 @@ export class Renderer3D {
             const wxV = cx + vx * rx;
             const py = cy + vy * ry;
             const wzV = cz + vz * rz;
-            const h = clamp(py - swy, 0.18, 3.15);
+            const h = clamp(py - swy, 0.018*scale, 3.15*scale);
             const hNorm = clamp((h - 0.18) / 2.82, 0.0, 1.0);
             // Directional + vertical internal puff lighting: dark ash underbelly (vy < 0) -> slate core -> skylit billow cap (vy > 0)
             const sunDot = nx0 * sunLx + ny0 * sunLy + nz0 * sunLz;
             const bellyT = clamp((ny0 + 0.78) / 1.62, 0.0, 1.0);
             const sunT = clamp((sunDot + 0.72) / 1.58, 0.0, 1.0);
             const puffLight = (0.28 + 0.68 * (bellyT * bellyT * (3.0 - 2.0 * bellyT))) * (0.54 + 0.74 * sunT);
-            const heightLift = 0.62 + 0.56 * hNorm;
+            const heightLift = 0.62 + 0.56 * hNorm + .38*(1-scale);
             const occ = isDarkFold ? (innerCorridorOcc * 0.82) : (1.0 - (1.0 - innerCorridorOcc) * (1.0 - hNorm * 0.72));
             const shade = clamp(puffLight * heightLift * occ, 0.16, 1.44);
             // Bow interior normal toward view vector so smoothstep(0.02, 0.88, facing) forms crisp, distinct scalloped billow edges!
@@ -50805,7 +50837,7 @@ export class Renderer3D {
 
     this._smoke3dVbo.count = totalVerts;
     gl.bindBuffer(gl.ARRAY_BUFFER, this._smoke3dVbo.vbo);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf.subarray(0, wp));
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf, 0, wp);
 
     const wasCull = gl.isEnabled(gl.CULL_FACE);
     gl.enable(gl.CULL_FACE);

@@ -884,8 +884,7 @@ async function run(browser, port) {
     const tgtTile = S.grid[8][8];
     tgtTile.hp = 0; tgtTile.damaged = true; tgtTile.destroyed = true; tgtTile.type = 'ruins'; tgtTile.breachedWall = true; tgtTile.breachedFrom = 'urban_block';
     R._ensureTerrainBuffers(S);
-    R.openBuildingCutAtTile(S, 7, 9, 4500);
-    R.openBuildingCutAtTile(S, 8, 8, 4500);
+    R.openCombatCorridorCutaways(S, { toX: 8, toY: 8, fromX: 7, fromY: 9, postImpactHoldMs: 4500 });
 
     pFpv.x = 8; pFpv.y = 11; pFpv.ap = 6; pFpv.ammo = 4; pFpv.acted = false; pFpv.attacked = false;
     eGar2.x = 8; eGar2.y = 8; eGar2.hp = 85; eGar2.maxHp = 100; eGar2.alive = true; eGar2.spotted = true;
@@ -1026,7 +1025,7 @@ async function run(browser, port) {
       eInf.x = bCell[0]; eInf.y = bCell[1]; eInf.spotted = true;
       if (eInf.concealedFor) eInf.concealedFor.player = false;
       S.fog.player[bCell[1]][bCell[0]] = 0;
-      R.openBuildingCutAtTile(S, bCell[0], bCell[1], 3000);
+      R.openCombatCorridorCutaways(S, { toX: bCell[0], toY: bCell[1], postImpactHoldMs: 3000 });
       R.registerPreStrikeTarget({
         uid: 9991, typeId: 'inf', faction: 'red', team: 'enemy',
         x: bCell[0], y: bCell[1], yaw: 0, killed: true, isGarrisonTile: true, hp: 50, maxHp: 100

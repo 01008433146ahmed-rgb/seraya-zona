@@ -1,3 +1,4 @@
+import { t } from '../i18n.js';
 import { visibleToPlayer } from '../view/visibility.js';
 // ═══════════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Semi-Auto "Smart HQ [Auto]" Tactical Director
@@ -26,6 +27,57 @@ import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js';
 export { previewIdleRecovery };
 import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js';
 import { getPickupAt, getActivePickups } from './tacticalPickups.js';
+
+export function hasTucha(type) {
+  return ['tnk', 'btr', 'apc', 'ifv', 'ew'].includes(type);
+}
+
+// executeSmoke recomputes LOS before returning. Preserve what was observable
+// at release, including the near side of a screen that will close that LOS.
+export function smokeObservation(state) {
+  const visible = new Set();
+  for (const u of state.units) {
+    if (u.alive && u.team === 'enemy' && (hasTucha(u.typeId) || CombatSystem.getSmokeRange(state, u)) &&
+        visibleToPlayer(state, u)) visible.add(u.uid);
+  }
+  return { visible, fog: state.fog?.player?.map(row => row.slice()) };
+}
+
+export function describeSmoke(state, u, result, callsign, role, observation = null) {
+  if (!result?.ok || !u) return null;
+  const ev = result.events?.find(e => e.type === 'smoke' && e.unitId === u.uid);
+  if (!ev || !Array.isArray(ev.tiles) || !ev.tiles.length) return null;
+  const curTurn = state.turn || 1;
+  const tiles = ev.tiles.filter(p =>
+    state.smokeTiles?.some(st => st && st.team === u.team && st.x === p.x && st.y === p.y &&
+      (st.expiresTurn > curTurn || st.turnsLeft > 0))
+  );
+  if (!tiles.length) return null;
+  const own = u.team === 'player';
+  const seen = own || (observation ? observation.visible.has(u.uid) : visibleToPlayer(state, u));
+  const fog = observation?.fog || state.fog?.player;
+  const visibleTiles = own ? tiles : tiles.filter(p => fog?.[p.y]?.[p.x] === 0);
+  if (!seen && !visibleTiles.length) return null;
+  const anchor = visibleTiles.find(p => p.x === ev.x && p.y === ev.y) || visibleTiles[0];
+  const armor = hasTucha(u.typeId);
+  const lang = state.lang;
+  const screen = t(lang, 'commander.smoke');
+  const name = own ? callsign : t(lang, 'smoke.enemy');
+  const label = !seen ? t(lang, 'smoke.incoming') :
+    !own && armor ? t(lang, 'smoke.enemyArmor', { role }) :
+    name + ' • ' + (armor ? t(lang, 'smoke.tucha') : screen);
+  // Hidden sources never enter a camera plan, audio pan, log or VFX record.
+  return {
+    deployerUid: seen ? u.uid : null, deployerTeam: u.team, deployerCallsign: seen ? callsign : null,
+    launcherKind: !seen ? 'incoming' : armor ? 'tucha' : u.typeId === 'mor' ? 'mortar' : 'hand',
+    fromTile: seen ? { x: ev.fromX ?? u.x, y: ev.fromY ?? u.y } : null,
+    targetSmokeTiles: own ? tiles : visibleTiles, visibleTiles, fog,
+    target: own ? { x: ev.x, y: ev.y } : (anchor || { x: u.x, y: u.y }),
+    label, status: own ? t(lang, 'commander.report', {
+      doctrine: t(lang, 'commander.' + (state.autoDoctrine || 'balanced')), unit: callsign, order: screen
+    }) : label
+  };
+}
 
 export const FIRST_ECHELON_TYPES = Object.freeze([
   'inf', 'ass', 'par', 'eng', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'hel'

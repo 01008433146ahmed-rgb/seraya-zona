@@ -3350,7 +3350,24 @@ export class UIManager {
     return state.timeOfDay || 'day';
   }
 
+  showSmokeStatus(state, uiState, text) {
+    clearTimeout(this._smokeStatusTimer);
+    this._smokeStatusState = state;
+    this._smokeStatus = text;
+    this.updateHud(state, uiState);
+    this._smokeStatusTimer = setTimeout(() => {
+      this._smokeStatus = '';
+      if (this._smokeStatusState === state) this.updateHud(state, uiState);
+      this._smokeStatusState = null;
+    }, 1600);
+  }
+
   updateHud(state, uiState = {}) {
+    if (this._smokeStatusState !== state || state.over) {
+      clearTimeout(this._smokeStatusTimer);
+      this._smokeStatusState = null;
+      this._smokeStatus = '';
+    }
     if (!state) return;
     this.lastState = state;
     this.lastUiState = uiState;
@@ -3744,11 +3761,11 @@ export class UIManager {
       abPill.classList.toggle('hidden', !abActive || isHud6aMode);
       abPill.classList.toggle('is-paused', Boolean(uiState.autoBattlePaused));
       if (abActive) {
-        const actionTxt = uiState.autoBattlePaused
+        const actionTxt = this._smokeStatus || (uiState.autoBattlePaused
           ? t(lang, 'autobattle.status_paused')
           : state.activeTeam !== 'player' || uiState.aiRunning
             ? t(lang, 'autobattle.status_enemy_turn')
-            : (uiState.autoBattleStatus || t(lang, 'autobattle.status_thinking'));
+            : (uiState.autoBattleStatus || t(lang, 'autobattle.status_thinking')));
         const stEl = this._el('ab-hud-status');
         if (stEl) {
           stEl.textContent = t(lang, 'autobattle.hud_header', {
@@ -7461,7 +7478,7 @@ export class UIManager {
       const abOn = Boolean((uiState?.autoBattleActive || uiState?.isSpectatorAutoBattle) && !state.over);
       const abUrban = uiState?.autobattleMode === 'urban';
       const abBarDisabled = Boolean(state.over);
-      const abBarSig = `${state.autoDoctrine}|${uiState.autoBattleSpeed}|${uiState.autoSingleTurn}|${uiState.autoBattleStatus}|${lang}|${abOn}|${abUrban}|${abBarDisabled}|${state.turn}|${isAiTurnLocked}`;
+      const abBarSig = `${this._smokeStatus}|${state.autoDoctrine}|${uiState.autoBattleSpeed}|${uiState.autoSingleTurn}|${uiState.autoBattleStatus}|${lang}|${abOn}|${abUrban}|${abBarDisabled}|${state.turn}|${isAiTurnLocked}`;
       if (abBarSig !== this._lastHud6aAiBarSig) {
         this._lastHud6aAiBarSig = abBarSig;
         const autoTurn = this._el('hud6a-auto-turn');
@@ -7478,8 +7495,8 @@ export class UIManager {
           doctrine.title = t(lang,'commander.doctrine_tip');
           tempo.textContent = `${uiState.autoBattleSpeed || 1}×`;
           tempo.title = t(lang,'commander.tempo_tip');
-          report.hidden = !abOn;
-          report.textContent = abOn && !isAiTurnLocked ? uiState.autoBattleStatus : '';
+          report.hidden = !abOn && !this._smokeStatus;
+          report.textContent = this._smokeStatus || (abOn && !isAiTurnLocked ? uiState.autoBattleStatus : '');
         }
         const effMaxTurns = vcMaxTurns ?? getScenarioMaxTurns(state);
         const turnStatus = this._el('hud6a-turn-status');

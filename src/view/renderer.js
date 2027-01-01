@@ -8819,6 +8819,35 @@ export class Renderer {
     // 4. Projected Floating Damage & Breach Texts (zero-GC 2D screen-zone anti-overlap + SquadCam aim-center guard!)
     const hudW = this.renderer3d.viewW || this.canvas?.clientWidth || 1280;
     const hudH = this.renderer3d.viewH || this.canvas?.clientHeight || 720;
+    const calls = this.renderer3d.smokeLaunch?.calls;
+    for (let i=(calls?.length || 0)-1; i>=0 && placedN<pX.length; i--) {
+      const c = calls[i];
+      const sp = this.renderer3d.camera.projectToScreen(c.x,c.y,c.z,hudW,hudH,c.screen);
+      c.drawn = false;
+      if (!isSquadCamOverlay && (!sp?.visible || sp.x < 0 || sp.x > hudW || sp.y > hudH)) continue;
+      ctx.save();
+      ctx.font = 'bold 15px Arial, sans-serif';
+      const w = c.width ||= Math.ceil(ctx.measureText(c.text).width)+26;
+      const x = Math.round(clamp(isSquadCamOverlay ? hudW*.5 : sp.x, w/2+16,hudW-w/2-16));
+      let y = Math.round(isSquadCamOverlay ? hudH*.23 : clamp(sp.y-112,144,hudH-190));
+      for (let j=0; j<placedN; j++) {
+        if (Math.abs(x-pX[j]) < (w+pW[j])*.5 && Math.abs(y-pY[j]) < 40) y=pY[j]+40;
+      }
+      ctx.globalAlpha = clamp((1.65-c.age)/.23,0,1);
+      ctx.fillStyle = 'rgba(26,25,22,.95)';
+      ctx.strokeStyle = '#ba985d';
+      ctx.lineWidth = 1;
+      ctx.fillRect(x-w/2,y-16,w,32);
+      ctx.strokeRect(x-w/2+.5,y-15.5,w-1,31);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffe1a1';
+      ctx.fillText(c.text,x,y+1);
+      ctx.restore();
+      c.drawn = true;
+      c.hudX = x; c.hudY = y;
+      pX[placedN]=x; pY[placedN]=y; pW[placedN]=w; pH[placedN++]=32;
+    }
     let overlapCountFrame = 0;
     const ftArr = this.floatingTexts;
     const orderBuf = this._ftOrderScratch;
@@ -8827,6 +8856,17 @@ export class Renderer {
     for (let i = 0; i < ftArr.length; i++) {
       const ft = ftArr[i];
       if (!ft || this._isZeroHpPopupText(ft.text)) continue;
+      if (calls?.length && ft.kind !== 'damage_hp' && ft.kind !== 'ambush_intercept') {
+        const fx = ft.x ?? ft.gx, fy = ft.y ?? ft.gy;
+        let suppressedBySmokeCall = false;
+        for (let ci = 0; ci < calls.length; ci++) {
+          const sc = calls[ci];
+          const sx = sc?.fromTile ? sc.fromTile.x : Math.floor((sc?.x ?? -99) / 2);
+          const sy = sc?.fromTile ? sc.fromTile.y : Math.floor((sc?.z ?? -99) / 2);
+          if (fx === sx && fy === sy) { suppressedBySmokeCall = true; break; }
+        }
+        if (suppressedBySmokeCall) continue;
+      }
       ft.elapsed += dtMs;
       if (ft.elapsed >= ft.duration) continue;
       const keptIdx = ftWrite;

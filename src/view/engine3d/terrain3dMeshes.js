@@ -2905,6 +2905,7 @@ export const EAST_PO2_X = 36.34;
 export const EAST_AVE_PO2_X = 37.76;
 const SE_TURN_X = 38.88;
 const SE_BRANCH_WIDTH = 6.74;
+const SOUTH_CURB_Z = 26.04, EAST_CURB_Z = 25.87;
 export const SOUTH_RAIL_SPANS = [[-92, -10.22], [-5.38, 27.98], [30.02, EAST_AVE_PO2_X], [SE_TURN_X + SE_BRANCH_WIDTH + 1.65, 88]];
 
 // Shared surface height evaluator for Bakhmut southern troop sidewalk (`y = 13`, `wy = 0.134m`) & northern PO-2 sidewalk (`y = 0`, `wy = 0.132m`)
@@ -2919,7 +2920,7 @@ export function evalBakhmutSidewalkSurfaceY3D(wx, wz, mapW = 36, mapH = 28) {
   //    - right crosswalk (`x = 14`, `wx = 27.96 .. 30.04 m`),
   //    - bottom-right exit behind the east wall.
   if (wz >= 25.83 && wz <= mapH + 0.55) {
-    const front = wx >= -0.18 && wx <= 28.00 ? 26.04 : 25.87;
+    const front = wx >= -0.18 && wx <= 28.00 ? SOUTH_CURB_Z : EAST_CURB_Z;
     const zK = s01(front - 0.04, front + 0.04, wz);
     let xK = 0;
     if (wx <= -2.14) {
@@ -3071,8 +3072,8 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
   //    - Continuous main troop sidewalk (`wx = -0.14 .. 27.96 m, wz = 26.04 .. 28.04 m`) between left & right crosswalks
   //    - Right island spans the entire playable sidewalk before turning SE.
   //    - Low dropped flush BR-100 threshold sill at the bottom of the right crosswalk gate (`wx = 27.96 .. 30.04 m, wz = 28.04 m`)
-  emitSouthIsland(-0.14, 27.96, 26.04, 28.04, 0.56, 0.56, 0);
-  emitSouthIsland(30.04, SE_TURN_X, 25.87, 28.02, 0.52, 0.52, 0.42);
+  emitSouthIsland(-0.14, 27.96, SOUTH_CURB_Z, 28.04, 0.56, 0.56, 0);
+  emitSouthIsland(30.04, SE_TURN_X, EAST_CURB_Z, 28.02, 0.52, 0.52, 0.42);
   sweepCurb(2.08, (s) => [27.96 + s, 28.04, 0, 1], 0.042, true);
   patch(-.14,28.04,28.10,.21,.134,paving);
   patch(30.04,28.02,8.84,.23,.134,paving);
@@ -3140,7 +3141,7 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
     const hSw = 0.044, hCb = 0.056, rC = 0.38, SEGS_C = 10;
     const xOutW = bx0 - wW, xOutE = bx1 + wE;
     const zOutN = bz0 - wN, zOutS = bz1 + wS;
-    // Flare only the last metre beyond the zebra. Keep the roadway and
+    // Flare only the last metre of the alley. Keep the roadway and
     // the paving on the same polyline through the BR-100 return.
     const flare = BAKHMUT_ROADS.alleyFlare;
     const west = bz1 === 20 && bx0 >= 14 ? xOutW-flare : xOutW;
@@ -3317,7 +3318,8 @@ function roadClearance(x,z) {
 // These surfaces share the avenue's actual material pass, atlas and normals.
 // The existing nine-cell extensions end at x=-18 / 54 and z=28.26.
 export const BAKHMUT_ROADS = {
-  crossings:[-.92,34.54],
+  // Also opens the median and lane dashes around the painted bars.
+  crossings:[-.92,13.18,21.08,34.70],
   northCrossings:[3,33],
   northAxis:(.52+7.66)/2,
   alleyCrossings:[13,21,29],
@@ -3336,24 +3338,28 @@ export const BAKHMUT_ROADS = {
 // World-space kerb faces. The west row leads to the dropped sill between
 // the two islands. The SE branch width is measured along X, not its normal.
 export function bakhmutCrosswalks() {
-  const {crossings, northCrossings, alleyCrossings, alleyStripeEnd, halfCrossing,
+  const {crossings, northCrossings, halfCrossing,
     seX, seGrade, seWidth} = BAKHMUT_ROADS;
   const seZ = 30.85;
   const across = (x,lo,hi,count) => ({x,z:(lo+hi)/2,angle:Math.PI/2,span:hi-lo,count});
   return [
-    // Shorter bars fit between the west hedgehogs and the island return.
-    {...across(crossings[0],20.65,28.02,11),length:1.46},
-    across(crossings[1],20.65,25.87,8),
+    // Cross the carriageway only, stopping before the dropped western sill.
+    ...crossings.map(x=>({
+      ...across(x,20.65,x>30 ? EAST_CURB_Z : SOUTH_CURB_Z,8),
+      // Match the narrower eastern crossing, centring the same eight bars.
+      paintSpan:EAST_CURB_Z-20.65,
+      length:x<0 ? 1.46 : 2*halfCrossing // clear the west hedgehogs
+    })),
     ...northCrossings.map(x=>across(x,.52,7.66,11)),
-    ...alleyCrossings.map(x=>({x,z:alleyStripeEnd-.68,angle:0,span:2-2*.34,count:3})),
     {x:-10.15,z:19.05,angle:0,span:6.2,count:10},
     {x:seX+(seZ-28.02)*seGrade,z:seZ,angle:-Math.atan(seGrade),
       span:seWidth/Math.hypot(1,seGrade),count:10}
   ].map(row=>{
-    const length=row.length ?? (row.span<2 ? 1.36 : halfCrossing*2);
-    const thickness=row.span<2 ? .11 : .30, inset=.40;
-    const pitch=(row.span-2*inset-thickness)/(row.count-1);
-    return {...row,length,thickness,pitch,start:inset-row.span/2};
+    const length=row.length ?? halfCrossing*2;
+    const thickness=.30, inset=.40;
+    const span=row.paintSpan ?? row.span;
+    const pitch=(span-2*inset-thickness)/(row.count-1);
+    return {...row,length,thickness,pitch,start:inset-span/2};
   });
 }
 
@@ -3377,6 +3383,26 @@ export function paintBakhmutJunctions(ctx, noise) {
       stripe(start+i*pitch,-length/2,thickness,length,i);
     ctx.restore();
   }
+  // One straight frontage. End each divider at the local kerb face,
+  // shortening the eastern run without changing its angle or pitch.
+  const frontZ=24.86, pitch=1.09, slope=.48;
+  ctx.save();
+  ctx.strokeStyle='rgba(158,152,141,.88)';
+  ctx.lineWidth=.088;
+  ctx.lineCap='butt';
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  for (const [left,bays,kerbZ] of [[5.65,5,SOUTH_CURB_Z],[14.74,4,SOUTH_CURB_Z],[30.65,2,EAST_CURB_Z]]) {
+    ctx.moveTo(left,frontZ);
+    ctx.lineTo(left+bays*pitch,frontZ);
+    for (let i=0;i<=bays;i++) {
+      const x=left+i*pitch;
+      ctx.moveTo(x,frontZ);
+      ctx.lineTo(x+slope*(kerbZ-frontZ),kerbZ);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
   // Leave the centre lines open through the crossings and the forest gate.
   const dashes=[5.7,8.8,11.9,15,21,24.1,27.2,30.3,36.5];
   for (const [i,x] of dashes.entries()) stripe(x-.725,northAxis-.0525,1.45,.105,60+i);

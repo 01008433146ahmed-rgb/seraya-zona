@@ -808,8 +808,104 @@ export class VfxSystem3D {
   }
 
   /**
-   * Queue an immediate world-space camera-facing ribbon (zero-GC pooled slot!).
+   * Emit short mortar-tube powder gas puffs, <=2 separated micro-puffs behind flying grenade,
+   * and compact 3D6 / RDG-2 ground burst without ANY continuous parabolic ribbon lines (0 GC!).
    */
+  emitSmokeArc(p, age, t, landed) {
+    p.segments = 0;
+    p.puffsEmitted = 0;
+    // 1. Short powder gas pop right at 902B «Туча» mortar tube mouths (t = 0..0.22 s, drift 0.25..0.40 m)
+    if (!p.hand && age >= 0 && age < .22) {
+      const k = age / .22;
+      const ease = 1 - (1 - k) * (1 - k);
+      const fade = 1 - k;
+      const d0 = .04 + .24 * ease;
+      const r0 = .09 + .045 * ease;
+      this.emitFrameBillboard(
+        p.ax + p.dirX * d0, p.ay + .035 * ease, p.az + p.dirZ * d0,
+        r0 * 2, 0, .76, .74, .69, .30 * fade, age * 4.5, false
+      );
+      const d1 = .10 + .28 * ease;
+      const r1 = .105 + .062 * ease;
+      this.emitFrameBillboard(
+        p.ax + p.dirX * d1, p.ay + .065 * ease, p.az + p.dirZ * d1,
+        r1 * 2, 0, .74, .72, .67, .25 * fade, age * 6.2 + 1.3, false
+      );
+      p.puffsEmitted += 2;
+    }
+
+    // 2. In-flight base pyrotechnic dot + max 2 separated micro-puffs (<= 0.28 m behind base, 0 after impact)
+    if (p.flying && p.drawn) {
+      const vx = p.bx - p.ax;
+      const vy = (p.by - p.ay) + 4 * p.apex * (1 - 2 * t);
+      const vz = p.bz - p.az;
+      const vLen = Math.hypot(vx, vy, vz) || 1;
+      const tx = vx / vLen, ty = vy / vLen, tz = vz / vLen;
+
+      const baseOff = p.size * .55;
+      this.emitFrameBillboard(
+        p.x - tx * baseOff, p.y - ty * baseOff, p.z - tz * baseOff,
+        p.hand ? .028 : .036, 2, .86, .52, .16, p.hand ? .38 : .50, age * 10, true
+      );
+
+      if (age > .025) {
+        if (!p.hand) {
+          const b1 = Math.min(.11, age * 1.35);
+          this.emitFrameBillboard(
+            p.x - tx * b1, p.y - ty * b1, p.z - tz * b1,
+            .065 * 2, 0, .76, .74, .70, .12, age * 5 + .7, false
+          );
+          p.puffsEmitted++;
+          const b2 = Math.min(.24, age * 2.4);
+          if (b2 >= .16) {
+            this.emitFrameBillboard(
+              p.x - tx * b2, p.y - ty * b2, p.z - tz * b2,
+              .088 * 2, 0, .74, .72, .68, .08, age * 4 + 2.1, false
+            );
+            p.puffsEmitted++;
+          }
+        } else {
+          const bFuse = Math.min(.15, age * 1.1);
+          this.emitFrameBillboard(
+            p.x - tx * bFuse, p.y - ty * bFuse, p.z - tz * bFuse,
+            .055 * 2, 0, .78, .76, .72, .10, age * 4.5, false
+          );
+          p.puffsEmitted++;
+        }
+      }
+      return;
+    }
+
+    // 3. Compact 3D6 pyrotechnic burst (0.16 s, radius 0.22 -> 0.45 m at height 0.05..0.18 m, R >= B)
+    if (!p.hand && landed >= 0 && landed <= .16) {
+      const k = landed / .16;
+      const ease = 1 - (1 - k) * (1 - k);
+      const rad = .22 + .23 * ease;
+      const fade = 1 - k * .78;
+      this.emitFrameBillboard(
+        p.bx, p.by + .09 + .06 * ease, p.bz,
+        rad * 2, 0, .77, .74, .69, .54 * fade, landed * 8 + 1.1, false
+      );
+      this.emitFrameBillboard(
+        p.bx + p.dirX * .08 * ease, p.by + .11 + .05 * ease, p.bz + p.dirZ * .08 * ease,
+        rad * 1.65, 0, .74, .71, .66, .42 * fade, landed * 6 + 2.7, false
+      );
+      p.puffsEmitted += 2;
+    } else if (p.hand && landed >= 0 && landed < .46) {
+      // RDG-2 dense ground smoke stream transitioning into main smoke zone
+      const fade = 1 - landed / .46;
+      for (let i = 0; i < 3; i++) {
+        const s = (landed * 2.8 + i * .33) % 1;
+        const rad = .11 + s * .15;
+        this.emitFrameBillboard(
+          p.x + .045 * Math.sin(i + age * 5), p.y + .05 + s * .18, p.z + .045 * Math.cos(i),
+          rad * 2, 0, .78, .75, .70, .44 * (1 - s * .55) * fade, i + age * 3.5, false
+        );
+        p.puffsEmitted++;
+      }
+    }
+  }
+
   emitFrameRibbon(x0, y0, z0, x1, y1, z1, width, r, g, b, a, additive = true) {
     if (this._frameRibbonPoolCursor >= MAX_FRAME_RIBBON_SLOTS) return;
     const slot = this._frameRibbonPool[this._frameRibbonPoolCursor++];

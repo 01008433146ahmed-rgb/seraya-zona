@@ -147,7 +147,7 @@ import {
   findRecommendedReconTile,
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
-  getFieldRecoveryVerbKind
+  getFieldRecoveryVerbKind, smokeObservation, describeSmoke
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import {
@@ -1531,6 +1531,35 @@ export class GameLoop {
     return combined;
   }
 
+  _presentSmoke(u, result, observation = null) {
+    if (!u || !result?.ok) return;
+    const s = this.state;
+    const role = t(s.lang, getCallsignKeyForType(u.typeId));
+    const callsign = (u.team === 'player' && this.ui?._sqcamCallsignMap?.get(u.uid)) ||
+      (u.callsignKey ? this._formatUnitCallsign(u, s.lang) : role);
+    const cue = describeSmoke(s, u, result, callsign, role, observation);
+    if (!cue) return;
+    const fts = this.renderer?.floatingTexts;
+    if (Array.isArray(fts) && fts.length) {
+      for (let i = fts.length - 1; i >= 0; i--) {
+        const ft = fts[i];
+        const fx = ft?.x ?? ft?.gx, fy = ft?.y ?? ft?.gy;
+        const onDeployer = (fx === u.x && fy === u.y) ||
+          (cue.fromTile && fx === cue.fromTile.x && fy === cue.fromTile.y);
+        if (ft && onDeployer && ft.kind !== 'damage_hp' && ft.kind !== 'ambush_intercept') {
+          fts.splice(i, 1);
+        }
+      }
+    }
+    this.renderer?.renderer3d?.launchSmoke(s, cue);
+    this._pushCombatLog({ kind: 'smoke', text: cue.label });
+    if (u.team !== 'player' || this._autoBattle?.active) {
+      this.ui?.showSmokeStatus(s, this.uiState, cue.status);
+    }
+    const pan = this._tilePan(cue.target.x, cue.target.y);
+    this.renderer?.scheduleMatchAudio?.(cue.impactMs, () => soundEngine.playExplosion(0.55, { pan }));
+  }
+
   holdCurrentUnitPosition(unitId = null) {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
@@ -1539,7 +1568,6 @@ export class GameLoop {
     const def = getUnitType(u.typeId);
     if (!def || def.staticObj) return false;
 
-    const isTuchaArmor = u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv';
     const isHumanManualOrder = Boolean(!this._autoBattleActive && !this._autoBattle?.active && !this.aiRunning && s.activeTeam === 'player');
     const isAlreadyDefending = Boolean(
       this._heldUnitIdsThisTurn?.has?.(u.uid) ||
@@ -1549,14 +1577,6 @@ export class GameLoop {
     const inSquadCamForUnit = Boolean(this.isSquadCamActive() && activeScUid === u.uid);
     if (inSquadCamForUnit) {
       this.uiState.squadCamUnitId = u.uid;
-    }
-
-    // Queue 10: For armored 902B «Туча» smoke defense (`ТНК-1..2`, `БТР`), repeat click in the same turn
-    // reports `ДЫМОВАЯ ЗАЩИТА УЖЕ АКТИВНА В ЭТОМ ХОДУ` instead of un-firing already-launched canisters!
-    if (isAlreadyDefending && isTuchaArmor && isHumanManualOrder) {
-      soundEngine.playUiClick?.();
-      this.ui?.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud6a.tucha_already_active_toast'), '', 'warn', 2300);
-      return false;
     }
 
     if (isAlreadyDefending) return false;
@@ -1641,18 +1661,7 @@ export class GameLoop {
     setActionMode(s, 'normal');
     if (!isBotDrivenDefend) {
       soundEngine.playUiClick();
-      if (isTuchaArmor) {
-        // Queue 10: Pop visual 3D 902B «Туча» smoke concealment puffs around vehicle forward arc + command-staff toast!
-        const r3dSmoke = this.renderer?.renderer3d;
-        if (r3dSmoke?.vfx?.spawnSmokeCloud) {
-          const sxW = (u.x + 0.5) * 2.0;
-          const szW = (u.y + 0.5) * 2.0;
-          const syG = typeof r3dSmoke._sampleGroundY === 'function' ? r3dSmoke._sampleGroundY(sxW, szW) : 0.0;
-          const fYaw = r3dSmoke._unitFacingYaw?.get?.(u.uid) ?? (-Math.PI * 0.5);
-          r3dSmoke.vfx.spawnSmokeCloud(sxW + Math.cos(fYaw) * 1.15, syG + 0.25, szW + Math.sin(fYaw) * 1.15, 1.35);
-        }
-        this.ui?.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud6a.tucha_launched_toast'), '', 'ok', 2400);
-      } else if (recPreviewBeforeHold?.reason === 'no_truck') {
+      if (recPreviewBeforeHold?.reason === 'no_truck') {
         const noTruckTxt = t(s.lang || 'ru', 'recovery.preview_none_no_truck');
         this.ui.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud.hold_position_float'), noTruckTxt, 'warn');
       } else {
@@ -8818,6 +8827,7 @@ export class GameLoop {
           }
         }
         let step = null;
+        const beforeSmoke = smokeObservation(this.state);
         try {
           step = AIController.executeNextAiAction(this.state, null, { maxUnitsPerTick: fastTestNow ? 8 : 1 });
         } catch (aiErr) {
@@ -8834,6 +8844,9 @@ export class GameLoop {
           const fxPre = act.toX ?? act.fromX;
           const fyPre = act.toY ?? act.fromY;
           const actUnitPre = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
+          if (act.type === 'smoke') {
+            this._presentSmoke(actUnitPre, act.result, beforeSmoke);
+          }
           const mvPathPre = act.type === 'move' && act.fromX != null && act.toX != null
             ? (act.path?.length >= 2 ? act.path : [{x:act.fromX,y:act.fromY},{x:act.toX,y:act.toY}]) : null;
           const sourceVisible = visibleToPlayer(this.state,actUnitPre,act.fromX,act.fromY);
@@ -12268,27 +12281,8 @@ export class GameLoop {
           if (res?.ok) {
             this._clearUndo('undo.blocked_intel');
             this.ui.hideClickFeedback?.();
-            const suDef = getUnitType(su.typeId);
-            const smokeFx = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'smoke', su.x, su.y, x, y, { attackerUid: su.uid });
-            const smokeImpactMs = smokeFx?.impactDelayMs ?? 240;
-            const smokePan = this._tilePan(x, y);
             soundEngine.playUiClick?.();
-            this.renderer?.scheduleMatchAudio?.(smokeImpactMs, () => soundEngine.playExplosion(0.55, { pan: smokePan }));
-            this.renderer?.spawnFloatingText(
-              x,
-              y,
-              t(lang, 'summary.smoke_deployed', { unit: t(lang, suDef?.nameKey || su.typeId) }),
-              '#cbd5e1',
-              smokeImpactMs
-            );
-            this._pushCombatLog({
-              kind: 'smoke',
-              text: t(lang, 'log.smoke_deployed', {
-                unit: t(lang, suDef?.nameKey || su.typeId),
-                x,
-                y
-              })
-            });
+            this._presentSmoke(su, res);
             setActionMode(s, 'normal');
             this.uiState.hoverSmokeTiles = null;
             if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
@@ -18095,6 +18089,7 @@ export class GameLoop {
     if (order.type === 'swap') return this.swapAdjacentUnits(u,target,order)?.ok;
     const act = AIController.applyTeamAction(s,'player',order);
     if (!act) return false;
+    if (act.type === 'smoke') this._presentSmoke(u, act.result);
     if (act.type === 'defend') {
       this._heldUnitIdsThisTurn.add(u.uid);
       this.renderer?.renderer3d?.triggerUnitActionAnim?.(u.uid,'defend',null,null,null,null,260,{activeIdx:-1});
@@ -18608,12 +18603,7 @@ export class GameLoop {
     if (decision.kind === 'smoke') {
       const res = CombatSystem.executeSmoke(s, u, decision.toX, decision.toY);
       if (!res?.ok) return false;
-      soundEngine.playExplosion(0.65, { pan: this._tilePan(decision.toX, decision.toY) });
-      this.renderer?.spawnFloatingText(decision.toX, decision.toY, t(lang, 'summary.smoke_deployed', { unit: t(lang, uDef?.nameKey || u.typeId) }), '#cbd5e1', 0);
-      this._pushCombatLog({
-        kind: 'smoke',
-        text: t(lang, 'log.smoke_deployed', { unit: t(lang, uDef?.nameKey || u.typeId), x: decision.toX, y: decision.toY })
-      });
+      this._presentSmoke(u, res);
       return true;
     }
 
