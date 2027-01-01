@@ -38,7 +38,6 @@ import { buildHqArtilleryPreviewSpec } from '../ui/tacticalDirector.js';
 import { hdAtlas } from './hdAssets.js';
 import { webglStrikeEngine } from './webglStrikeEngine.js';
 import { Renderer3D } from './engine3d/renderer3d.js';
-import { TILE_WORLD_SIZE } from './engine3d/math3d.js';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
@@ -188,80 +187,71 @@ function tacticalStamp(cache, role, enemy, selected, hp, suppressed) {
   }
 }
 
+const DOCK_PANELS = ['hud6a-minimap', 'hud6a-cam-dock', 'hud6a-end-turn', 'hud6a-dossier'];
+
 // Intersect a vertical screen line with the projected support tile. A screen
 // AABB would allow the tag to enter another cell when the camera rotates.
-function tileBand(camera, gx, gy, y, x, w, h) {
-  const s = TILE_WORLD_SIZE;
+function tileBand(camera, pose, x, w, h) {
+  const {plateX, plateZ, plateY: y, halfW, halfD} = pose;
+  const left = plateX-halfW, right = plateX+halfW, near = plateZ-halfD, far = plateZ+halfD;
   let lo = Infinity, hi = -Infinity;
-  let a = camera.projectToScreen(gx*s,y,gy*s,w,h,{});
+  let a = camera.projectToScreen(left,y,near,w,h,{});
   for (let i=0; i<4; i++) {
-    const b = camera.projectToScreen((gx+(i<2?1:0))*s,y,(gy+(i===1||i===2?1:0))*s,w,h,{});
-    if (a.x !== b.x && (a.x-x)*(b.x-x) <= 0) {
+    const b = camera.projectToScreen(i<2?right:left,y,i===1||i===2?far:near,w,h,{});
+    if (a && b && a.x !== b.x && (a.x-x)*(b.x-x) <= 0) {
       const v = a.y + (b.y-a.y)*(x-a.x)/(b.x-a.x);
       lo = Math.min(lo,v);
       hi = Math.max(hi,v);
     }
     a = b;
   }
-  return {lo:lo-6,hi};
+  return {lo,hi};
 }
 
-// Separate only actual conflicts. Do not quantize or smooth the live anchor.
-function placeTacticalBadges(items) {
-  const n = items.length;
-  for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < n; i++) {
-      const a = items[i].rect;
-      for (let j = i+1; j < n; j++) {
-        const b = items[j].rect;
-        const dx = b.x+b.w/2-a.x-a.w/2, dy = b.y+b.h/2-a.y-a.h/2;
-        const overlapX = Math.max(28,(a.w+b.w)/2+4) - Math.abs(dx);
-        const overlapY = Math.max(22,(a.h+b.h)/2+4) - Math.abs(dy);
-        if (overlapX <= 0 || overlapY <= 0) continue;
-        if (overlapX <= overlapY) {
-          const shift = (dx < 0 ? -1 : 1) * (overlapX+.01)/2;
-          a.x -= shift; b.x += shift;
-        } else {
-          const shift = (dy < 0 ? -1 : 1) * (overlapY+.01)/2;
-          a.y -= shift; b.y += shift;
-        }
-      }
+// Only damp separation, never the projected world position. Keep a pair's
+// choice of upper label until it leaves the wider release band.
+function placeTacticalBadges(items, history, pairs, dtMs) {
+  const gain = 1 - Math.exp(-dtMs / 75);
+  let settling = false;
+  const smooth = t => { t = clamp(t, 0, 1); return t*t*(3-2*t); };
+  for (const item of items) {
+    item.dx = item.dy = 0;
+  }
+  for (let i = 0; i < items.length; i++) {
+    const a = items[i], p = a.plate;
+    for (let j = i+1; j < items.length; j++) {
+      const b = items[j], q = b.plate;
+      const dx = q.x+q.w/2-p.x-p.w/2, dy = q.y+q.h/2-p.y-p.h/2;
+      const w = (p.w+q.w)/2+5, h = (p.h+q.h)/2+6;
+      const ox = w-Math.abs(dx), oy = h-Math.abs(dy);
+      const id = p.id+'|'+q.id;
+      if (ox < -8 || oy < -8) { pairs.delete(id); continue; }
+      if (ox <= 0 || oy <= 0) continue;
+      if (!pairs.has(id)) pairs.set(id, dy >= 0);
+      const upper = pairs.get(id) ? a : b;
+      const vertical = smooth((ox-oy+12)/24);
+      upper.dy = Math.min(upper.dy, -oy * vertical);
+      const push = Math.sign(dx) * ox * .5 * (1-vertical) * smooth(oy/5);
+      a.dx -= push;
+      b.dx += push;
     }
   }
-  // In long chains a later push can undo an earlier one. Reserve the nearest
-  // available interval on either axis, keeping previously resolved pairs fixed.
-  for (let i = 0; i < n; i++) {
-    const item = items[i], a = item.rect;
-    let left = a.x, right = a.x, up = a.y, down = a.y;
-    for (let k = 0; k < i; k++) {
-      let changed = false;
-      for (let j = 0; j < i; j++) {
-        const b = items[j].rect;
-        const x = b.x+(b.w-a.w)/2, y = b.y+(b.h-a.h)/2;
-        const w = Math.max(28,(a.w+b.w)/2+4), h = Math.max(22,(a.h+b.h)/2+4);
-        if (Math.abs(a.y-y) < h) {
-          if (Math.abs(left-x) < w) { left = x-w-.01; changed = true; }
-          if (Math.abs(right-x) < w) { right = x+w+.01; changed = true; }
-        }
-        if (Math.abs(a.x-x) < w) {
-          if (Math.abs(up-y) < h) { up = y-h-.01; changed = true; }
-          if (Math.abs(down-y) < h) { down = y+h+.01; changed = true; }
-        }
-      }
-      if (!changed) break;
-    }
-    const x = a.x-left < right-a.x ? left : right;
-    const y = a.y-up < down-a.y ? up : down;
-    if (Math.abs(x-a.x) <= Math.abs(y-a.y)) a.x = x;
-    else a.y = y;
-    const p = item.plate;
-    if (p.unitMeta) {
-      const m = p.unitMeta;
-      a.x = p.x + clamp(a.x-p.x,-m.maxDx,m.maxDx);
-      a.y = p.y + clamp(a.y-p.y,m.minDy,m.maxDy);
-    }
-    item.shiftDist = Math.hypot(a.x-p.x,a.y-p.y);
+  for (const item of items) {
+    const p = item.plate, m = p.unitMeta;
+    if (!m) { item.shiftDist = 0; continue; }
+    const record = history.get(m.uid);
+    const x = clamp(item.dx, -m.maxDx, m.maxDx);
+    const y = clamp(item.dy, m.minDy, 0);
+    record.dx += (x-record.dx)*gain;
+    record.dy += (y-record.dy)*gain;
+    if (Math.abs(x-record.dx)+Math.abs(y-record.dy) < .01) {
+      record.dx = x; record.dy = y;
+    } else settling = true;
+    item.rect.x = p.x + record.dx;
+    item.rect.y = p.y + record.dy;
+    item.shiftDist = Math.hypot(record.dx,record.dy);
   }
+  return settling;
 }
 
 function clipTacticalField(ctx, obstacles, w, h) {
@@ -5318,6 +5308,7 @@ export class Renderer {
           (this.renderer3d?._unitMarches && this.renderer3d._unitMarches.size > 0) ||
           (this.renderer3d?._satRevealWave) ||
           (this.renderer3d?.smokeLaunch?.calls?.length > 0) ||
+          this._markerSettling ||
           (this._activeUnitHpAnimCount > 0) ||
           (state.hoverTile && this.renderer3d?._isMapPointerHoverActive?.(state, uiState))
         );
@@ -5338,8 +5329,12 @@ export class Renderer {
         const vp = this.renderer3d?.camera?.vpMat;
         if (!hasLive2dTransient && vp) {
           let h2d = 2166136261;
+          // The WebGL pass uses this exact Float32 VP matrix. Even a subpixel pan invalidates the HUD.
+          const bits = this._hudMatrixBits ??= new Uint32Array(16);
+          const floats = this._hudMatrixFloats ??= new Float32Array(bits.buffer);
+          floats.set(vp);
           for (let mi = 0; mi < 16; mi++) {
-            h2d = Math.imul(h2d ^ Math.round(vp[mi] * 4000), 16777619);
+            h2d = Math.imul(h2d ^ bits[mi], 16777619);
           }
           h2d = Math.imul(h2d ^ ((W << 12) | H), 16777619);
           h2d = Math.imul(h2d ^ ((state.turn || 0) * 131 + (state.selectedUnitId ?? -1) * 17 + (isSqNow2d ? 97 : 0)), 16777619);
@@ -6145,6 +6140,12 @@ export class Renderer {
     badgeItems.length = 0;
     const unitDomFrameId = ((this._unitDomFrameId || 0) + 1) | 0;
     this._unitDomFrameId = unitDomFrameId;
+    if (this._markerState !== state) {
+      this._markerState = state;
+      this._markerHistory = new Map();
+      this._markerPairs = new Map();
+    }
+    this._markerSettling = false;
     const nowProjMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this._ensureOverheadCallsignMap(state, lang);
     const eye = this.renderer3d.camera.eyePos;
@@ -6265,7 +6266,7 @@ export class Renderer {
       markerStats.iconStyle = 'silhouette';
     }
 
-    const isSquadCamNow = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
+    const isSquadCamNow = Boolean(this.renderer3d.isSquadCamActive());
     const squadBlendNow = typeof this.renderer3d?.getSquadBlend === 'function'
       ? this.renderer3d.getSquadBlend()
       : (isSquadCamNow ? 1.0 : 0.0);
@@ -6565,7 +6566,7 @@ export class Renderer {
       }
       // Inside Bakhmut polygon SquadCam, keep the center street sightline clear by suppressing
       // the active squad's own bulky overhead nameplate (its exact HP/AP/Ammo stays on the bottom bar).
-      if (strictSquadLos && state.scenarioId === 'bakhmut_polygon' && sel && u.uid === sel.uid) {
+      if (isSquadCamNow && strictSquadLos && state.scenarioId === 'bakhmut_polygon' && sel && u.uid === sel.uid) {
         continue;
       }
       const satRevealAlpha = u.team !== 'player'
@@ -6574,13 +6575,16 @@ export class Renderer {
       if (satRevealAlpha < 0.20) continue;
       const tile = getTile(state, u.x, u.y);
       const rig = this.renderer3d._lastRenderedUnitMeta?.get(u.uid);
-      if (!rig || (!rig.nodes && !rig.isGarrison)) continue;
       const isMarchingNow = this.renderer3d._unitMarches.has(u.uid);
+      const overviewAlly = !isSquadCamNow && u.team === 'player' && !UNIT_TYPES[u.typeId]?.staticObj;
+      // A room can briefly submit no nodes while switching batches. Its
+      // visible occupants still have a world anchor, independent of the mesh.
+      if (!overviewAlly && (!rig || (!rig.nodes && !rig.isGarrison))) continue;
       const isBldg = !isMarchingNow && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
       const def = UNIT_TYPES[u.typeId];
       // Only a closed ambush with no rendered rig needs the facade fallback.
       if (
-        !rig.nodes &&
+        !rig?.nodes &&
         u.team !== 'player' &&
         def?.chassis === 'foot' &&
         rig.uncutRoofTopY != null &&
@@ -6591,7 +6595,18 @@ export class Renderer {
       }
       const isEnemy = u.team !== 'player';
       const isSel = u.uid === sel?.uid;
-      const roof = !isSquadCamNow && rig.uncutRoofTopY != null;
+      const r3 = this.renderer3d;
+      const activeFrame = r3._lastActiveUnitWhiteFrame;
+      const activePad = activeFrame?.uid === u.uid;
+      const pose = overviewAlly ? (activePad ? activeFrame : r3.getUnitPlatePose(state, u)) : null;
+      const building = overviewAlly && !isMarchingNow ? r3.getBuildingCutRec(u.x,u.y) : null;
+      const roof = !isSquadCamNow && !isMarchingNow && rig?.uncutRoofTopY != null &&
+        !building?.wantCut && !(building?.currentCut > .01);
+      let record = this._markerHistory.get(u.uid);
+      if (!record) {
+        record = {dx:0, dy:0, roofLift:null};
+        this._markerHistory.set(u.uid, record);
+      }
       const isAirUnit = Boolean(
         def?.chassis === 'air_low' ||
         def?.chassis === 'air_high' ||
@@ -6612,15 +6627,27 @@ export class Renderer {
         u.typeId === 'supply_truck'
       );
       const lift = roof ? .30 : isSquadCamNow ? .22 : (isVehicleUnit ? .42 : isAirUnit ? .32 : .24);
-      const wx = rig.anchorWX, wz = rig.anchorWZ;
-      const rawTopY = (roof ? rig.uncutRoofTopY : rig.visualTopWorldY) + lift;
-      const minOverviewClearY = (!isSquadCamNow && !roof)
-        ? (rig.visualBaseY + (isVehicleUnit ? 2.02 : isAirUnit ? 1.92 : 1.78))
-        : rawTopY;
-      const wy = Math.max(rawTopY, minOverviewClearY);
-      const sp = this.renderer3d.camera.projectToScreen(wx,wy,wz,vwSquadBadge,vhSquadBadge,
+      const wx = pose?.plateX ?? rig.anchorWX, wz = pose?.plateZ ?? rig.anchorWZ;
+      const base = pose ? pose.plateY - .024 : rig.visualBaseY;
+      const height = isVehicleUnit ? 2.02 : isAirUnit ? 1.92 : 1.78;
+      const floorAnchor = base + height;
+      const roofLift = roof ? Math.max(0, rig.uncutRoofTopY + .30 - floorAnchor) : 0;
+      // Damp only the roof contribution. Camera motion and route translation
+      // must use the VP matrix and position of the frame just submitted.
+      if (record.roofLift == null || isSquadCamNow) record.roofLift = roofLift;
+      const delta = roofLift - record.roofLift;
+      if (Math.abs(delta) < .001) record.roofLift = roofLift;
+      else {
+        const here = r3.camera.projectToScreen(wx, floorAnchor + record.roofLift, wz, vwSquadBadge, vhSquadBadge, {});
+        const next = r3.camera.projectToScreen(wx, floorAnchor + record.roofLift + .1, wz, vwSquadBadge, vhSquadBadge, {});
+        const limit = .9 / Math.max(.01, Math.abs((next?.y ?? 0) - (here?.y ?? 0)));
+        record.roofLift += clamp(delta * (1-Math.exp(-dtMs/100)), -limit, limit);
+        this._markerSettling = true;
+      }
+      const wy = isSquadCamNow ? rig.visualTopWorldY + lift : floorAnchor + record.roofLift;
+      const sp = r3.camera.projectToScreen(wx,wy,wz,vwSquadBadge,vhSquadBadge,
         this._scratchProjUnitSp ??= {});
-      if (!sp?.visible) continue;
+      if (!sp || sp.depth < -1) continue;
       const anchorX = sp.x;
       let anchorY = sp.y;
       const shieldDistance = Math.hypot(wx-eye[0],wy-eye[1],wz-eye[2]);
@@ -6639,7 +6666,7 @@ export class Renderer {
       const behindWall = isSquadCamNow && this.renderer3d.isBadgeBehindWall(state,wx,wy,wz);
       const opacity = behindWall ? .5 : 1 - .55*fade;
       let minDy = 0, maxDy = 0;
-      const maxDx = isSquadCamNow && !isEnemy ? 9 : 0;
+      const maxDx = isEnemy ? 0 : isSquadCamNow ? 9 : 20;
       if (isSquadCamNow) {
         const top = this.renderer3d.camera.projectToScreen(wx,rig.visualTopWorldY,wz,
           vwSquadBadge,vhSquadBadge,this._scratchRigTop ??= {});
@@ -6647,15 +6674,27 @@ export class Renderer {
         anchorY = bottomTargetY - markerH * 0.5;
         minDy = (top.y - 28 - markerH * 0.5) - anchorY;
         maxDy = (top.y - 5 - markerH * 0.5) - anchorY;
-      } else if (!isEnemy && !roof) {
-        const band = tileBand(this.renderer3d.camera,
-          isMarchingNow ? Math.floor(wx/TILE_WORLD_SIZE) : u.x,
-          isMarchingNow ? Math.floor(wz/TILE_WORLD_SIZE) : u.y,
-          rig.visualBaseY,anchorX,vwSquadBadge,vhSquadBadge);
+      } else if (pose) {
+        const band = tileBand(r3.camera, pose, anchorX, vwSquadBadge, vhSquadBadge);
         if (band.lo <= band.hi) {
-          anchorY = clamp(anchorY,band.lo,band.hi);
-          minDy = band.lo-anchorY;
-          maxDy = band.hi-anchorY;
+          // At close zoom the formation can extend above the projected edge.
+          // Grow the clearance continuously with the apparent depth of the cell.
+          const closeLift = Math.max(0, band.hi - band.lo - 90) * .34;
+          const clearY = band.lo - markerH * .5 - 8 - closeLift;
+          let ceiling = activePad ? clearY : band.lo - 6 - closeLift;
+          if (u.typeId === 'tnk') {
+            const gun = r3._unitWorldOrientation.get(u.uid);
+            if (Number.isFinite(gun?.muzzleY)) {
+              const tip = r3.camera.projectToScreen(gun.muzzleX,gun.muzzleY+.04,gun.muzzleZ,vwSquadBadge,vhSquadBadge,{});
+              if (tip?.visible) ceiling = Math.min(ceiling, tip.y - markerH * .5 - 8);
+            }
+          }
+          const floorPoint = r3.camera.projectToScreen(wx,floorAnchor,wz,vwSquadBadge,vhSquadBadge,{});
+          if (floorPoint) {
+            const floorY = activePad || u.typeId === 'tnk' ? ceiling : clamp(floorPoint.y,ceiling,band.hi);
+            anchorY = floorY + (sp.y - floorPoint.y);
+          }
+          minDy = -18;
         }
       }
       if (anchorX < 0 || anchorY < 0 || anchorX > this.viewW || anchorY > this.viewH) continue;
@@ -6701,7 +6740,7 @@ export class Renderer {
       if (uiState.cinemaDemoActive || (self && isSquadCamNow && squadBlendNow >= .995)) continue;
       const isAllyReadyAp = !isEnemy && !def?.staticObj && (u.ap || 0) > 0 && !isEntrenchedAlly;
       const isBakhmutGraphiteAlly = !isEnemy && state.scenarioId !== 'bakhmut_polygon';
-      const alpha = opacity * (self ? 1-squadBlendNow : 1) * satRevealAlpha;
+      const alpha = opacity * (self && isSquadCamNow ? 1-squadBlendNow : 1) * satRevealAlpha;
       if (isEnemy) {
         badgeAudit.enemyCount++;
         badgeAudit.minEnemyAlpha = Math.min(badgeAudit.minEnemyAlpha,alpha);
@@ -8290,7 +8329,7 @@ export class Renderer {
     }
 
     // 3a. Step 3.1/4 Unified Deterministic 2D Plate AABB Collision Resolution + Z-Top Hover Fire Card + Isolated Top EW Banner!
-    // Stage 2.12z Node 1: Cache DOM getBoundingClientRect() obstacles (refreshed on resize, pill visibility flip, or 350ms TTL)
+    // Cache DOM obstacles until a panel changes visibility or layout
     // to eliminate forced synchronous layout reflows on every 60fps frame during SquadCam hover & AI turn!
     let fixedObstacles = [];
     let hudSafeObstacles = [];
@@ -8309,38 +8348,31 @@ export class Renderer {
         'hud6a-ai-bar',
         'hud6a-roster-hdr',
         'hud6a-tr',
-        'hud6a-minimap',
         'hud6a-bc',
-        'hud6a-br',
+        ...DOCK_PANELS,
         'hud6a-squad-strip',
         'hud6a-bl'
       ]);
+      this._observeHudPanel(this.canvas);
+      this._observeHudPanel(document.getElementById('hud6a-br'));
       const pillEls = this._domPillElsCache || (this._domPillElsCache = new Array(domPillIds.length).fill(null));
       let visMask = 0;
       for (let di = 0; di < domPillIds.length; di++) {
         let el = pillEls[di];
         if (!el || !el.isConnected) {
           el = document.getElementById(domPillIds[di]);
-          if (pillEls[di]) this._badgeHudObserver?.unobserve(pillEls[di]);
-          if (el && typeof ResizeObserver !== 'undefined') {
-            this._badgeHudObserver ??= new ResizeObserver(() => {
-              this._fixedObsCache = null;
-              this._last2dHudStaticHashValid = false;
-            });
-            this._badgeHudObserver.observe(el);
-          }
+          this._observeHudPanel(el);
+          if (el !== pillEls[di]) this._fixedObsCache = null;
           pillEls[di] = el;
         }
-        if (el && !el.classList.contains('hidden')) visMask |= (1 << di);
+        if (el && !el.hidden && !el.classList.contains('hidden')) visMask |= (1 << di);
       }
-      const nowObsMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const cache = this._fixedObsCache;
       if (
         cache &&
         cache.viewW === this.viewW &&
         cache.viewH === this.viewH &&
-        cache.visMask === visMask &&
-        (nowObsMs - cache.ts) < 5000
+        cache.visMask === visMask
       ) {
         fixedObstacles = cache.fixedObstacles;
         hudSafeObstacles = cache.hudSafeObstacles || [];
@@ -8358,6 +8390,8 @@ export class Renderer {
           const idName = domPillIds[di];
           const el = pillEls[di] || document.getElementById(idName);
           if (!el) continue;
+          const style = window.getComputedStyle(el);
+          if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) continue;
           const r = el.getBoundingClientRect();
           if (r.width <= 0 || r.height <= 0) continue;
           const relLeft = Math.floor(r.left - cvRect.left - 6);
@@ -8378,7 +8412,7 @@ export class Renderer {
           if (idName === 'hud6a-top-bar' || idName === 'hud6a-tr') {
             if (relBottom + 6 > hudTopSafeY) hudTopSafeY = relBottom + 6;
           }
-          if (idName === 'hud6a-bc' || idName === 'hud6a-br') {
+          if (idName === 'hud6a-bc' || idName === 'hud6a-minimap') {
             const relTopEdge = Math.floor(r.top - cvRect.top - 6);
             if (relTopEdge > 120 && relTopEdge < hudBottomSafeY) hudBottomSafeY = relTopEdge;
           }
@@ -8390,13 +8424,14 @@ export class Renderer {
           }
           const obsBox = { x: relLeft, y: relTop, w: relW, h: relH };
           fixedObstacles.push(obsBox);
-          if (idName.startsWith('hud6a-')) hudSafeObstacles.push(obsBox);
+          if (idName.startsWith('hud6a-') && idName !== 'hud6a-immersion-pill' && idName !== 'hud6a-ai-bar') {
+            hudSafeObstacles.push(obsBox);
+          }
         }
         this._fixedObsCache = {
           viewW: this.viewW,
           viewH: this.viewH,
           visMask,
-          ts: nowObsMs,
           fixedObstacles,
           hudSafeObstacles,
           victoryPillClearOfCmdBar,
@@ -8417,7 +8452,7 @@ export class Renderer {
 
     // Unit positions always come from this frame. Only text plates may search
     // for space around HUD obstacles. A unit passing under a panel fades out.
-    placeTacticalBadges(badgeItems);
+    this._markerSettling = placeTacticalBadges(badgeItems, this._markerHistory, this._markerPairs, dtMs) || this._markerSettling;
     const placedPlates = [];
     for (const item of badgeItems) {
       const r = item.rect;
@@ -13137,12 +13172,33 @@ export class Renderer {
     this.renderer3d?.clearSatelliteRevealWave?.();
   }
 
-  /**
-   * Collect visible HUD panel bounding boxes in canvas device pixels with an outer `+padCssPx` safety margin,
-   * decomposed into strictly pairwise-disjoint Y-band slabs so `ctx.clip('evenodd')` never double-flips overlapping pads.
-   */
+  // One invalidation source for both the DOM badge layout and the scanner mask.
+  _observeHudPanel(el) {
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (!this._badgeHudObserver) {
+      const invalidate = () => {
+        this._fixedObsCache = null;
+        this._satellitePanelCache = null;
+        this._last2dHudStaticHashValid = false;
+      };
+      this._badgeHudObserver = new ResizeObserver(invalidate);
+      this._hudChanges = new MutationObserver(invalidate);
+      this._watchedPanels = new WeakSet();
+    }
+    if (this._watchedPanels.has(el)) return;
+    this._watchedPanels.add(el);
+    this._badgeHudObserver.observe(el);
+    this._hudChanges.observe(el, {attributes:true, attributeFilter:['class','style','hidden'], childList:true});
+  }
+
+  // Disjoint Y-band slabs prevent overlapping panels from cancelling in the even-odd clip.
   _collectHudPanelClipSlabsDevicePx(cv, padCssPx = 4) {
     if (typeof document === 'undefined' || !cv || !cv.width || !cv.height) return null;
+    const cached = this._satellitePanelCache;
+    if (cached && cached.cv === cv && cached.w === cv.width && cached.h === cv.height && cached.pad === padCssPx) {
+      return cached.slabs;
+    }
+    this._observeHudPanel(cv);
     const cvRect = cv.getBoundingClientRect();
     if (!cvRect || cvRect.width <= 0 || cvRect.height <= 0) return null;
     const scaleX = cv.width / cvRect.width;
@@ -13179,8 +13235,7 @@ export class Renderer {
       'hud6a-tr',
       'hud6a-bc',
       'hud6a-base-row',
-      'hud6a-br',
-      'hud6a-dossier',
+      ...DOCK_PANELS,
       'hud6a-unit-hover-card',
       'hud6a-sqcam-badge',
       'center-ability-bar',
@@ -13189,6 +13244,7 @@ export class Renderer {
     ];
     for (let i = 0; i < panelIds.length; i++) {
       const el = document.getElementById(panelIds[i]);
+      this._observeHudPanel(el);
       if (!isVisibleEl(el)) continue;
       const r = el.getBoundingClientRect();
       if (!r || r.width <= 2 || r.height <= 2) continue;
@@ -13251,6 +13307,7 @@ export class Renderer {
       slabs.push([curX0, bandY0, curX1, bandY1]);
     }
 
+    this._satellitePanelCache = {cv, w:cvW, h:cvH, pad:padCssPx, slabs};
     this._lastSatelliteHudClipTelemetry = {
       padCssPx,
       rawPanelBoxesCount: rawBoxes.length,
@@ -14326,8 +14383,8 @@ export class Renderer {
       slot.svgEl.style.transform = wantRecoilTf;
     }
 
-    const qx = Math.round(spec.centerX * 2) * 0.5;
-    const qy = Math.round(spec.topY * 2) * 0.5;
+    const qx = spec.centerX.toFixed(2);
+    const qy = spec.topY.toFixed(2);
     const sc = Number(spec.scale) || 1;
     const wantTf = Math.abs(sc - 1) > 0.006
       ? `translate3d(${qx}px, ${qy}px, 0) translateX(-50%) scale(${sc.toFixed(3)})`

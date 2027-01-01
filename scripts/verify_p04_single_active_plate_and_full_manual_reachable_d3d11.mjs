@@ -38,6 +38,7 @@ function inspectGroundAndReachable(live = false) {
   let blueCyanVertices = 0;
   let activeCenterWx = null;
   let activeCenterWz = null;
+  let centerErrorM = null;
   let activePlateY = null;
 
   if (ovData && ovBuf && ovData.length === ovBuf.count * 11) {
@@ -66,9 +67,30 @@ function inspectGroundAndReachable(live = false) {
         const cz = ovData[i + 2] + 0.935;
         const actU = allies.find((u) => u.uid === frame?.uid);
         const march = actU ? R._unitMarches.get(actU.uid) : null;
-        const expX = march ? march.curWx : (actU ? 2 * actU.x + 1 : NaN);
-        const expZ = march ? march.curWz : (actU ? 2 * actU.y + 1 : NaN);
-        if (actU && Math.hypot(cx - expX, cz - expZ) < 1e-3) {
+        let expX = march ? march.curWx : (actU ? 2 * actU.x + 1 : NaN);
+        let expZ = march ? march.curWz : (actU ? 2 * actU.y + 1 : NaN);
+        // Infantry and crews follow the logical path, not the scattered rig.
+        // Reconstruct the expected center from the clock without reading the pad.
+        if (march?.storyPlan?.valid && !march.isVeh && !march.isSwap) {
+          const pts = march.path;
+          const legs = pts.slice(1).map((p,i)=>Math.hypot(p.x-pts[i].x,p.y-pts[i].y));
+          let fraction = Math.min(1,march.elapsed/march.durationMs);
+          if (march.chassis==='foot') {
+            const signal = Math.min(.12,Math.max(.04,120/Math.max(450,march.durationMs)));
+            const u = Math.max(0,(fraction-signal)/(1-signal));
+            fraction = 3*u*u-2*u*u*u;
+          }
+          let remaining = fraction*legs.reduce((a,b)=>a+b,0);
+          for (let i=0;i<legs.length;i++) {
+            const t = Math.min(1,remaining/(legs[i] || 1));
+            expX = 1+2*((1-t)*pts[i].x+t*pts[i+1].x);
+            expZ = 1+2*((1-t)*pts[i].y+t*pts[i+1].y);
+            remaining -= legs[i];
+            if (remaining<=0) break;
+          }
+        }
+        centerErrorM = Math.hypot(cx - expX, cz - expZ);
+        if (actU && centerErrorM < 1e-3) {
           activeSelectedPlatesCount++;
           activeCellFillAlpha = +a.toFixed(4);
           activeCenterWx = cx;
@@ -134,6 +156,7 @@ function inspectGroundAndReachable(live = false) {
     blueCyanVertices,
     activeCenterWx,
     activeCenterWz,
+    centerErrorM,
     activePlateY,
     coreValidMoveTilesCount,
     renderedReachablePlatesCount,
@@ -364,7 +387,7 @@ async function run(browser, port) {
           const march = p.uid != null ? R._unitMarches.get(p.uid) : null;
           if (march && p.activeCenterWx != null && p.activeCenterWz != null) {
             stats.movingFrames++;
-            const errM = Math.hypot(p.activeCenterWx - march.curWx, p.activeCenterWz - march.curWz);
+            const errM = p.centerErrorM;
             if (errM > stats.maxMarchPlateCenterErrorM) {
               stats.maxMarchPlateCenterErrorM = +errM.toFixed(5);
             }

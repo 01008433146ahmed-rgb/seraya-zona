@@ -51,10 +51,22 @@ async function run(browser, port) {
         const top=project(m.anchorWX,m.visualTopWorldY,m.anchorWZ);
         const p=R._enemyLightPillars.get(h.uid);
         const north=project(h.x*2+1,m.visualBaseY,h.y*2);
+        // An active frame or a raised gun needs room for the lower half of
+        // the badge plus 7..10 px of air. Measure the reference independently.
+        let edgeY=Infinity;
+        const frame=R._lastActiveUnitWhiteFrame;
+        if(frame?.uid===h.uid) edgeY=project(h.x*2+1,frame.plateY,h.y*2+.065).y;
+        if(h.typeId==='tnk' && h.team==='player') {
+          const gun=R._unitWorldOrientation.get(h.uid);
+          if(Number.isFinite(gun?.muzzleY)) {
+            edgeY=Math.min(edgeY,project(gun.muzzleX,gun.muzzleY+.04,gun.muzzleZ).y);
+          }
+        }
+        const limitNorthPx=Math.max(6,north.y-edgeY+h.rect.h/2+10);
         const gap=top.y-h.rect.y-h.rect.h;
         return {uid:h.uid,type:h.typeId,team:h.team,x:h.centerX,y:h.centerY,top:m.visualTopWorldY,
           base:m.visualBaseY,roof:m.uncutRoofTopY,soldiers:m.visibleSoldiers,behind:h.behindWall,
-          alpha:h.alpha,gap,deltaNorthPx:north.y-h.centerY,
+          alpha:h.alpha,gap,deltaNorthPx:north.y-h.centerY,limitNorthPx,
           axisError:p?Math.abs(h.centerX-project(p.x,h.wy,p.z).x):null};
       });
       return {spotted,pillars,tags,fov:R.camera.fovDeg};
@@ -260,7 +272,7 @@ async function run(browser, port) {
     maxTopAlpha:Math.max(...meshes.map(p=>p.topAlpha)),
     blueCyanPixels:scenes.reduce((n,s)=>n+s.geometry.blueCyanPixels,0),
     alliedFieldTags:allies.length,
-    upperNeighborTileIntrusionCount:allies.filter(t=>t.deltaNorthPx>6.001).length,
+    upperNeighborTileIntrusionCount:allies.filter(t=>t.deltaNorthPx>t.limitNorthPx+.001).length,
     maxAxisErrorPx:Math.max(...diamonds.map(t=>t.axisError)),
     floatingSkyMarkersOver60PxCount:exposed.filter(t=>t.gap>60).length,
     minGapPx:Math.min(...exposed.map(t=>t.gap)),maxGapPx:Math.max(...exposed.map(t=>t.gap)),
