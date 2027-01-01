@@ -6,7 +6,7 @@
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — ТАКТИЧЕСКИЙ СИМУЛЯТОР</title>
   <link rel="preload" as="image" href="./assets/hud/menu_splash_bakhmut.webp" type="image/webp">
-  <link rel="stylesheet" href="./styles/main.css?v=6377f736fbba">
+  <link rel="stylesheet" href="./styles/main.css?v=6fe11027e5cb">
 </head>
 <body>
   <div id="app">
@@ -763,6 +763,8 @@
             <div id="hud6a-tank-badges" class="hud6a-tank-badges" aria-hidden="true"></div>
             <!-- Stage 5.7 Node 2: Pre-allocated Pool for Pentagonal OP & Fiber Shield Badges (inline SVG, 0 text, 0 idle DOM writes) -->
             <div id="hud6a-fort-badges" class="hud6a-tank-badges" aria-hidden="true"></div>
+            <!-- Variant 4 Overhead Unit Markers: Frameless Callsign + Slanted Wing-Plate HP Indicator (GPU translate3d pooled, 0 layout thrash) -->
+            <div id="hud6a-unit-markers" class="hud6a-unit-markers" aria-hidden="true"></div>
 
             <!-- Legacy Top-Right utility wrapper (hidden in Stage 2.25; Sound & Menu integrated into minimap header) -->
             <div id="hud6a-tr" class="hud6a-tr hidden" role="toolbar" aria-label="Quick Controls" aria-hidden="true">
@@ -909,6 +911,9 @@
                     <rect class="hud6a-eye-pupil" x="11" y="6" width="2" height="2" fill="currentColor" stroke="none" />
                   </svg>
                   <span class="cam-key-lbl hud6a-eye-key">V</span>
+                </button>
+                <button id="hud6a-dock-cutaway" class="hud6a-cam-cell hud6a-dock-cutaway" type="button" aria-pressed="false">
+                  <span class="cam-key-lbl" id="hud6a-dock-cutaway-lbl">СРЕЗ</span>
                 </button>
                 <button id="hud6a-dock-rot-right" class="hud6a-cam-cell hud6a-cam-rot" type="button" title="Поворот вправо [E]" aria-label="Поворот вправо [E]">
                   <span class="cam-key-lbl hud6a-rot-key">E</span>
@@ -1319,6 +1324,6 @@
 
   </div>
 
-  <script type="module" src="./src/main.js?v=6377f736fbba"></script>
+  <script type="module" src="./src/main.js?v=6fe11027e5cb"></script>
 </body>
 </html>

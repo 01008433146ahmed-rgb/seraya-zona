@@ -1,4 +1,5 @@
-import { visibleToPlayer } from '../view/visibility.js?v=6377f736fbba';
+import { t } from '../i18n.js?v=6fe11027e5cb';
+import { visibleToPlayer } from '../view/visibility.js?v=6fe11027e5cb';
 // ═══════════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Semi-Auto "Smart HQ [Auto]" Tactical Director
 // 100% UI / presentation-layer advisor & click-guard (ZERO src/core/ edits!)
@@ -17,15 +18,66 @@ import { visibleToPlayer } from '../view/visibility.js?v=6377f736fbba';
 //      "Pull Up Behind Infantry (Into Cover)" + End-Turn Rear-Echelon Safety Check.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=6377f736fbba';
-import { getUnitType, getUtilityAp, getAvailableMoveAp, spendCombatAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=6377f736fbba';
-import { MapEngine } from '../core/map.js?v=6377f736fbba';
-import { CombatSystem } from '../core/combat.js?v=6377f736fbba';
-import { UnitManager, previewIdleRecovery } from '../core/units.js?v=6377f736fbba';
-import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=6377f736fbba';
+import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=6fe11027e5cb';
+import { getUnitType, getUtilityAp, getAvailableMoveAp, spendCombatAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=6fe11027e5cb';
+import { MapEngine } from '../core/map.js?v=6fe11027e5cb';
+import { CombatSystem } from '../core/combat.js?v=6fe11027e5cb';
+import { UnitManager, previewIdleRecovery } from '../core/units.js?v=6fe11027e5cb';
+import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=6fe11027e5cb';
 export { previewIdleRecovery };
-import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=6377f736fbba';
-import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=6377f736fbba';
+import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=6fe11027e5cb';
+import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=6fe11027e5cb';
+
+export function hasTucha(type) {
+  return ['tnk', 'btr', 'apc', 'ifv', 'ew'].includes(type);
+}
+
+// executeSmoke recomputes LOS before returning. Preserve what was observable
+// at release, including the near side of a screen that will close that LOS.
+export function smokeObservation(state) {
+  const visible = new Set();
+  for (const u of state.units) {
+    if (u.alive && u.team === 'enemy' && (hasTucha(u.typeId) || CombatSystem.getSmokeRange(state, u)) &&
+        visibleToPlayer(state, u)) visible.add(u.uid);
+  }
+  return { visible, fog: state.fog?.player?.map(row => row.slice()) };
+}
+
+export function describeSmoke(state, u, result, callsign, role, observation = null) {
+  if (!result?.ok || !u) return null;
+  const ev = result.events?.find(e => e.type === 'smoke' && e.unitId === u.uid);
+  if (!ev || !Array.isArray(ev.tiles) || !ev.tiles.length) return null;
+  const curTurn = state.turn || 1;
+  const tiles = ev.tiles.filter(p =>
+    state.smokeTiles?.some(st => st && st.team === u.team && st.x === p.x && st.y === p.y &&
+      (st.expiresTurn > curTurn || st.turnsLeft > 0))
+  );
+  if (!tiles.length) return null;
+  const own = u.team === 'player';
+  const seen = own || (observation ? observation.visible.has(u.uid) : visibleToPlayer(state, u));
+  const fog = observation?.fog || state.fog?.player;
+  const visibleTiles = own ? tiles : tiles.filter(p => fog?.[p.y]?.[p.x] === 0);
+  if (!seen && !visibleTiles.length) return null;
+  const anchor = visibleTiles.find(p => p.x === ev.x && p.y === ev.y) || visibleTiles[0];
+  const armor = hasTucha(u.typeId);
+  const lang = state.lang;
+  const screen = t(lang, 'commander.smoke');
+  const name = own ? callsign : t(lang, 'smoke.enemy');
+  const label = !seen ? t(lang, 'smoke.incoming') :
+    !own && armor ? t(lang, 'smoke.enemyArmor', { role }) :
+    name + ' • ' + (armor ? t(lang, 'smoke.tucha') : screen);
+  // Hidden sources never enter a camera plan, audio pan, log or VFX record.
+  return {
+    deployerUid: seen ? u.uid : null, deployerTeam: u.team, deployerCallsign: seen ? callsign : null,
+    launcherKind: !seen ? 'incoming' : armor ? 'tucha' : u.typeId === 'mor' ? 'mortar' : 'hand',
+    fromTile: seen ? { x: ev.fromX ?? u.x, y: ev.fromY ?? u.y } : null,
+    targetSmokeTiles: own ? tiles : visibleTiles, visibleTiles, fog,
+    target: own ? { x: ev.x, y: ev.y } : (anchor || { x: u.x, y: u.y }),
+    label, status: own ? t(lang, 'commander.report', {
+      doctrine: t(lang, 'commander.' + (state.autoDoctrine || 'balanced')), unit: callsign, order: screen
+    }) : label
+  };
+}
 
 export const FIRST_ECHELON_TYPES = Object.freeze([
   'inf', 'ass', 'par', 'eng', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'hel'
@@ -3355,6 +3407,131 @@ export function computeFpvPostStrikeHoldMs(rawSpeed = 1) {
 }
 
 /**
+ * Visible 3D high-angle ballistic flight duration for 82-mm Mortar (`mor`, `МН-1`, `МН-2`):
+ *   - 1x (default): 640..770 ms (~0.64..0.77 s — full steep parabola from tube mouth over rooftops to target)
+ *   - 2x:           365..430 ms (~22..26 frames at 60 Hz, strictly >= 18 frames)
+ *   - 4x:           325..355 ms (~20..22 frames at 60 Hz, strictly >= 18 frames)
+ *   - 0.5x:         930..1115 ms
+ */
+export function computeMortarStrikeFlightMs(tileDist = 6, rawSpeed = 1) {
+  const dist = Math.max(1, Number(tileDist) || 6);
+  const baseMs = Math.round(Math.max(640, Math.min(770, 625 + dist * 14)));
+  const spd = Number(rawSpeed) || 1;
+  if (spd >= 3.5) {
+    return Math.max(325, Math.round(baseMs * 0.46));
+  }
+  if (spd >= 1.8) {
+    return Math.max(365, Math.round(baseMs * 0.56));
+  }
+  if (spd > 0 && spd < 0.85) {
+    return Math.min(1200, Math.round(baseMs * 1.45));
+  }
+  return baseMs;
+}
+
+/**
+ * Corridor camera framing for 82-mm Mortar (`mor`) indirect strikes so the firing baseplate puff,
+ * the soaring high-angle ballistic parabola over 5-story rooftops, and the contact explosion + `-ОЗ`
+ * toast all stay clearly visible inside the 1920x1080 viewport.
+ */
+export function planMortarCorridorCameraFrame(state, fromX, fromY, toX, toY, opts = {}) {
+  const minDist = Math.max(19.5, Number(opts.minDist) || 21.6);
+  const maxDist = Math.min(32.0, Number(opts.maxDist) || 30.8);
+  const tx = Number(toX);
+  const ty = Number(toY);
+  const shooterVisible = Boolean(
+    Number.isFinite(fromX) &&
+    Number.isFinite(fromY) &&
+    opts.shooterVisible !== false
+  );
+  const sx = shooterVisible ? Number(fromX) : tx;
+  const sy = shooterVisible ? Number(fromY) : ty;
+  const halfDx = Math.abs(tx - sx) * 0.5;
+  const halfDy = Math.abs(ty - sy) * 0.5;
+  const tileDist = Math.hypot(tx - sx, ty - sy);
+  const rawFocusX = sx * 0.40 + tx * 0.60;
+  const rawFocusY = sy * 0.42 + ty * 0.58;
+  const neededDist = Math.max(23.8, halfDy * 2.0 * 3.35 + 4.4, halfDx * 2.0 * 2.95 + 4.2);
+  const dist = Math.max(minDist, Math.min(maxDist, neededDist));
+  const maxOffX = dist * 0.145;
+  const maxOffY = dist * 0.185;
+  const focusGx = Math.max(tx - maxOffX, Math.min(tx + maxOffX, rawFocusX));
+  const focusGy = Math.max(ty - maxOffY, Math.min(ty + maxOffY, rawFocusY));
+  return {
+    focusGx,
+    focusGy,
+    targetGx: tx,
+    targetGy: ty,
+    shooterGx: sx,
+    shooterGy: sy,
+    dist,
+    screenUpBias: 0.028,
+    mortarFlightMs: computeMortarStrikeFlightMs(tileDist, opts.speed),
+    postExplosionHoldMs: computeAutoBattlePostStrikeHoldMs(opts.speed, false)
+  };
+}
+
+/**
+ * Pure cinematic filter for Auto-Battle / Auto-Turn orders:
+ * Returns true ONLY when an order performs a real visible combat/tactical action
+ * (movement to a new cell, swap, attack/fire/grenade/mortar/FPV, smoke screen,
+ * recon/satellite/HQ strike, or healing/resupply).
+ * Returns false for passive turn-ending holds (`defend` / `ОБОРОНА`, 0-tile stay, passive EW toggle).
+ */
+export function isActiveAutoBattleCameraOrder(state, order) {
+  if (!state || !order) return false;
+  const t = order.type;
+  if (
+    t === 'defend' ||
+    t === 'hold' ||
+    t === 'wait' ||
+    t === 'skip' ||
+    t === 'pass' ||
+    t === 'end_turn' ||
+    t === 'entrench'
+  ) {
+    return false;
+  }
+  if (t === 'satellite' || t === 'hq' || t === 'attack' || t === 'fire' || t === 'swap' || t === 'resupply') {
+    return true;
+  }
+  const units = Array.isArray(state.units) ? state.units : [];
+  const u = order.unitId != null ? units.find((x) => x && x.uid === order.unitId) || null : null;
+  if (t === 'move') {
+    const fx = Number.isFinite(order.fromX) ? Math.round(order.fromX) : (u ? u.x : null);
+    const fy = Number.isFinite(order.fromY) ? Math.round(order.fromY) : (u ? u.y : null);
+    const tx = Number.isFinite(order.toX) ? Math.round(order.toX) : fx;
+    const ty = Number.isFinite(order.toY) ? Math.round(order.toY) : fy;
+    if (fx != null && fy != null && tx != null && ty != null && tx === fx && ty === fy) {
+      if (!Array.isArray(order.path) || order.path.length < 2) return false;
+      const last = order.path[order.path.length - 1];
+      if (!last || (Math.round(last.x) === fx && Math.round(last.y) === fy)) return false;
+    }
+    return true;
+  }
+  if (t === 'ability' || t === 'smoke' || t === 'recon' || t === 'medkit' || t === 'heal') {
+    const ab = t === 'ability' ? order.ability : t;
+    return ab === 'smoke' || ab === 'recon' || ab === 'medkit' || ab === 'heal' || ab === 'resupply';
+  }
+  return false;
+}
+
+/**
+ * Calm readable minimum dwell duration on an active SquadCam focus before cutting to a different squad:
+ *   - 0.5x: 1250 ms
+ *   - 1x:    900 ms (>= 0.85 s requirement)
+ *   - 2x:    580 ms (>= 0.55 s requirement, > 0.50 s flash floor)
+ *   - 4x:    520 ms (> 0.50 s flash floor)
+ */
+export function computeAutoBattleSquadCamMinDwellMs(rawSpeed = 1) {
+  const spd = Number(rawSpeed) || 1;
+  if (Math.abs(spd - 0.5) < 0.05) return 1250;
+  if (spd >= 3.5) return 520;
+  if (spd >= 1.8) return 580;
+  return 900;
+}
+
+/**
  * Smooth camera framing plan for `operator -> target` FPV / БПЛА strike corridor
  * so both the cutaway approach arc and terminal dive cell stay inside the central viewport.
  */
@@ -3402,6 +3579,7 @@ export function planFpvCorridorCameraFrame(state, fromX, fromY, toX, toY, opts =
  */
 export function planAutoBattleSquadCamPose(state, order, opts = {}) {
   if (!state || !order) return null;
+  if (!isActiveAutoBattleCameraOrder(state, order)) return null;
   const units = Array.isArray(state.units) ? state.units : [];
   let focusUnit = order.unitId != null
     ? units.find((u) => u && u.alive && u.team === 'player' && u.uid === order.unitId && u.typeId !== 'hq_bunker') || null
@@ -3517,6 +3695,15 @@ export function planAutoBattleSquadCamPose(state, order, opts = {}) {
  */
 export function planEnemyTurnSquadCamObserver(state, act, currentSquadCamUid = null) {
   if (!state || !act) return null;
+  if (
+    act.type === 'defend' ||
+    act.type === 'hold' ||
+    act.type === 'wait' ||
+    act.type === 'ew' ||
+    act.type === 'entrench'
+  ) {
+    return null;
+  }
   const units = Array.isArray(state.units) ? state.units : [];
   const tx = Number.isFinite(act.toX) ? Number(act.toX) : null;
   const ty = Number.isFinite(act.toY) ? Number(act.toY) : null;
@@ -3524,17 +3711,24 @@ export function planEnemyTurnSquadCamObserver(state, act, currentSquadCamUid = n
   const fy = Number.isFinite(act.fromY) ? Number(act.fromY) : null;
 
   // 1. Prefer the directly attacked alive allied squad
-  let ally = null;
-  if (tx != null && ty != null) {
-    ally = units.find(
+  let directlyAttackedAlly = null;
+  if ((act.type === 'fire' || act.type === 'attack' || act.type === 'hq') && tx != null && ty != null) {
+    directlyAttackedAlly = units.find(
       (u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.typeId !== 'hq_bunker' &&
         Math.round(u.x) === Math.round(tx) && Math.round(u.y) === Math.round(ty)
     ) || null;
   }
+  let ally = directlyAttackedAlly;
 
   const curAlly = currentSquadCamUid != null
     ? units.find((u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.uid === currentSquadCamUid && u.typeId !== 'hq_bunker') || null
     : null;
+
+  // Keep SquadCam calmly anchored on the current alive allied squad during non-attack enemy maneuvers
+  // instead of jumping across different allied observers every 0.3s!
+  if (!ally && curAlly) {
+    ally = curAlly;
+  }
 
   const isIndoorTile = (u) => Boolean(state.grid?.[u.y]?.[u.x]?.buildingId);
   const refX = tx ?? fx;
@@ -3606,7 +3800,8 @@ export function planEnemyTurnSquadCamObserver(state, act, currentSquadCamUid = n
   return {
     allyUnitId: ally.uid,
     desiredYaw,
-    enemyVisible
+    enemyVisible,
+    isDirectTargetAlly: Boolean(directlyAttackedAlly)
   };
 }
 
@@ -3622,6 +3817,15 @@ export function planAutoBattleCameraFrame(state, order, opts = {}) {
   const postExplosionHoldMs = computeAutoBattlePostStrikeHoldMs(opts.speed);
   if (!state || !order) {
     return { skipCamera: true, isStrike: false, reason: 'empty', postExplosionHoldMs };
+  }
+  if (!isActiveAutoBattleCameraOrder(state, order)) {
+    return {
+      skipCamera: true,
+      isPassiveOrder: true,
+      isStrike: false,
+      reason: 'passive_defend_hold',
+      postExplosionHoldMs: 0
+    };
   }
   if (order.type === 'satellite') {
     // The full-map order has no cursor. Frame the northern staging area on Bakhmut.
@@ -3671,6 +3875,22 @@ export function planAutoBattleCameraFrame(state, order, opts = {}) {
         isFpvStrike: true,
         reason: 'fpv_corridor',
         ...fpvPlan
+      };
+    }
+    const isMortarOrder = Boolean(u && (u.typeId === 'mor' || u.typeId === 'mortar'));
+    if (isMortarOrder) {
+      const morPlan = planMortarCorridorCameraFrame(state, fromX, fromY, tx, ty, {
+        minDist,
+        maxDist,
+        shooterVisible,
+        speed: opts.speed
+      });
+      return {
+        skipCamera: false,
+        isStrike: true,
+        isMortarStrike: true,
+        reason: 'mortar_corridor',
+        ...morPlan
       };
     }
     const sx = shooterVisible ? fromX : tx;

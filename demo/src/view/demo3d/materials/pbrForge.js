@@ -5,7 +5,7 @@
 // via offscreen Canvas 2D with seamless periodic noise. Zero external CDNs.
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=6377f736fbba';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=6fe11027e5cb';
 
 const TEX_SIZE = 256;
 const TEX_SCALE = TEX_SIZE / 1024;

@@ -808,8 +808,104 @@ export class VfxSystem3D {
   }
 
   /**
-   * Queue an immediate world-space camera-facing ribbon (zero-GC pooled slot!).
+   * Emit short mortar-tube powder gas puffs, <=2 separated micro-puffs behind flying grenade,
+   * and compact 3D6 / RDG-2 ground burst without ANY continuous parabolic ribbon lines (0 GC!).
    */
+  emitSmokeArc(p, age, t, landed) {
+    p.segments = 0;
+    p.puffsEmitted = 0;
+    // 1. Short powder gas pop right at 902B «Туча» mortar tube mouths (t = 0..0.22 s, drift 0.25..0.40 m)
+    if (!p.hand && age >= 0 && age < .22) {
+      const k = age / .22;
+      const ease = 1 - (1 - k) * (1 - k);
+      const fade = 1 - k;
+      const d0 = .04 + .24 * ease;
+      const r0 = .09 + .045 * ease;
+      this.emitFrameBillboard(
+        p.ax + p.dirX * d0, p.ay + .035 * ease, p.az + p.dirZ * d0,
+        r0 * 2, 0, .76, .74, .69, .30 * fade, age * 4.5, false
+      );
+      const d1 = .10 + .28 * ease;
+      const r1 = .105 + .062 * ease;
+      this.emitFrameBillboard(
+        p.ax + p.dirX * d1, p.ay + .065 * ease, p.az + p.dirZ * d1,
+        r1 * 2, 0, .74, .72, .67, .25 * fade, age * 6.2 + 1.3, false
+      );
+      p.puffsEmitted += 2;
+    }
+
+    // 2. In-flight base pyrotechnic dot + max 2 separated micro-puffs (<= 0.28 m behind base, 0 after impact)
+    if (p.flying && p.drawn) {
+      const vx = p.bx - p.ax;
+      const vy = (p.by - p.ay) + 4 * p.apex * (1 - 2 * t);
+      const vz = p.bz - p.az;
+      const vLen = Math.hypot(vx, vy, vz) || 1;
+      const tx = vx / vLen, ty = vy / vLen, tz = vz / vLen;
+
+      const baseOff = p.size * .55;
+      this.emitFrameBillboard(
+        p.x - tx * baseOff, p.y - ty * baseOff, p.z - tz * baseOff,
+        p.hand ? .028 : .036, 2, .86, .52, .16, p.hand ? .38 : .50, age * 10, true
+      );
+
+      if (age > .025) {
+        if (!p.hand) {
+          const b1 = Math.min(.11, age * 1.35);
+          this.emitFrameBillboard(
+            p.x - tx * b1, p.y - ty * b1, p.z - tz * b1,
+            .065 * 2, 0, .76, .74, .70, .12, age * 5 + .7, false
+          );
+          p.puffsEmitted++;
+          const b2 = Math.min(.24, age * 2.4);
+          if (b2 >= .16) {
+            this.emitFrameBillboard(
+              p.x - tx * b2, p.y - ty * b2, p.z - tz * b2,
+              .088 * 2, 0, .74, .72, .68, .08, age * 4 + 2.1, false
+            );
+            p.puffsEmitted++;
+          }
+        } else {
+          const bFuse = Math.min(.15, age * 1.1);
+          this.emitFrameBillboard(
+            p.x - tx * bFuse, p.y - ty * bFuse, p.z - tz * bFuse,
+            .055 * 2, 0, .78, .76, .72, .10, age * 4.5, false
+          );
+          p.puffsEmitted++;
+        }
+      }
+      return;
+    }
+
+    // 3. Compact 3D6 pyrotechnic burst (0.16 s, radius 0.22 -> 0.45 m at height 0.05..0.18 m, R >= B)
+    if (!p.hand && landed >= 0 && landed <= .16) {
+      const k = landed / .16;
+      const ease = 1 - (1 - k) * (1 - k);
+      const rad = .22 + .23 * ease;
+      const fade = 1 - k * .78;
+      this.emitFrameBillboard(
+        p.bx, p.by + .09 + .06 * ease, p.bz,
+        rad * 2, 0, .77, .74, .69, .54 * fade, landed * 8 + 1.1, false
+      );
+      this.emitFrameBillboard(
+        p.bx + p.dirX * .08 * ease, p.by + .11 + .05 * ease, p.bz + p.dirZ * .08 * ease,
+        rad * 1.65, 0, .74, .71, .66, .42 * fade, landed * 6 + 2.7, false
+      );
+      p.puffsEmitted += 2;
+    } else if (p.hand && landed >= 0 && landed < .46) {
+      // RDG-2 dense ground smoke stream transitioning into main smoke zone
+      const fade = 1 - landed / .46;
+      for (let i = 0; i < 3; i++) {
+        const s = (landed * 2.8 + i * .33) % 1;
+        const rad = .11 + s * .15;
+        this.emitFrameBillboard(
+          p.x + .045 * Math.sin(i + age * 5), p.y + .05 + s * .18, p.z + .045 * Math.cos(i),
+          rad * 2, 0, .78, .75, .70, .44 * (1 - s * .55) * fade, i + age * 3.5, false
+        );
+        p.puffsEmitted++;
+      }
+    }
+  }
+
   emitFrameRibbon(x0, y0, z0, x1, y1, z1, width, r, g, b, a, additive = true) {
     if (this._frameRibbonPoolCursor >= MAX_FRAME_RIBBON_SLOTS) return;
     const slot = this._frameRibbonPool[this._frameRibbonPoolCursor++];
@@ -3338,11 +3434,11 @@ export class VfxSystem3D {
 
     // 1. Crisp 58ms incandescent muzzle core + forward axial propellant flame cone
     this._pushParticle({
-      x: mx + dx * 0.08, y: my, z: mz + dz * 0.08,
-      vx: dx * 1.6, vy: dirY * 0.8, vz: dz * 1.6,
+      x: mx, y: my, z: mz,
+      vx: 0, vy: 0, vz: 0,
       drag: 4.2, grav: 0,
       age: 0, life: 0.058,
-      size0: 0.62, size1: 1.28,
+      size0: 0.42, size1: 0.76,
       rot: this._rnd() * 6.28, vrot: 0,
       quad: 2, additive: true, ribbon: false,
       r0: 1.0, g0: 0.94, b0: 0.64,
@@ -3365,6 +3461,18 @@ export class VfxSystem3D {
       });
     }
 
+    // An expanding annulus normal to the bore. Use the existing smoke atlas.
+    for (let i=0;i<9;i++) {
+      const t=i*Math.PI*2/9, c=Math.cos(t), s=Math.sin(t);
+      const rx=px*c-dx*dirY*s, ry=dLen*s, rz=pz*c-dz*dirY*s;
+      this._pushParticle({
+        x:mx+rx*.045,y:my+ry*.045,z:mz+rz*.045,
+        vx:dirX*.9+rx*2.8,vy:dirY*.9+ry*2.8,vz:dirZ*.9+rz*2.8,
+        drag:5,grav:0,age:0,life:.28,size0:.12,size1:.43,
+        rot:t,vrot:1,quad:0,additive:false,ribbon:false,
+        r0:.88,g0:.80,b0:.67,r1:.46,g1:.45,b1:.42,a0:.46,a1:0
+      });
+    }
     // 2. Forward & V-cone powder-gas plume + forward powder sparks
     for (let i = 0; i < 8; i++) {
       const side = (i % 2 === 0 ? 1 : -1) * (0.45 + (i >> 1) * 0.36);
@@ -3567,8 +3675,8 @@ export class VfxSystem3D {
    */
   spawnAutocannon30mmMuzzleAndCasing(mx, my, mz, breechX, breechY, breechZ, dirX, dirY, dirZ, rightX, rightZ, groundY = 0) {
     this._pushParticle({
-      x: mx + dirX * 0.05, y: my, z: mz + dirZ * 0.05,
-      vx: dirX * 1.4, vy: dirY * 0.5, vz: dirZ * 1.4,
+      x: mx, y: my, z: mz,
+      vx: 0, vy: 0, vz: 0,
       drag: 4.6, grav: 0,
       age: 0, life: 0.048,
       size0: 0.28, size1: 0.58,
@@ -3599,11 +3707,11 @@ export class VfxSystem3D {
     const sideSpd = 1.75 + this._rnd() * 0.85;
     const backSpd = 0.20 + this._rnd() * 0.35;
     this._pushParticle({
-      x: breechX + rx * 0.12,
+      x: breechX + rx * 0.25,
       y: breechY + 0.06,
-      z: breechZ + rz * 0.12,
+      z: breechZ + rz * 0.25,
       vx: rx * sideSpd - dirX * backSpd,
-      vy: 2.25 + this._rnd() * 0.75,
+      vy: .75 + this._rnd() * .4,
       vz: rz * sideSpd - dirZ * backSpd,
       drag: 0.42, grav: 9.8, floorY: groundY + 0.03, bounce: 0.32,
       age: 0, life: 0.62 + this._rnd() * 0.22,
@@ -6362,5 +6470,73 @@ export class VfxSystem3D {
 
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+  }
+
+  /**
+   * Silent cold-start GPU & V8 pre-warm for heavy combat VFX (RPG-7 launch/backblast,
+   * 82-mm mortar muzzle/impact shrapnel blast, smoke puffs, and tracer ribbons):
+   * Uploads bufferSubData & executes invisible draw calls across all 4 VBO ring pairs
+   * with colorMask(false) + depthMask(false), then restores pristine initial pool state.
+   */
+  preWarmHeavyVfxBuffers(shaders, textures, camera) {
+    const gl = this.gl;
+    if (!gl || !shaders?.vfx || !textures?.vfxAtlas || !camera?.vpMat) return false;
+    const savedSeed = this._seed;
+    const savedMuzBursts = this._mortarMuzzleBurstsCount;
+    const savedDustTotal = this._totalDustRingsSpawned;
+    const savedSpawns = { ...this._lpLifetimeSpawns };
+    const savedOnLoud = this.onLoudEvent;
+    this.onLoudEvent = null;
+    try {
+      this.spawnMortarMuzzleBurst(0, -999, 0, 0.7, -0.7, 0, 0);
+      this.spawnMortarBaseplateBlast(0, -999, 0, 0.7, -0.7, 0, 0, { skipMuzzle: true });
+      this.spawnMortarFlightSmokePuff(0, -999, 0, 0, 4, -2);
+      this.spawnMortarImpactBlast(0, -999, 0, { skipScorch: true });
+      this.spawnRpgLaunchLowPoly?.(0, -999, 0, 0, -999, 0.4, 0, 0, -1, -999);
+      this.spawnPenetrationSparks?.(0, -999, 0, 0, -1, true);
+      this.emitFrameRibbon(0, -999, 0, 0, -998, -1, 0.08, 0.9, 0.85, 0.75, 0.5, false);
+      this.emitFrameRibbon(0, -999, 0, 0, -998, -1, 0.06, 1.0, 0.8, 0.3, 0.8, true);
+      this.emitFrameBillboard(0, -999, 0, 0.3, 2, 1.0, 0.9, 0.5, 0.8, 0, true);
+
+      gl.colorMask(false, false, false, false);
+      gl.depthMask(false);
+      // Cycle all 4 VBO ring slots so D3D11 dynamic staging buffers & both blend passes are 100% warm
+      for (let ri = 0; ri < 4; ri++) {
+        this.updateAndRender(0.001, 0.01, camera, shaders, textures, null, null, 0);
+        if (ri < 3) {
+          this.emitFrameRibbon(0, -999, 0, 0, -998, -1, 0.06, 0.9, 0.85, 0.75, 0.5, false);
+          this.emitFrameBillboard(0, -999, 0, 0.25, 1, 1.0, 0.85, 0.45, 0.8, 0, true);
+        }
+      }
+    } finally {
+      gl.colorMask(true, true, true, true);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      this.onLoudEvent = savedOnLoud;
+      this._particles.length = 0;
+      this._frameRibbons.length = 0;
+      this._frameRibbonPoolCursor = 0;
+      for (let i = 0; i < this._lpSparks.length; i++) this._lpSparks[i].active = false;
+      for (let i = 0; i < this._lpSmokePuffs.length; i++) this._lpSmokePuffs[i].active = false;
+      for (let i = 0; i < this._lpRibbons.length; i++) this._lpRibbons[i].active = false;
+      for (let i = 0; i < this._groundDustRings.length; i++) this._groundDustRings[i].active = false;
+      for (let i = 0; i < this._concreteChips.length; i++) this._concreteChips[i].active = false;
+      this._lpSparkCursor = 0;
+      this._lpSparkActiveCount = 0;
+      this._lpSmokeCursor = 0;
+      this._lpSmokeActiveCount = 0;
+      this._lpRibbonCursor = 0;
+      this._lpRibbonActiveCount = 0;
+      this._groundDustRingCursor = 0;
+      this._activeDustRingsCount = 0;
+      this._concreteChipCursor = 0;
+      this._seed = savedSeed;
+      this._mortarMuzzleBurstsCount = savedMuzBursts;
+      this._totalDustRingsSpawned = savedDustTotal;
+      this._lpLifetimeSpawns.sparks = savedSpawns.sparks;
+      this._lpLifetimeSpawns.puffs = savedSpawns.puffs;
+      this._lpLifetimeSpawns.ribbons = savedSpawns.ribbons;
+    }
+    return true;
   }
 }

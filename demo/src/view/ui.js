@@ -1,15 +1,15 @@
-import { bakhmutCrosswalks, isBakhmutBattleShell } from './engine3d/terrain3dMeshes.js?v=6377f736fbba';
+import { bakhmutCrosswalks, isBakhmutBattleShell } from './engine3d/terrain3dMeshes.js?v=6fe11027e5cb';
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=6377f736fbba';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=6377f736fbba';
-import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=6377f736fbba';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=6377f736fbba';
-import { titleDiorama3d } from './titleDiorama3d.js?v=6377f736fbba';
-import { titleMenuFx } from './titleMenuFx.js?v=6377f736fbba';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=6377f736fbba';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=6fe11027e5cb';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=6fe11027e5cb';
+import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=6fe11027e5cb';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=6fe11027e5cb';
+import { titleDiorama3d } from './titleDiorama3d.js?v=6fe11027e5cb';
+import { titleMenuFx } from './titleMenuFx.js?v=6fe11027e5cb';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=6fe11027e5cb';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -25,13 +25,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=6377f736fbba';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=6377f736fbba';
+} from '../ui/tacticalDirector.js?v=6fe11027e5cb';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=6fe11027e5cb';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=6377f736fbba';
+} from '../ui/battleBriefingGuide.js?v=6fe11027e5cb';
 import {
   damageTracker,
   getSectorCatalog,
@@ -39,7 +39,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=6377f736fbba';
+} from './damageModel.js?v=6fe11027e5cb';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -75,7 +75,7 @@ import {
   getUnitType, getAvailableCombatAp, getAvailableMoveAp,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=6377f736fbba';
+} from '../core/config.js?v=6fe11027e5cb';
 import {
   createInitialState,
   isInBounds,
@@ -85,13 +85,13 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=6377f736fbba';
-import { UnitManager } from '../core/units.js?v=6377f736fbba';
-import { visibleToPlayer } from './visibility.js?v=6377f736fbba';
-import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=6377f736fbba';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=6377f736fbba';
-import { getWeaponActionApCost, canUnitUseWeaponSlot, radioLinkBlocked } from '../ui/tacticalDirector.js?v=6377f736fbba';
-import { drawUnitThumbnail } from './renderer.js?v=6377f736fbba';
+} from '../core/state.js?v=6fe11027e5cb';
+import { UnitManager } from '../core/units.js?v=6fe11027e5cb';
+import { visibleToPlayer } from './visibility.js?v=6fe11027e5cb';
+import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=6fe11027e5cb';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=6fe11027e5cb';
+import { getWeaponActionApCost, canUnitUseWeaponSlot, radioLinkBlocked } from '../ui/tacticalDirector.js?v=6fe11027e5cb';
+import { drawUnitThumbnail } from './renderer.js?v=6fe11027e5cb';
 
 function formatMoveCombat(lang, unit) {
   return t(lang, 'hud6a.move_combat', {
@@ -208,11 +208,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=6377f736fbba';
+} from './glossary.js?v=6fe11027e5cb';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=6377f736fbba';
+} from './metaProgression.js?v=6fe11027e5cb';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -1352,7 +1352,7 @@ export class UIManager {
     // Stage the secondary WebGL context during deployment. The adapter
     // schedules its renderer, diorama and shaders in separate idle slices.
     if (scenarioId==='bakhmut' && !this._pipWarmup && this._lastUiState?.pipEnabled!==false) {
-      this._pipWarmup=import('./demo3d/demo3dPipAdapter.js?v=6377f736fbba')
+      this._pipWarmup=import('./demo3d/demo3dPipAdapter.js?v=6fe11027e5cb')
         .then(mod=>mod.preloadDemo3dPip())
         .catch(()=>{ this._pipWarmup=null; });
     }
@@ -3350,7 +3350,24 @@ export class UIManager {
     return state.timeOfDay || 'day';
   }
 
+  showSmokeStatus(state, uiState, text) {
+    clearTimeout(this._smokeStatusTimer);
+    this._smokeStatusState = state;
+    this._smokeStatus = text;
+    this.updateHud(state, uiState);
+    this._smokeStatusTimer = setTimeout(() => {
+      this._smokeStatus = '';
+      if (this._smokeStatusState === state) this.updateHud(state, uiState);
+      this._smokeStatusState = null;
+    }, 1600);
+  }
+
   updateHud(state, uiState = {}) {
+    if (this._smokeStatusState !== state || state.over) {
+      clearTimeout(this._smokeStatusTimer);
+      this._smokeStatusState = null;
+      this._smokeStatus = '';
+    }
     if (!state) return;
     this.lastState = state;
     this.lastUiState = uiState;
@@ -3744,11 +3761,11 @@ export class UIManager {
       abPill.classList.toggle('hidden', !abActive || isHud6aMode);
       abPill.classList.toggle('is-paused', Boolean(uiState.autoBattlePaused));
       if (abActive) {
-        const actionTxt = uiState.autoBattlePaused
+        const actionTxt = this._smokeStatus || (uiState.autoBattlePaused
           ? t(lang, 'autobattle.status_paused')
           : state.activeTeam !== 'player' || uiState.aiRunning
             ? t(lang, 'autobattle.status_enemy_turn')
-            : (uiState.autoBattleStatus || t(lang, 'autobattle.status_thinking'));
+            : (uiState.autoBattleStatus || t(lang, 'autobattle.status_thinking')));
         const stEl = this._el('ab-hud-status');
         if (stEl) {
           stEl.textContent = t(lang, 'autobattle.hud_header', {
@@ -4668,9 +4685,9 @@ export class UIManager {
           bctx.fillStyle = isBakhmut ? 'rgba(19,14,10,.74)' : 'rgba(5,7,7,.66)';
           bctx.fillRect(rx + 2.2, ry + 2.2, rw, rh);
           const eastWing = isBakhmut && wx1>36;
-          bctx.fillStyle = eastWing ? '#665541' : isBakhmut ? '#4B4034' : '#31302D';
+          bctx.fillStyle = eastWing ? '#4D4031' : isBakhmut ? '#4B4034' : '#31302D';
           bctx.fillRect(rx, ry, rw, rh);
-          bctx.strokeStyle = eastWing ? '#A88E6D' : isBakhmut ? '#8D7659' : '#42403C';
+          bctx.strokeStyle = eastWing ? '#8A7354' : isBakhmut ? '#8D7659' : '#42403C';
           bctx.lineWidth = 0.85;
           bctx.strokeRect(rx + 0.4, ry + 0.4, Math.max(1, rw - 0.8), Math.max(1, rh - 0.8));
           for (let sy = ry + 1.5; sy < ry + rh - 1.8; sy += 3.2) {
@@ -4755,16 +4772,17 @@ export class UIManager {
           const b = roofBlocks[bi];
           const rx = wxToX(b.wx0), ry = wzToY(b.wz0);
           const rw = Math.max(3, wxToX(b.wx1) - rx), rh = Math.max(3, wzToY(b.wz1) - ry);
+          const east = isBakhmut && b.wx0>=36;
           const roof=bctx.createLinearGradient(rx,ry,rx+rw,ry+rh);
-          roof.addColorStop(0,isBakhmut ? (b.muted ? '#685B4A' : '#80705B') : (b.muted ? '#595C55' : '#6B6E65'));
-          roof.addColorStop(1,isBakhmut ? (b.muted ? '#483F35' : '#5D5144') : (b.muted ? '#40433D' : '#565952'));
+          roof.addColorStop(0,east ? '#6D5A43' : isBakhmut ? (b.muted ? '#685B4A' : '#80705B') : (b.muted ? '#595C55' : '#6B6E65'));
+          roof.addColorStop(1,east ? '#493D30' : isBakhmut ? (b.muted ? '#483F35' : '#5D5144') : (b.muted ? '#40433D' : '#565952'));
           bctx.fillStyle=roof;
           bctx.fillRect(rx,ry,rw,rh);
           for (let y=ry+3; y<ry+rh-1; y+=4) {
             line(rx+1,y,rx+rw-1,y,.6,'rgba(23,23,20,.42)');
             line(rx+1,y+.7,rx+rw-1,y+.7,.5,'rgba(225,221,200,.27)');
           }
-          bctx.strokeStyle=isBakhmut ? (b.muted ? '#857156' : '#AB9573') : (b.muted ? '#696C63' : '#989B8D');
+          bctx.strokeStyle=east ? '#917654' : isBakhmut ? (b.muted ? '#857156' : '#AB9573') : (b.muted ? '#696C63' : '#989B8D');
           bctx.lineWidth = 0.95;
           bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
 
@@ -6501,8 +6519,9 @@ export class UIManager {
         dCutBtn.classList.toggle('is-active', cutOn);
         dCutBtn.setAttribute('aria-pressed', cutOn ? 'true' : 'false');
         dCutBtn.setAttribute('title', t(lang, 'hud6a.cutaway_tip'));
+        dCutBtn.setAttribute('aria-label', t(lang, 'hud6a.cutaway_lbl'));
         const dCutLbl = this._el('hud6a-dock-cutaway-lbl');
-        if (dCutLbl) dCutLbl.textContent = t(lang, 'hud6a.mini_cutaway');
+        if (dCutLbl) dCutLbl.textContent = t(lang, 'hud6a.cutaway_lbl');
       }
       const dImmBtn = this._el('hud6a-cam-mode-btn') || this._el('hud6a-dock-immersion');
       dImmBtn?.classList.toggle('hidden', !showCamDock);
@@ -6773,7 +6792,12 @@ export class UIManager {
           const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isDeadCard ? ' is-dead-slot' : ''}${deadStatusKey === 'expended' ? ' is-expended-fpv' : ''}${deadStatusKey === 'shot_down' || deadStatusKey === 'lost' ? ' is-lost-unit' : ''}${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isExhaustedCard ? ' is-exhausted' : ''}${isTurnDoneCard ? ' is-turn-done' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}${isResupplyFullMuted ? ' is-resupply-full' : ''}${isAssaultClassCard ? ' is-assault-class' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
-          const resources = ammoSt.jammed ? ammoSt.label : formatMoveCombat(lang, u);
+          const maxMoveSegs = Math.max(1, Math.round(u.maxMoveAp || def?.maxMoveAp || u.maxAp || def?.ap || 3));
+          const availMoveSegs = (isDeadCard || isZeroAp || isTurnDoneCard || isOutOfBatCard)
+            ? 0
+            : Math.max(0, Math.min(maxMoveSegs, Math.round(getAvailableMoveAp(u))));
+          const apLabelText = t(lang, 'hud6a.move_combat', { move: availMoveSegs, max: maxMoveSegs });
+          const resources = ammoSt.jammed ? ammoSt.label : apLabelText;
           const wantPressed = isSel ? 'true' : 'false';
           const hpUnitLbl = t(lang, (def?.chassis === 'tracked' || def?.chassis === 'wheeled') ? 'hud6a.armor_unit' : 'hud6a.hp_unit');
           const wantTitle = isDeadCard
@@ -6791,20 +6815,15 @@ export class UIManager {
           const section = tid => ['tnk','apc','ifv'].includes(tid) ? 'armor' :
             ['mor','mrl'].includes(tid) ? 'mortars' : stripClassRank(tid) >= 8 ? 'air' : 'foot';
           const header = section(u.typeId);
-          const wantHpWidth = `${effHpPct}%`;
+          const hpRatioExact = isDeadCard ? 0 : Math.max(0, Math.min(1, cHp / mHp));
+          const wantHpWidth = `${+(hpRatioExact * 100).toFixed(1)}%`;
 
           let rec = this._hud6aCardByUid.get(u.uid);
-          if (!rec || !rec.bpImgEl || !rec.ammoBadgeEl || !rec.deadStampEl) {
+          if (!rec || !rec.bpImgEl || !rec.teleBoxEl || !rec.apSegsEl || !rec.ammoBadgeEl || !rec.deadStampEl) {
             const freshBtn = document.createElement('button');
             freshBtn.type = 'button';
-            const plaqueEl = document.createElement('span');
-            plaqueEl.className = 'hud6a-sq-plaque';
-            plaqueEl.setAttribute('aria-hidden', 'true');
-            const topEl = document.createElement('span');
-            topEl.className = 'hud6a-bp-top';
-            const csEl = document.createElement('span');
-            csEl.className = 'hud6a-bp-cs';
-            topEl.appendChild(csEl);
+
+            // Left square thumbnail slot (~38x38px, matte dark graphite #14191F)
             const bpArtEl = document.createElement('span');
             bpArtEl.className = 'hud6a-bp-art';
             bpArtEl.setAttribute('aria-hidden', 'true');
@@ -6814,28 +6833,71 @@ export class UIManager {
             bpImgEl.draggable = false;
             bpImgEl.decoding = 'async';
             bpArtEl.appendChild(bpImgEl);
-            const ammoBadgeEl = document.createElement('span');
-            ammoBadgeEl.className = 'hud6a-sq-ammo-badge hidden';
-            ammoBadgeEl.setAttribute('aria-hidden', 'true');
-            const deadStampEl = document.createElement('span');
-            deadStampEl.className = 'hud6a-sq-dead-stamp hidden';
-            deadStampEl.setAttribute('aria-hidden', 'true');
+
+            // Right telemetry instrument block (no duplicate callsign text!)
+            const teleBoxEl = document.createElement('span');
+            teleBoxEl.className = 'hud6a-tele-box';
+            teleBoxEl.setAttribute('aria-hidden', 'true');
+
+            const apRowEl = document.createElement('span');
+            apRowEl.className = 'hud6a-ap-row';
+            const sparkWrapEl = document.createElement('span');
+            sparkWrapEl.className = 'hud6a-ap-spark-wrap';
+            sparkWrapEl.innerHTML =
+              '<svg class="hud6a-ap-spark" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true">' +
+                '<path d="M5 0.4 L6.35 3.65 L9.6 5 L6.35 6.35 L5 9.6 L3.65 6.35 L0.4 5 L3.65 3.65 Z" fill="#DDA155"/>' +
+              '</svg>';
+            const plaqueEl = document.createElement('span');
+            plaqueEl.className = 'hud6a-sq-plaque hud6a-ap-txt';
+            plaqueEl.setAttribute('aria-hidden', 'true');
+            apRowEl.appendChild(sparkWrapEl);
+            apRowEl.appendChild(plaqueEl);
+
+            // Discrete chamfered AP segments row (Y = maxMoveSegs)
+            const apSegsEl = document.createElement('span');
+            apSegsEl.className = 'hud6a-ap-segs';
+
+            // Thin 2px bottom inner HP line
             const hpTrackEl = document.createElement('span');
             hpTrackEl.className = 'hud6a-bp-hp';
             hpTrackEl.setAttribute('aria-hidden', 'true');
             const hpFillEl = document.createElement('span');
             hpFillEl.className = 'hud6a-bp-hp-fill';
             hpTrackEl.appendChild(hpFillEl);
-            freshBtn.appendChild(plaqueEl);
-            freshBtn.appendChild(topEl);
+
+            const ammoBadgeEl = document.createElement('span');
+            ammoBadgeEl.className = 'hud6a-sq-ammo-badge hidden';
+            ammoBadgeEl.setAttribute('aria-hidden', 'true');
+            const deadStampEl = document.createElement('span');
+            deadStampEl.className = 'hud6a-sq-dead-stamp hidden';
+            deadStampEl.setAttribute('aria-hidden', 'true');
+
+            teleBoxEl.appendChild(apRowEl);
+            teleBoxEl.appendChild(apSegsEl);
+            teleBoxEl.appendChild(hpTrackEl);
             freshBtn.appendChild(bpArtEl);
+            freshBtn.appendChild(teleBoxEl);
             freshBtn.appendChild(ammoBadgeEl);
             freshBtn.appendChild(deadStampEl);
-            freshBtn.appendChild(hpTrackEl);
-            rec = { btn: freshBtn, plaqueEl, csEl, bpArtEl, bpImgEl, ammoBadgeEl, deadStampEl, hpFillEl, lastBpKey: '' };
+            rec = {
+              btn: freshBtn,
+              plaqueEl,
+              bpArtEl,
+              bpImgEl,
+              teleBoxEl,
+              apRowEl,
+              apSegsEl,
+              segNodes: [],
+              lastMaxSegs: -1,
+              lastFilledSegs: -1,
+              ammoBadgeEl,
+              deadStampEl,
+              hpFillEl,
+              lastBpKey: ''
+            };
             this._hud6aCardByUid.set(u.uid, rec);
           }
-          const { btn, plaqueEl, csEl, bpImgEl, ammoBadgeEl, deadStampEl, hpFillEl } = rec;
+          const { btn, plaqueEl, bpImgEl, apSegsEl, ammoBadgeEl, deadStampEl, hpFillEl } = rec;
           if (stripWrap.children[i] !== btn) {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
@@ -6848,12 +6910,34 @@ export class UIManager {
           }
           const wantPlaqueTxt = isDeadCard ? deadStampTxt : resources;
           if (plaqueEl.textContent !== wantPlaqueTxt) plaqueEl.textContent = wantPlaqueTxt;
+          if (rec.lastMaxSegs !== maxMoveSegs) {
+            rec.lastMaxSegs = maxMoveSegs;
+            rec.lastFilledSegs = -1;
+            rec.segNodes.length = 0;
+            apSegsEl.textContent = '';
+            for (let si = 0; si < maxMoveSegs; si++) {
+              const segEl = document.createElement('span');
+              segEl.className = 'hud6a-ap-seg';
+              apSegsEl.appendChild(segEl);
+              rec.segNodes.push(segEl);
+            }
+          }
+          if (rec.lastFilledSegs !== availMoveSegs) {
+            rec.lastFilledSegs = availMoveSegs;
+            for (let si = 0; si < rec.segNodes.length; si++) {
+              const wantSegCls = si < availMoveSegs ? 'hud6a-ap-seg is-filled' : 'hud6a-ap-seg';
+              if (rec.segNodes[si].className !== wantSegCls) {
+                rec.segNodes[si].className = wantSegCls;
+              }
+            }
+          }
           if (btn.id !== wantId) btn.id = wantId;
           if (btn.className !== wantCls) btn.className = wantCls;
           if (btn.dataset.uid !== wantUid) btn.dataset.uid = wantUid;
+          if (btn.dataset.unitId !== wantUid) btn.dataset.unitId = wantUid;
           if (btn.dataset.deadStatus !== deadStatusKey) btn.dataset.deadStatus = deadStatusKey;
-          if (btn.dataset.ap !== wantAp) btn.dataset.ap = wantAp;
-          if (btn.dataset.maxAp !== String(mAp)) btn.dataset.maxAp = String(mAp);
+          if (btn.dataset.ap !== String(availMoveSegs)) btn.dataset.ap = String(availMoveSegs);
+          if (btn.dataset.maxAp !== String(maxMoveSegs)) btn.dataset.maxAp = String(maxMoveSegs);
           if (btn.dataset.role !== shortRole) btn.dataset.role = shortRole;
           if (btn.dataset.callsign !== callsignText) btn.dataset.callsign = callsignText;
           if (btn.dataset.bpKind !== wantBpKind) btn.dataset.bpKind = wantBpKind;
@@ -6863,9 +6947,6 @@ export class UIManager {
           if (btn.getAttribute('aria-label') !== wantPlaque) btn.setAttribute('aria-label', wantPlaque);
           if (btn.getAttribute('title') !== wantTitle) btn.setAttribute('title', wantTitle);
           if (plaqueEl.getAttribute('data-role') !== wantPlaque) plaqueEl.setAttribute('data-role', wantPlaque);
-          const rank = uiState.unitVeterancy?.get(u.uid)?.rank || 0;
-          const cardLabel = !isDeadCard && rank ? callsignText+' '+ '★'.repeat(rank) : callsignText;
-          if (csEl.textContent !== cardLabel) csEl.textContent = cardLabel;
           const wantAmmoCls = ammoSt.spent && !ammoSt.jammed
             ? `hud6a-sq-ammo-badge${ammoSt.empty ? ' is-empty' : ' is-spent'}`
             : 'hud6a-sq-ammo-badge hidden';
@@ -6883,7 +6964,7 @@ export class UIManager {
             bpImgEl.src = variants ? './assets/hud/portrait_' + wantBpKey + '.webp' : getRosterBlueprintSpriteUrl(u.typeId, csIdx1 || 1);
           }
           if (hpFillEl.style.width !== wantHpWidth) hpFillEl.style.width = wantHpWidth;
-          const wantHpCls = `hud6a-bp-hp-fill${hpPct <= 35 ? ' is-crit' : (hpPct < 75 ? ' is-mid' : '')}`;
+          const wantHpCls = `hud6a-bp-hp-fill${hpRatioExact < 0.25 ? ' is-crit' : (hpRatioExact <= 0.50 ? ' is-mid' : '')}`;
           if (hpFillEl.className !== wantHpCls) hpFillEl.className = wantHpCls;
         }
         while (stripWrap.children.length > shown.length) {
@@ -7459,7 +7540,7 @@ export class UIManager {
       const abOn = Boolean((uiState?.autoBattleActive || uiState?.isSpectatorAutoBattle) && !state.over);
       const abUrban = uiState?.autobattleMode === 'urban';
       const abBarDisabled = Boolean(state.over);
-      const abBarSig = `${state.autoDoctrine}|${uiState.autoBattleSpeed}|${uiState.autoSingleTurn}|${uiState.autoBattleStatus}|${lang}|${abOn}|${abUrban}|${abBarDisabled}|${state.turn}|${isAiTurnLocked}`;
+      const abBarSig = `${this._smokeStatus}|${state.autoDoctrine}|${uiState.autoBattleSpeed}|${uiState.autoSingleTurn}|${uiState.autoBattleStatus}|${lang}|${abOn}|${abUrban}|${abBarDisabled}|${state.turn}|${isAiTurnLocked}`;
       if (abBarSig !== this._lastHud6aAiBarSig) {
         this._lastHud6aAiBarSig = abBarSig;
         const autoTurn = this._el('hud6a-auto-turn');
@@ -7476,8 +7557,8 @@ export class UIManager {
           doctrine.title = t(lang,'commander.doctrine_tip');
           tempo.textContent = `${uiState.autoBattleSpeed || 1}×`;
           tempo.title = t(lang,'commander.tempo_tip');
-          report.hidden = !abOn;
-          report.textContent = abOn && !isAiTurnLocked ? uiState.autoBattleStatus : '';
+          report.hidden = !abOn && !this._smokeStatus;
+          report.textContent = this._smokeStatus || (abOn && !isAiTurnLocked ? uiState.autoBattleStatus : '');
         }
         const effMaxTurns = vcMaxTurns ?? getScenarioMaxTurns(state);
         const turnStatus = this._el('hud6a-turn-status');
