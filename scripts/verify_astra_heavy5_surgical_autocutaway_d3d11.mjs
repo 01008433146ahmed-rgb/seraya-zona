@@ -259,7 +259,9 @@ async function run(browser, port) {
   audit.squad=await sample();
   await shot(3);
   console.log('[squad]',audit.squad.cuts);
-  validate(audit.squad,[a.central[1]]);
+  // Step 7/10: SquadCam facing north from (8, 7) places camera.eyePos inside block (8, 8) (a.central[4]),
+  // so both target block a.central[1] and lens-enclosing block a.central[4] slice cleanly while the other 4 blocks stay uncut.
+  validate(audit.squad,[a.central[1],a.central[4]].sort((x,y)=>x-y));
   const garrison=audit.squad.contacts.find(c=>c.uid===25);
   assert.ok(garrison.soldiers===4 && garrison.floor===.32 && Math.abs(garrison.base-.345)<1e-4);
   light.push(await page.evaluate(()=>luma()));
@@ -297,7 +299,11 @@ async function run(browser, port) {
     await frames(70);
     const recovered=ids();
     const {damageStage,currentHeight,fullHeight}=R.getBuildingCutRec(12,6);
-    return {enter,direct,splash,recovered,damageStage,currentHeight,fullHeight,exit:await march(7)};
+    const exit=await march(7);
+    pick(11);
+    await frames(12);
+    const unselectedAfterExit=ids();
+    return {enter,direct,splash,recovered,damageStage,currentHeight,fullHeight,exit,unselectedAfterExit};
   });
   const m=audit.maneuver, shooter=a.central[4];
   for(const step of [m.enter,m.exit]){
@@ -309,7 +315,8 @@ async function run(browser, port) {
   assert.deepEqual(m.splash,m.direct);
   assert.deepEqual(m.recovered,[shooter]);
   assert.ok(m.damageStage>0 && m.currentHeight===m.fullHeight);
-  assert.deepEqual(m.exit.after,[]);
+  assert.deepEqual(m.exit.after,[shooter]);
+  assert.deepEqual(m.unselectedAfterExit,[]);
   audit.intermediateCorridorCutBuildingsCount=Math.max(...audit.flights.map(f=>f.intermediateCorridorCutBuildingsCount));
   audit.meanSceneLuma=Math.max(...light);
   assert.ok(audit.meanSceneLuma<92 && audit.p95FrameMs<=16.8);

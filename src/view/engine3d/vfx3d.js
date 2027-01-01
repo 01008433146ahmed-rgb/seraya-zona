@@ -6471,4 +6471,72 @@ export class VfxSystem3D {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
   }
+
+  /**
+   * Silent cold-start GPU & V8 pre-warm for heavy combat VFX (RPG-7 launch/backblast,
+   * 82-mm mortar muzzle/impact shrapnel blast, smoke puffs, and tracer ribbons):
+   * Uploads bufferSubData & executes invisible draw calls across all 4 VBO ring pairs
+   * with colorMask(false) + depthMask(false), then restores pristine initial pool state.
+   */
+  preWarmHeavyVfxBuffers(shaders, textures, camera) {
+    const gl = this.gl;
+    if (!gl || !shaders?.vfx || !textures?.vfxAtlas || !camera?.vpMat) return false;
+    const savedSeed = this._seed;
+    const savedMuzBursts = this._mortarMuzzleBurstsCount;
+    const savedDustTotal = this._totalDustRingsSpawned;
+    const savedSpawns = { ...this._lpLifetimeSpawns };
+    const savedOnLoud = this.onLoudEvent;
+    this.onLoudEvent = null;
+    try {
+      this.spawnMortarMuzzleBurst(0, -999, 0, 0.7, -0.7, 0, 0);
+      this.spawnMortarBaseplateBlast(0, -999, 0, 0.7, -0.7, 0, 0, { skipMuzzle: true });
+      this.spawnMortarFlightSmokePuff(0, -999, 0, 0, 4, -2);
+      this.spawnMortarImpactBlast(0, -999, 0, { skipScorch: true });
+      this.spawnRpgLaunchLowPoly?.(0, -999, 0, 0, -999, 0.4, 0, 0, -1, -999);
+      this.spawnPenetrationSparks?.(0, -999, 0, 0, -1, true);
+      this.emitFrameRibbon(0, -999, 0, 0, -998, -1, 0.08, 0.9, 0.85, 0.75, 0.5, false);
+      this.emitFrameRibbon(0, -999, 0, 0, -998, -1, 0.06, 1.0, 0.8, 0.3, 0.8, true);
+      this.emitFrameBillboard(0, -999, 0, 0.3, 2, 1.0, 0.9, 0.5, 0.8, 0, true);
+
+      gl.colorMask(false, false, false, false);
+      gl.depthMask(false);
+      // Cycle all 4 VBO ring slots so D3D11 dynamic staging buffers & both blend passes are 100% warm
+      for (let ri = 0; ri < 4; ri++) {
+        this.updateAndRender(0.001, 0.01, camera, shaders, textures, null, null, 0);
+        if (ri < 3) {
+          this.emitFrameRibbon(0, -999, 0, 0, -998, -1, 0.06, 0.9, 0.85, 0.75, 0.5, false);
+          this.emitFrameBillboard(0, -999, 0, 0.25, 1, 1.0, 0.85, 0.45, 0.8, 0, true);
+        }
+      }
+    } finally {
+      gl.colorMask(true, true, true, true);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      this.onLoudEvent = savedOnLoud;
+      this._particles.length = 0;
+      this._frameRibbons.length = 0;
+      this._frameRibbonPoolCursor = 0;
+      for (let i = 0; i < this._lpSparks.length; i++) this._lpSparks[i].active = false;
+      for (let i = 0; i < this._lpSmokePuffs.length; i++) this._lpSmokePuffs[i].active = false;
+      for (let i = 0; i < this._lpRibbons.length; i++) this._lpRibbons[i].active = false;
+      for (let i = 0; i < this._groundDustRings.length; i++) this._groundDustRings[i].active = false;
+      for (let i = 0; i < this._concreteChips.length; i++) this._concreteChips[i].active = false;
+      this._lpSparkCursor = 0;
+      this._lpSparkActiveCount = 0;
+      this._lpSmokeCursor = 0;
+      this._lpSmokeActiveCount = 0;
+      this._lpRibbonCursor = 0;
+      this._lpRibbonActiveCount = 0;
+      this._groundDustRingCursor = 0;
+      this._activeDustRingsCount = 0;
+      this._concreteChipCursor = 0;
+      this._seed = savedSeed;
+      this._mortarMuzzleBurstsCount = savedMuzBursts;
+      this._totalDustRingsSpawned = savedDustTotal;
+      this._lpLifetimeSpawns.sparks = savedSpawns.sparks;
+      this._lpLifetimeSpawns.puffs = savedSpawns.puffs;
+      this._lpLifetimeSpawns.ribbons = savedSpawns.ribbons;
+    }
+    return true;
+  }
 }

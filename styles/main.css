@@ -22940,3 +22940,350 @@ button, select {
     bottom: 140px;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   HUD Redesign — Node A (Two-Part Instrument Roster Cards without Callsigns)
+   & Node B (Variant 4 Frameless Callsign + Slanted Wing-Plate Overhead Markers)
+   ═══════════════════════════════════════════════════════════════════════ */
+
+#hud-6a #hud6a-squad-strip {
+  position: absolute;
+  left: 8px;
+  top: 67px;
+  bottom: 14px;
+  width: 166px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: 42;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile {
+  position: relative;
+  display: flex !important;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 4px;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: 40px;
+  width: 100%;
+  margin: 0;
+  padding: 0 !important;
+  border: 0 !important;
+  outline: none !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  overflow: visible;
+  cursor: pointer;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+#hud-6a #hud6a-squad-strip button:is(:hover, .is-selected),
+#hud-6a #hud6a-squad-strip button:is(.is-dead-slot, .is-exhausted, .is-zero-ap, .is-turn-done):not(:hover, .is-selected) {
+  background: transparent !important;
+  opacity: 1 !important;
+}
+
+#hud-6a #hud6a-squad-strip button::after,
+#hud-6a #hud6a-squad-strip button:hover::after,
+#hud-6a #hud6a-squad-strip button.is-selected::after {
+  content: none !important;
+  display: none !important;
+  background: none !important;
+}
+
+/* Section headers (ПЕХОТА, БРОНЯ, МИНОМЁТЫ, БПЛА / РЭБ) — dark graphite plaque */
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile[data-section] {
+  margin-top: 23px;
+}
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile[data-section]:first-child {
+  margin-top: 0;
+}
+#hud-6a #hud6a-squad-strip button[data-section]::before {
+  content: attr(data-section) !important;
+  position: absolute !important;
+  inset: -20px 0 auto 0 !important;
+  height: 17px !important;
+  width: auto !important;
+  box-sizing: border-box;
+  padding: 0 6px !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: flex-start;
+  background: #12161B !important;
+  border: 0 !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  font-family: 'Bahnschrift', 'DIN Condensed', 'Roboto Condensed', 'Segoe UI Semibold', sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  line-height: 1 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase;
+  color: #C6CFD7 !important;
+  text-shadow: none !important;
+  pointer-events: none;
+}
+
+/* Left square thumbnail slot (~38x38px, matte dark graphite #14191F) */
+#hud-6a #hud6a-squad-strip .hud6a-bp-art {
+  position: relative !important;
+  inset: auto !important;
+  flex: 0 0 38px;
+  width: 38px !important;
+  height: 100% !important;
+  box-sizing: border-box;
+  padding: 2px;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  background: #14191F !important;
+  border: 1px solid rgba(182, 196, 210, 0.18) !important;
+  overflow: hidden;
+  pointer-events: none;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+}
+#hud-6a #hud6a-squad-strip .hud6a-bp-img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  filter: none !important;
+  opacity: 1 !important;
+}
+
+/* Right telemetry instrument block */
+#hud-6a #hud6a-squad-strip .hud6a-tele-box {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 4px 7px 6px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  background: linear-gradient(180deg, #1B2128 0%, #12171C 100%);
+  border: 1px solid rgba(182, 196, 210, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  pointer-events: none;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+}
+
+/* Action Points row (✦ ХОД X/Y) */
+#hud-6a #hud6a-squad-strip .hud6a-ap-row {
+  display: flex;
+  align-items: center;
+  gap: 4.5px;
+  min-width: 0;
+  transition: opacity 160ms ease-out;
+}
+#hud-6a #hud6a-squad-strip .hud6a-ap-spark-wrap {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+}
+#hud-6a #hud6a-squad-strip .hud6a-ap-spark {
+  display: block;
+  width: 8.5px;
+  height: 8.5px;
+}
+#hud-6a #hud6a-squad-strip .hud6a-sq-plaque.hud6a-ap-txt {
+  position: static !important;
+  inset: auto !important;
+  display: block !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: none !important;
+  border: 0 !important;
+  font-family: 'Bahnschrift', 'DIN Condensed', 'Roboto Condensed', 'Segoe UI Semibold', sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  letter-spacing: 0.05em !important;
+  font-variant-numeric: tabular-nums !important;
+  text-transform: uppercase;
+  color: #E7EDF2 !important;
+  text-shadow: none !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Discrete slanted AP segments row */
+#hud-6a #hud6a-squad-strip .hud6a-ap-segs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  height: 4px;
+  padding: 0 1px;
+  box-sizing: border-box;
+}
+#hud-6a #hud6a-squad-strip .hud6a-ap-seg {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 3.8px;
+  background: #252C34;
+  transform: skewX(-22deg);
+  transition: background 180ms ease-out, background-color 180ms ease-out, opacity 180ms ease-out;
+}
+#hud-6a #hud6a-squad-strip .hud6a-ap-seg.is-filled {
+  background: linear-gradient(90deg, #C98A3E 0%, #E2AC62 100%);
+}
+
+/* Thin 2px bottom inner HP line inside telemetry block */
+#hud-6a #hud6a-squad-strip .hud6a-bp-hp {
+  position: absolute !important;
+  inset: auto 0 0 0 !important;
+  width: auto !important;
+  height: 2px !important;
+  background: #1D232A !important;
+  overflow: hidden;
+}
+#hud-6a #hud6a-squad-strip .hud6a-bp-hp-fill {
+  display: block;
+  height: 100%;
+  background: #4C8E68 !important;
+  transition: width 200ms ease-out, background-color 180ms ease-out;
+}
+#hud-6a #hud6a-squad-strip .hud6a-bp-hp-fill.is-mid {
+  background: #C28A44 !important;
+}
+#hud-6a #hud6a-squad-strip .hud6a-bp-hp-fill.is-crit {
+  background: #A64242 !important;
+}
+
+/* Hover, active selection, zero-AP, and lost-unit states */
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile:hover:not(.is-selected):not(.is-dead-slot) .hud6a-bp-art,
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile:hover:not(.is-selected):not(.is-dead-slot) .hud6a-tele-box {
+  border-color: rgba(198, 212, 226, 0.30) !important;
+}
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile.is-selected .hud6a-bp-art,
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile.is-selected .hud6a-tele-box {
+  border-color: rgba(221, 161, 85, 0.68) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+}
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile:is(.is-zero-ap, .is-exhausted, .is-turn-done):not(.is-dead-slot) .hud6a-ap-row {
+  opacity: 0.68;
+}
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile.is-dead-slot .hud6a-bp-img {
+  opacity: 0.34 !important;
+}
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile.is-dead-slot .hud6a-ap-row,
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile.is-dead-slot .hud6a-ap-segs {
+  opacity: 0.46;
+}
+#hud-6a #hud6a-squad-strip .hud6a-sq-ammo-badge,
+#hud-6a #hud6a-squad-strip .hud6a-sq-dead-stamp {
+  display: none !important;
+}
+
+@media (max-width: 1360px) {
+  #hud-6a #hud6a-squad-strip {
+    left: 8px;
+    width: 158px;
+  }
+}
+@media (max-height: 820px) {
+  #hud-6a #hud6a-squad-strip {
+    top: 63px;
+    bottom: 10px;
+    gap: 2px;
+  }
+  #hud-6a #hud6a-squad-strip .hud6a-sq-tile {
+    max-height: 38px;
+  }
+  #hud-6a #hud6a-squad-strip .hud6a-sq-tile[data-section] {
+    margin-top: 19px;
+  }
+  #hud-6a #hud6a-squad-strip .hud6a-sq-tile[data-section]:first-child {
+    margin-top: 0;
+  }
+  #hud-6a #hud6a-squad-strip button[data-section]::before {
+    inset: -18px 0 auto 0 !important;
+    height: 16px !important;
+  }
+}
+
+/* ── Node B: Variant 4 Overhead Unit Markers (Slanted Wing-Plate + Frameless Callsign) ── */
+#hud-6a #hud6a-unit-markers {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  contain: layout style;
+  pointer-events: none !important;
+  z-index: 12;
+  user-select: none;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#game-screen.hud-6a.flyover-active #hud6a-unit-markers,
+#game-screen.hud-6a.cinema-demo-mode #hud6a-unit-markers,
+#game-screen.hud-6a.fpv3d-active #hud6a-unit-markers {
+  display: none !important;
+}
+#hud-6a #hud6a-unit-markers .gz-unit-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
+  transform-origin: 50% 0;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#hud-6a #hud6a-unit-markers .gz-unit-marker.hidden {
+  display: none !important;
+}
+#hud-6a #hud6a-unit-markers .gz-um-trap {
+  display: block;
+  flex: 0 0 19px;
+  width: 19px;
+  height: 14px;
+  overflow: visible;
+  pointer-events: none !important;
+  filter: drop-shadow(0 1px 1.6px rgba(0, 0, 0, 0.88));
+}
+#hud-6a #hud6a-unit-markers .gz-um-cs {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0;
+  background: none !important;
+  border: 0 !important;
+  font-family: 'Bahnschrift', 'DIN Condensed', 'Roboto Condensed', 'Segoe UI Semibold', sans-serif;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+  color: #EFF3F6;
+  white-space: nowrap;
+  pointer-events: none !important;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.96),
+    0 0 4px rgba(0, 0, 0, 0.88),
+    1px 0 1px rgba(0, 0, 0, 0.92),
+    -1px 0 1px rgba(0, 0, 0, 0.92);
+}

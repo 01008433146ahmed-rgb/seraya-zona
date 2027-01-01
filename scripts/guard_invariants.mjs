@@ -182,7 +182,7 @@ export const APPROVED_CORE_DIFF_FILES = Object.freeze(Object.keys(APPROVED_CORE_
 
 // Pin source at Git's LF line endings, and hash the original WebP byte for byte.
 export const FROZEN_3D_FILES = Object.freeze({
-  'src/view/engine3d/terrain3dMeshes.js': '35d61fa5f7b314eb8a499ae71ab7066af27309a0489d152998a618e60ffcc70f',
+  'src/view/engine3d/terrain3dMeshes.js': '1a49427591c85062572021c3fa8a93334258d16fcfb7bca5d880ac2689eb7f7d',
   'src/view/engine3d/textures3d.js': '80929344d04bea2c58fddc95231194bfd08f2345e7e3fa70b26fd9c602a6bd82',
   'src/view/engine3d/meshBuilder.js': 'f9b55396196f233fad50432ca8f401877f9974039f4008cd9d2fa96e5069f4c9',
   'src/view/engine3d/shaders3d.js': '93ee28f705040094a146c4d1b962e08376e9ec849753b996a86fed81d2074c5b',

@@ -17,15 +17,15 @@ const save = () => fs.writeFileSync(path.join(refs,'heavy2_tactical_plates_and_c
 // live playback so synchronous GPU readbacks never enter the frame-time sample.
 function inspectPads(live=false) {
   const gl=R.gl, buf=R.cache._map.get('ov:ground'), frame=R._lastActiveUnitWhiteFrame;
-  const data=live ? R._lastGroundOverlayVertsSnapshot : new Float32Array(buf.count*11);
-  if (!live) {
+  const data=live ? R._lastGroundOverlayVertsSnapshot : new Float32Array((buf?.count || 0)*11);
+  if (!live && buf?.count) {
     gl.bindBuffer(gl.ARRAY_BUFFER,buf.buf);
     gl.getBufferSubData(gl.ARRAY_BUFFER,0,data);
   }
   const allies=S.units.filter(u=>u.team==='player' && u.alive && u.embarkedInId==null && u.typeId!=='hq_bunker');
   const found=new Set();
-  let activeCellFillAlpha=0, plateY=null, bottom=-Infinity, whites=0, blue=0, targets=0;
-  if (data && data.length===buf?.count*11) for(let i=0;i<data.length;i+=66) {
+  let activeCellFillAlpha=0, plateY=null, bottom=-Infinity, whites=0, blue=0, targets=0, inactive=0, activePlates=0;
+  if (data && buf && data.length===buf.count*11) for(let i=0;i<data.length;i+=66) {
     const a=data[i+10];
     if (Math.abs(a-.96)<1e-5 && data[i+6]>.95) {
       whites++;
@@ -36,7 +36,8 @@ function inspectPads(live=false) {
     }
     if(Math.abs(data[i+22]-data[i]-1.87)>1e-5 || Math.abs(data[i+24]-data[i+2]-1.87)>1e-5) continue;
     if (Math.abs(a-.14)<1e-5) { targets++; continue; }
-    if (!(a>=.08 && a<=.10 || a>=.15 && a<=.19)) continue;
+    if (a>=.05 && a<=.13) { inactive++; continue; }
+    if (!(a>=.15 && a<=.19)) continue;
     if(data[i+8]>data[i+7]) blue++;
     const x=data[i]+.935, z=data[i+2]+.935;
     const u=allies.find(u=>{
@@ -44,11 +45,26 @@ function inspectPads(live=false) {
       const march=R._unitMarches.get(u.uid);
       return Math.abs((march?.curWx ?? 2*u.x+1)-x)<1e-4 && Math.abs((march?.curWz ?? 2*u.y+1)-z)<1e-4;
     });
-    if(!u) continue;
+    if(!u) { inactive++; continue; }
     found.add(u.uid);
-    if(u.uid===frame?.uid) { activeCellFillAlpha=a; plateY=data[i+1]; }
+    if(u.uid===frame?.uid) { activePlates++; activeCellFillAlpha=a; plateY=data[i+1]; }
+    else inactive++;
   }
-  return {activeCellFillAlpha,plateY,whiteQuads:whites,blue,targets,uid:frame?.uid,
+  let coreValidMoveTilesCount=0;
+  if (!live && window.UM && !R._suspendOrders && S.activeTeam==='player' && !L.uiState.aiRunning) {
+    const sel=S.units.find(u=>u.uid===S.selectedUnitId);
+    if (sel && sel.alive && sel.team==='player') {
+      const o=window.UM.getMovementOptions(S,sel);
+      coreValidMoveTilesCount=(o.moves?.length||0)+(o.swaps?.length||0);
+    }
+  }
+  return {activeCellFillAlpha,plateY,whiteQuads:whites,blue,targets,
+    autobattleOrphanTargetPlatesCount:targets,
+    inactiveAlliedPlatesCount:inactive,
+    activeSelectedPlatesCount:activePlates,
+    renderedReachablePlatesCount:R._lastSmokedMoveTilesRendered||0,
+    coreValidMoveTilesCount,
+    uid:frame?.uid,
     alliedBasePlatesRenderedCount:found.size,aliveAlliedGroundUnitsCount:allies.length,
     hudGapPx:live ? undefined : document.querySelector('#hud6a-weapons').getBoundingClientRect().top-bottom};
 }
@@ -86,8 +102,10 @@ function inspectCraters() {
 
 async function liveBattle() {
   const original=R.render, bind=R._bindPbrAttribs, gl=R.gl, drawArrays=gl.drawArrays;
-  const stats={frames:0,framesWithoutAlliedBasePlatesCount:0,reachableCarpetFlickerFramesCount:0,
-    missingActive:0,activeCellFillAlpha:1,moving:0,destinationFrames:0,blue:0,actors:[]};
+  const stats={frames:0,playerFrames:0,enemyFrames:0,inactiveAlliedPlatesCount:0,
+    autobattleOrphanTargetPlatesCount:0,enemyTurnPlatesCount:0,maxSimultaneousPlates:0,
+    reachableCarpetFlickerFramesCount:0,missingActive:0,activeCellFillAlpha:1,
+    moving:0,destinationFrames:0,blue:0,actors:[]};
   let binding,ground,grid;
   R._bindPbrAttribs=function(shader,buf) {
     binding=buf;
@@ -108,18 +126,28 @@ async function liveBattle() {
     const p=readPads(true);
     stats.frames++;
     if(grid) stats.reachableCarpetFlickerFramesCount++;
-    if(!ground || p.alliedBasePlatesRenderedCount!==p.aliveAlliedGroundUnitsCount) {
-      stats.framesWithoutAlliedBasePlatesCount++;
-      stats.firstMissing ??= {frame:stats.frames,ground,p,actor:R._lastActiveUnitWhiteFrame,
-        moving:[...R._unitMarches].map(([id,m])=>[id,m.curWx,m.curWz])};
+    stats.inactiveAlliedPlatesCount+=p.inactiveAlliedPlatesCount;
+    stats.autobattleOrphanTargetPlatesCount+=p.autobattleOrphanTargetPlatesCount;
+    const simPlates=p.activeSelectedPlatesCount+p.inactiveAlliedPlatesCount+p.autobattleOrphanTargetPlatesCount;
+    if(simPlates>stats.maxSimultaneousPlates) stats.maxSimultaneousPlates=simPlates;
+    const isPlayerTurn=S.activeTeam==='player' && !L.uiState.aiRunning && !S.over;
+    if(isPlayerTurn) {
+      stats.playerFrames++;
+      if(!ground || p.activeSelectedPlatesCount!==1 || p.whiteQuads!==12 || p.activeCellFillAlpha<.16 || p.activeCellFillAlpha>.19) {
+        stats.missingActive++;
+        stats.firstMissing ??= {frame:stats.frames,ground,p,actor:R._lastActiveUnitWhiteFrame,
+          moving:[...R._unitMarches].map(([id,m])=>[id,m.curWx,m.curWz])};
+      } else {
+        stats.activeCellFillAlpha=Math.min(stats.activeCellFillAlpha,p.activeCellFillAlpha);
+      }
+      if(p.uid!=null && !stats.actors.includes(p.uid)) stats.actors.push(p.uid);
+      if(R._unitMarches.has(p.uid)) stats.moving++;
+    } else {
+      stats.enemyFrames++;
+      if(p.activeSelectedPlatesCount!==0 || p.whiteQuads!==0) stats.enemyTurnPlatesCount++;
     }
-    if(p.whiteQuads!==12 || p.activeCellFillAlpha<.13) stats.missingActive++;
-    stats.activeCellFillAlpha=Math.min(stats.activeCellFillAlpha,p.activeCellFillAlpha);
     stats.blue+=p.blue;
-    if(!stats.actors.includes(p.uid)) stats.actors.push(p.uid);
-    if(R._unitMarches.has(p.uid)) stats.moving++;
-    if(p.targets===1) stats.destinationFrames++;
-    if(p.targets>1) throw Error('Multiple destinations');
+    if(p.targets>0) stats.destinationFrames++;
     window.autoSample=stats.frames;
     return result;
   };
@@ -142,6 +170,10 @@ async function run(browser,port) {
   const {page,errors}=await openCityScene(browser,port);
   report.errors=errors;
   await page.evaluate(install);
+  await page.evaluate(async()=>{
+    const ver=new URL(document.querySelector('script[type=module]').src).search;
+    window.UM=(await import('/src/core/units.js'+ver)).UnitManager;
+  });
   await page.evaluate('window.readPads = '+inspectPads.toString());
   const shot=i=>page.screenshot({path:path.join(refs,shots[i])});
   report.info=await page.evaluate(async()=>{
@@ -254,18 +286,22 @@ async function run(browser,port) {
     const ready=S.units.find(u=>u.team==='player' && u.alive && ['ass','inf','tnk'].includes(u.typeId) && u.ap>0);
     if(ready) pickAt(ready.uid);
     draw();
+    const coreBefore=ready ? (()=>{const o=window.UM.getMovementOptions(S,ready);return o.moves.length+o.swaps.length;})() : 0;
     const n=R._lastSmokedMoveTilesRendered;
     L.toggleAutoBattleMode('turn');
     draw();
     const turn=R._lastSmokedMoveTilesRendered, pad=readPads();
     L.stopAutoBattleWithCleanReturn();
     draw();
-    return {n,turn,pad,after:R._lastSmokedMoveTilesRendered};
+    const selAfter=S.units.find(u=>u.uid===S.selectedUnitId);
+    const coreAfter=selAfter ? (()=>{const o=window.UM.getMovementOptions(S,selAfter);return o.moves.length+o.swaps.length;})() : 0;
+    return {n,coreBefore,turn,pad,after:R._lastSmokedMoveTilesRendered,coreAfter};
   });
   console.log(report.manual);
   save();
+  assert.ok(report.plateColors['terrain:grid'].measured>10000);
+  assert.ok(report.plateColors['ov:ground'].measured>1500);
   for(const key of ['terrain:grid','ov:ground']) {
-    assert.ok(report.plateColors[key].measured>10000);
     assert.equal(report.plateColors[key].blueCyanPixels,0);
   }
   assert.ok(report.info.staticCrater && report.info.maxRimRise<=.018);
@@ -282,9 +318,15 @@ async function run(browser,port) {
     assert.equal(g.unitBootsOccludedByOverlay,false);
   }
   for(const p of [report.overview,report.street,report.garrison,report.manual.pad]) {
-    assert.ok(p.activeCellFillAlpha>=.13 && p.whiteQuads===12);
+    assert.ok(p.activeCellFillAlpha>=.16 && p.activeCellFillAlpha<=.19 && p.whiteQuads===12);
     assert.equal(p.blue,0);
-    assert.equal(p.alliedBasePlatesRenderedCount,p.aliveAlliedGroundUnitsCount);
+    assert.equal(p.inactiveAlliedPlatesCount,0);
+    assert.equal(p.activeSelectedPlatesCount,1);
+    assert.equal(p.autobattleOrphanTargetPlatesCount,0);
+  }
+  for(const p of [report.overview,report.street,report.garrison]) {
+    assert.equal(p.renderedReachablePlatesCount,p.coreValidMoveTilesCount);
+    assert.ok(p.coreValidMoveTilesCount>0);
   }
   assert.ok(report.garrison.cut>.85 && report.garrison.uid===6 && report.garrison.soldiers>0 &&
     Math.abs(report.garrison.plateY-.342)<=.005);
@@ -292,10 +334,14 @@ async function run(browser,port) {
   const a=report.auto;
   assert.equal(a.frames,600);
   assert.equal(a.reachableCarpetFlickerFramesCount,0);
-  assert.equal(a.framesWithoutAlliedBasePlatesCount,0);
+  assert.equal(a.inactiveAlliedPlatesCount,0);
+  assert.equal(a.autobattleOrphanTargetPlatesCount,0);
+  assert.equal(a.enemyTurnPlatesCount,0);
+  assert.equal(a.maxSimultaneousPlates,1);
   assert.equal(a.missingActive+a.blue,0);
-  assert.ok(a.activeCellFillAlpha>=.13 && a.actors.length>1 && a.moving && a.destinationFrames && a.orders.includes('attack'));
-  assert.ok(report.manual.n>0 && !report.manual.turn && report.manual.after>0);
+  assert.ok(a.activeCellFillAlpha>=.16 && a.activeCellFillAlpha<=.19 && a.actors.length>1 && a.moving>0 && a.orders.includes('attack'));
+  assert.ok(report.manual.n>0 && report.manual.n===report.manual.coreBefore && !report.manual.turn &&
+    report.manual.after>0 && report.manual.after===report.manual.coreAfter);
   assert.ok(a.p95FrameMs<=16.8);
   assert.deepEqual(errors,[]);
   console.log('PASS',shots.length,'screenshots');

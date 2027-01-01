@@ -14277,16 +14277,81 @@ function addWallSolid(mb, alongX, axis, a, b, depth, bottom, top, color, cap=CUT
   }
 }
 
+const CUT_EXT_PAD = .002;
+const CUT_EXT_PARAPET_T = .052;
+const CUT_EXT_PARAPET_TOP_Y = .44;
+const CUT_INT_SEAM_T = .11;
+const CUT_INT_SEAM_TOP_Y = .328;
+const CUT_INT_SEAM_BODY = [.062,.057,.051];
+const CUT_INT_SEAM_CAP = [.072,.067,.060];
+
+function emitSpanRuns(lo, hi, gaps, alongX, onSolid, onGap = null) {
+  let cur = lo;
+  for (const opening of gaps) {
+    const c = alongX ? opening.wx : opening.wz;
+    const a = Math.max(cur, c - opening.width * .5);
+    const b = Math.min(hi, c + opening.width * .5);
+    if (b <= a) continue;
+    if (a > cur + .001) onSolid(cur, a);
+    if (onGap && b > a + .001) onGap(a, b);
+    cur = b;
+  }
+  if (hi > cur + .001) onSolid(cur, hi);
+}
+
 function emitRoomCutaway(mb, info) {
-  const ox=(info.gx+.5)*TILE_WORLD_SIZE, oz=(info.gy+.5)*TILE_WORLD_SIZE;
-  const y=ROOM_FLOOR_Y;
+  const ox = (info.gx + .5) * TILE_WORLD_SIZE, oz = (info.gy + .5) * TILE_WORLD_SIZE;
+  const y = ROOM_FLOOR_Y;
   for (const r of info.planRooms) {
-    const l=r.x0-ox, h=r.x1-ox, n=r.z0-oz, s=r.z1-oz;
-    mb.addQuad([l,y,n],[l,y,s],[h,y,s],[h,y,n],FLOOR_TONE,0,-25);
+    let extN = false, extS = false, extW = false, extE = false;
     for (const w of r.walls) {
-      const origin=w.alongX ? ox : oz, axis=w.axis-(w.alongX ? oz : ox);
-      wallRuns(w,(a,b)=>addWallSolid(mb,w.alongX,axis,a-origin,b-origin,w.depth,
-        w.exterior ? -.02 : y-.01,.45,archSootMid));
+      if (!w.exterior) continue;
+      if (w.side === 'N') extN = true;
+      else if (w.side === 'S') extS = true;
+      else if (w.side === 'W') extW = true;
+      else if (w.side === 'E') extE = true;
+    }
+    const wx0 = r.gx * TILE_WORLD_SIZE + (extW ? CUT_EXT_PAD : 0);
+    const wx1 = (r.gx + 1) * TILE_WORLD_SIZE - (extE ? CUT_EXT_PAD : 0);
+    const wz0 = r.gy * TILE_WORLD_SIZE + (extN ? CUT_EXT_PAD : 0);
+    const wz1 = (r.gy + 1) * TILE_WORLD_SIZE - (extS ? CUT_EXT_PAD : 0);
+    const l = wx0 - ox, h = wx1 - ox, n = wz0 - oz, s = wz1 - oz;
+    mb.addQuad([l, y, n], [l, y, s], [h, y, s], [h, y, n], FLOOR_TONE, 0, -25);
+    for (const w of r.walls) {
+      const origin = w.alongX ? ox : oz;
+      if (w.exterior) {
+        const axisW = w.side === 'N' ? wz0 + CUT_EXT_PARAPET_T * .5
+          : w.side === 'S' ? wz1 - CUT_EXT_PARAPET_T * .5
+          : w.side === 'W' ? wx0 + CUT_EXT_PARAPET_T * .5
+          : wx1 - CUT_EXT_PARAPET_T * .5;
+        const axis = axisW - (w.alongX ? oz : ox);
+        const spanLo = w.alongX ? wx0 : (extN ? wz0 + CUT_EXT_PARAPET_T : wz0);
+        const spanHi = w.alongX ? wx1 : (extS ? wz1 - CUT_EXT_PARAPET_T : wz1);
+        emitSpanRuns(
+          spanLo,
+          spanHi,
+          w.gaps,
+          w.alongX,
+          (a, b) => addWallSolid(mb, w.alongX, axis, a - origin, b - origin, CUT_EXT_PARAPET_T, -.02, CUT_EXT_PARAPET_TOP_Y, archSootMid),
+          (a, b) => addWallSolid(mb, w.alongX, axis, a - origin, b - origin, CUT_EXT_PARAPET_T, -.02, y - .002, archSootMid, FLOOR_TONE)
+        );
+      } else {
+        const axisW = w.alongX ? wz1 : wx1;
+        const axis = axisW - (w.alongX ? oz : ox);
+        const spanLo = w.alongX
+          ? (extW ? wx0 + CUT_EXT_PARAPET_T : wx0)
+          : (extN ? wz0 + CUT_EXT_PARAPET_T : wz0 + CUT_INT_SEAM_T * .5);
+        const spanHi = w.alongX
+          ? (extE ? wx1 - CUT_EXT_PARAPET_T : wx1)
+          : (extS ? wz1 - CUT_EXT_PARAPET_T : wz1 - CUT_INT_SEAM_T * .5);
+        emitSpanRuns(
+          spanLo,
+          spanHi,
+          w.gaps,
+          w.alongX,
+          (a, b) => addWallSolid(mb, w.alongX, axis, a - origin, b - origin, CUT_INT_SEAM_T, y - .004, CUT_INT_SEAM_TOP_Y, CUT_INT_SEAM_BODY, CUT_INT_SEAM_CAP)
+        );
+      }
     }
   }
   return mb.build();

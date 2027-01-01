@@ -167,10 +167,16 @@ async function inspectScene() {
     });
   }
   const unsupported=[...poles,...footwayLamps].filter(p=>!supported(p)).map(p=>[p.tag,p.x,p.z,p.base]);
-  const buf=R.cache._map.get('ov:ground'), data=new Float32Array(buf.count*11);
-  gl.bindBuffer(gl.ARRAY_BUFFER,buf.buf);
-  gl.getBufferSubData(gl.ARRAY_BUFFER,0,data);
+  const prevSel=S.selectedUnitId;
   const pads=S.units.filter(u=>u.alive && u.team==='player' && u.y===13 && u.typeId!=='hq_bunker').map(u=>{
+    S.selectedUnitId=u.uid;
+    R._overlaySig='';
+    render();
+    const buf=R.cache._map.get('ov:ground'), data=new Float32Array((buf?.count||0)*11);
+    if(buf?.count) {
+      gl.bindBuffer(gl.ARRAY_BUFFER,buf.buf);
+      gl.getBufferSubData(gl.ARRAY_BUFFER,0,data);
+    }
     const x=2*u.x+1,z=2*u.y+1, samples=[];
     for(let i=0;i<data.length;i+=66) {
       if(Math.abs(data[i]+.935-x)>.0001 || Math.abs(data[i+2]+.935-z)>.0001 ||
@@ -179,6 +185,9 @@ async function inspectScene() {
     }
     return {x,type:u.typeId,sidewalkY:height(x,z),plateY:samples[0],rise:Math.max(...samples)-Math.min(...samples)};
   });
+  S.selectedUnitId=prevSel;
+  R._overlaySig='';
+  render();
   return {gpu:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL),
     scenario:S.scenarioId,viewport:[innerWidth,innerHeight],counts,calls,staticDrawCount,totalStaticVerts,allStaticVerts,
     craters:R._staticCraters.map(c=>({x:c.x,z:c.z,r:Math.max(...c.polyRadii)*1.08})),

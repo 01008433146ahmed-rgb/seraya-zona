@@ -6792,7 +6792,12 @@ export class UIManager {
           const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isDeadCard ? ' is-dead-slot' : ''}${deadStatusKey === 'expended' ? ' is-expended-fpv' : ''}${deadStatusKey === 'shot_down' || deadStatusKey === 'lost' ? ' is-lost-unit' : ''}${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isExhaustedCard ? ' is-exhausted' : ''}${isTurnDoneCard ? ' is-turn-done' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}${isResupplyFullMuted ? ' is-resupply-full' : ''}${isAssaultClassCard ? ' is-assault-class' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
-          const resources = ammoSt.jammed ? ammoSt.label : formatMoveCombat(lang, u);
+          const maxMoveSegs = Math.max(1, Math.round(u.maxMoveAp || def?.maxMoveAp || u.maxAp || def?.ap || 3));
+          const availMoveSegs = (isDeadCard || isZeroAp || isTurnDoneCard || isOutOfBatCard)
+            ? 0
+            : Math.max(0, Math.min(maxMoveSegs, Math.round(getAvailableMoveAp(u))));
+          const apLabelText = t(lang, 'hud6a.move_combat', { move: availMoveSegs, max: maxMoveSegs });
+          const resources = ammoSt.jammed ? ammoSt.label : apLabelText;
           const wantPressed = isSel ? 'true' : 'false';
           const hpUnitLbl = t(lang, (def?.chassis === 'tracked' || def?.chassis === 'wheeled') ? 'hud6a.armor_unit' : 'hud6a.hp_unit');
           const wantTitle = isDeadCard
@@ -6810,20 +6815,15 @@ export class UIManager {
           const section = tid => ['tnk','apc','ifv'].includes(tid) ? 'armor' :
             ['mor','mrl'].includes(tid) ? 'mortars' : stripClassRank(tid) >= 8 ? 'air' : 'foot';
           const header = section(u.typeId);
-          const wantHpWidth = `${effHpPct}%`;
+          const hpRatioExact = isDeadCard ? 0 : Math.max(0, Math.min(1, cHp / mHp));
+          const wantHpWidth = `${+(hpRatioExact * 100).toFixed(1)}%`;
 
           let rec = this._hud6aCardByUid.get(u.uid);
-          if (!rec || !rec.bpImgEl || !rec.ammoBadgeEl || !rec.deadStampEl) {
+          if (!rec || !rec.bpImgEl || !rec.teleBoxEl || !rec.apSegsEl || !rec.ammoBadgeEl || !rec.deadStampEl) {
             const freshBtn = document.createElement('button');
             freshBtn.type = 'button';
-            const plaqueEl = document.createElement('span');
-            plaqueEl.className = 'hud6a-sq-plaque';
-            plaqueEl.setAttribute('aria-hidden', 'true');
-            const topEl = document.createElement('span');
-            topEl.className = 'hud6a-bp-top';
-            const csEl = document.createElement('span');
-            csEl.className = 'hud6a-bp-cs';
-            topEl.appendChild(csEl);
+
+            // Left square thumbnail slot (~38x38px, matte dark graphite #14191F)
             const bpArtEl = document.createElement('span');
             bpArtEl.className = 'hud6a-bp-art';
             bpArtEl.setAttribute('aria-hidden', 'true');
@@ -6833,28 +6833,71 @@ export class UIManager {
             bpImgEl.draggable = false;
             bpImgEl.decoding = 'async';
             bpArtEl.appendChild(bpImgEl);
-            const ammoBadgeEl = document.createElement('span');
-            ammoBadgeEl.className = 'hud6a-sq-ammo-badge hidden';
-            ammoBadgeEl.setAttribute('aria-hidden', 'true');
-            const deadStampEl = document.createElement('span');
-            deadStampEl.className = 'hud6a-sq-dead-stamp hidden';
-            deadStampEl.setAttribute('aria-hidden', 'true');
+
+            // Right telemetry instrument block (no duplicate callsign text!)
+            const teleBoxEl = document.createElement('span');
+            teleBoxEl.className = 'hud6a-tele-box';
+            teleBoxEl.setAttribute('aria-hidden', 'true');
+
+            const apRowEl = document.createElement('span');
+            apRowEl.className = 'hud6a-ap-row';
+            const sparkWrapEl = document.createElement('span');
+            sparkWrapEl.className = 'hud6a-ap-spark-wrap';
+            sparkWrapEl.innerHTML =
+              '<svg class="hud6a-ap-spark" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true">' +
+                '<path d="M5 0.4 L6.35 3.65 L9.6 5 L6.35 6.35 L5 9.6 L3.65 6.35 L0.4 5 L3.65 3.65 Z" fill="#DDA155"/>' +
+              '</svg>';
+            const plaqueEl = document.createElement('span');
+            plaqueEl.className = 'hud6a-sq-plaque hud6a-ap-txt';
+            plaqueEl.setAttribute('aria-hidden', 'true');
+            apRowEl.appendChild(sparkWrapEl);
+            apRowEl.appendChild(plaqueEl);
+
+            // Discrete chamfered AP segments row (Y = maxMoveSegs)
+            const apSegsEl = document.createElement('span');
+            apSegsEl.className = 'hud6a-ap-segs';
+
+            // Thin 2px bottom inner HP line
             const hpTrackEl = document.createElement('span');
             hpTrackEl.className = 'hud6a-bp-hp';
             hpTrackEl.setAttribute('aria-hidden', 'true');
             const hpFillEl = document.createElement('span');
             hpFillEl.className = 'hud6a-bp-hp-fill';
             hpTrackEl.appendChild(hpFillEl);
-            freshBtn.appendChild(plaqueEl);
-            freshBtn.appendChild(topEl);
+
+            const ammoBadgeEl = document.createElement('span');
+            ammoBadgeEl.className = 'hud6a-sq-ammo-badge hidden';
+            ammoBadgeEl.setAttribute('aria-hidden', 'true');
+            const deadStampEl = document.createElement('span');
+            deadStampEl.className = 'hud6a-sq-dead-stamp hidden';
+            deadStampEl.setAttribute('aria-hidden', 'true');
+
+            teleBoxEl.appendChild(apRowEl);
+            teleBoxEl.appendChild(apSegsEl);
+            teleBoxEl.appendChild(hpTrackEl);
             freshBtn.appendChild(bpArtEl);
+            freshBtn.appendChild(teleBoxEl);
             freshBtn.appendChild(ammoBadgeEl);
             freshBtn.appendChild(deadStampEl);
-            freshBtn.appendChild(hpTrackEl);
-            rec = { btn: freshBtn, plaqueEl, csEl, bpArtEl, bpImgEl, ammoBadgeEl, deadStampEl, hpFillEl, lastBpKey: '' };
+            rec = {
+              btn: freshBtn,
+              plaqueEl,
+              bpArtEl,
+              bpImgEl,
+              teleBoxEl,
+              apRowEl,
+              apSegsEl,
+              segNodes: [],
+              lastMaxSegs: -1,
+              lastFilledSegs: -1,
+              ammoBadgeEl,
+              deadStampEl,
+              hpFillEl,
+              lastBpKey: ''
+            };
             this._hud6aCardByUid.set(u.uid, rec);
           }
-          const { btn, plaqueEl, csEl, bpImgEl, ammoBadgeEl, deadStampEl, hpFillEl } = rec;
+          const { btn, plaqueEl, bpImgEl, apSegsEl, ammoBadgeEl, deadStampEl, hpFillEl } = rec;
           if (stripWrap.children[i] !== btn) {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
@@ -6867,12 +6910,34 @@ export class UIManager {
           }
           const wantPlaqueTxt = isDeadCard ? deadStampTxt : resources;
           if (plaqueEl.textContent !== wantPlaqueTxt) plaqueEl.textContent = wantPlaqueTxt;
+          if (rec.lastMaxSegs !== maxMoveSegs) {
+            rec.lastMaxSegs = maxMoveSegs;
+            rec.lastFilledSegs = -1;
+            rec.segNodes.length = 0;
+            apSegsEl.textContent = '';
+            for (let si = 0; si < maxMoveSegs; si++) {
+              const segEl = document.createElement('span');
+              segEl.className = 'hud6a-ap-seg';
+              apSegsEl.appendChild(segEl);
+              rec.segNodes.push(segEl);
+            }
+          }
+          if (rec.lastFilledSegs !== availMoveSegs) {
+            rec.lastFilledSegs = availMoveSegs;
+            for (let si = 0; si < rec.segNodes.length; si++) {
+              const wantSegCls = si < availMoveSegs ? 'hud6a-ap-seg is-filled' : 'hud6a-ap-seg';
+              if (rec.segNodes[si].className !== wantSegCls) {
+                rec.segNodes[si].className = wantSegCls;
+              }
+            }
+          }
           if (btn.id !== wantId) btn.id = wantId;
           if (btn.className !== wantCls) btn.className = wantCls;
           if (btn.dataset.uid !== wantUid) btn.dataset.uid = wantUid;
+          if (btn.dataset.unitId !== wantUid) btn.dataset.unitId = wantUid;
           if (btn.dataset.deadStatus !== deadStatusKey) btn.dataset.deadStatus = deadStatusKey;
-          if (btn.dataset.ap !== wantAp) btn.dataset.ap = wantAp;
-          if (btn.dataset.maxAp !== String(mAp)) btn.dataset.maxAp = String(mAp);
+          if (btn.dataset.ap !== String(availMoveSegs)) btn.dataset.ap = String(availMoveSegs);
+          if (btn.dataset.maxAp !== String(maxMoveSegs)) btn.dataset.maxAp = String(maxMoveSegs);
           if (btn.dataset.role !== shortRole) btn.dataset.role = shortRole;
           if (btn.dataset.callsign !== callsignText) btn.dataset.callsign = callsignText;
           if (btn.dataset.bpKind !== wantBpKind) btn.dataset.bpKind = wantBpKind;
@@ -6882,9 +6947,6 @@ export class UIManager {
           if (btn.getAttribute('aria-label') !== wantPlaque) btn.setAttribute('aria-label', wantPlaque);
           if (btn.getAttribute('title') !== wantTitle) btn.setAttribute('title', wantTitle);
           if (plaqueEl.getAttribute('data-role') !== wantPlaque) plaqueEl.setAttribute('data-role', wantPlaque);
-          const rank = uiState.unitVeterancy?.get(u.uid)?.rank || 0;
-          const cardLabel = !isDeadCard && rank ? callsignText+' '+ '★'.repeat(rank) : callsignText;
-          if (csEl.textContent !== cardLabel) csEl.textContent = cardLabel;
           const wantAmmoCls = ammoSt.spent && !ammoSt.jammed
             ? `hud6a-sq-ammo-badge${ammoSt.empty ? ' is-empty' : ' is-spent'}`
             : 'hud6a-sq-ammo-badge hidden';
@@ -6902,7 +6964,7 @@ export class UIManager {
             bpImgEl.src = variants ? './assets/hud/portrait_' + wantBpKey + '.webp' : getRosterBlueprintSpriteUrl(u.typeId, csIdx1 || 1);
           }
           if (hpFillEl.style.width !== wantHpWidth) hpFillEl.style.width = wantHpWidth;
-          const wantHpCls = `hud6a-bp-hp-fill${hpPct <= 35 ? ' is-crit' : (hpPct < 75 ? ' is-mid' : '')}`;
+          const wantHpCls = `hud6a-bp-hp-fill${hpRatioExact < 0.25 ? ' is-crit' : (hpRatioExact <= 0.50 ? ' is-mid' : '')}`;
           if (hpFillEl.className !== wantHpCls) hpFillEl.className = wantHpCls;
         }
         while (stripWrap.children.length > shown.length) {
