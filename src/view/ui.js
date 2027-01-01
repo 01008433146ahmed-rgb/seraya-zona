@@ -6502,8 +6502,9 @@ export class UIManager {
         dCutBtn.classList.toggle('is-active', cutOn);
         dCutBtn.setAttribute('aria-pressed', cutOn ? 'true' : 'false');
         dCutBtn.setAttribute('title', t(lang, 'hud6a.cutaway_tip'));
+        dCutBtn.setAttribute('aria-label', t(lang, 'hud6a.cutaway_lbl'));
         const dCutLbl = this._el('hud6a-dock-cutaway-lbl');
-        if (dCutLbl) dCutLbl.textContent = t(lang, 'hud6a.mini_cutaway');
+        if (dCutLbl) dCutLbl.textContent = t(lang, 'hud6a.cutaway_lbl');
       }
       const dImmBtn = this._el('hud6a-cam-mode-btn') || this._el('hud6a-dock-immersion');
       dImmBtn?.classList.toggle('hidden', !showCamDock);

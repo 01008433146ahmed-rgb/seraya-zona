@@ -38,6 +38,7 @@ import { buildHqArtilleryPreviewSpec } from '../ui/tacticalDirector.js';
 import { hdAtlas } from './hdAssets.js';
 import { webglStrikeEngine } from './webglStrikeEngine.js';
 import { Renderer3D } from './engine3d/renderer3d.js';
+import { TILE_WORLD_SIZE } from './engine3d/math3d.js';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
@@ -186,6 +187,24 @@ function tacticalStamp(cache, role, enemy, selected, hp, suppressed) {
   }
 }
 
+// Intersect a vertical screen line with the projected support tile. A screen
+// AABB would allow the tag to enter another cell when the camera rotates.
+function tileBand(camera, gx, gy, y, x, w, h) {
+  const s = TILE_WORLD_SIZE;
+  let lo = Infinity, hi = -Infinity;
+  let a = camera.projectToScreen(gx*s,y,gy*s,w,h,{});
+  for (let i=0; i<4; i++) {
+    const b = camera.projectToScreen((gx+(i<2?1:0))*s,y,(gy+(i===1||i===2?1:0))*s,w,h,{});
+    if (a.x !== b.x && (a.x-x)*(b.x-x) <= 0) {
+      const v = a.y + (b.y-a.y)*(x-a.x)/(b.x-a.x);
+      lo = Math.min(lo,v);
+      hi = Math.max(hi,v);
+    }
+    a = b;
+  }
+  return {lo:lo-6,hi};
+}
+
 // Separate only actual conflicts. Do not quantize or smooth the live anchor.
 function placeTacticalBadges(items) {
   const n = items.length;
@@ -234,7 +253,13 @@ function placeTacticalBadges(items) {
     const y = a.y-up < down-a.y ? up : down;
     if (Math.abs(x-a.x) <= Math.abs(y-a.y)) a.x = x;
     else a.y = y;
-    item.shiftDist = Math.hypot(a.x-item.plate.x,a.y-item.plate.y);
+    const p = item.plate;
+    if (p.unitMeta) {
+      const m = p.unitMeta;
+      a.x = p.x + clamp(a.x-p.x,-m.maxDx,m.maxDx);
+      a.y = p.y + clamp(a.y-p.y,m.minDy,m.maxDy);
+    }
+    item.shiftDist = Math.hypot(a.x-p.x,a.y-p.y);
   }
 }
 
@@ -4019,25 +4044,6 @@ export class Renderer {
     let has3dDirectOrMissileContact = isHqCruiseMissile;
     for (const ev of events) {
       if (!ev) continue;
-      if (this.renderer3d?._lastState) {
-        const stCut = this.renderer3d._lastState;
-        if (ev.fromX != null && ev.fromY != null && stCut.grid?.[Math.round(ev.fromY)]?.[Math.round(ev.fromX)]?.buildingId) {
-          const attCut = ev.attackerId != null ? stCut.units?.find((u) => u && u.uid === ev.attackerId) : null;
-          if (!attCut || attCut.team === 'player' || visibleToPlayer(stCut, attCut, ev.fromX, ev.fromY)) {
-            this.renderer3d.openBuildingCutAtTile?.(stCut, ev.fromX, ev.fromY, 1550);
-          }
-        }
-        const tCutX = ev.toX ?? ev.x;
-        const tCutY = ev.toY ?? ev.y;
-        if (tCutX != null && tCutY != null && stCut.grid?.[Math.round(tCutY)]?.[Math.round(tCutX)]?.buildingId) {
-          const defCut = ev.unitId != null
-            ? stCut.units?.find((u) => u && u.uid === ev.unitId)
-            : stCut.units?.find((u) => u && u.x === Math.round(tCutX) && u.y === Math.round(tCutY));
-          if (!defCut || defCut.team === 'player' || ev.team === 'player' || visibleToPlayer(stCut, defCut, tCutX, tCutY)) {
-            this.renderer3d.openBuildingCutAtTile?.(stCut, tCutX, tCutY, 1550);
-          }
-        }
-      }
       if (deferDamageToContact && ev.type !== 'projectile') continue;
       if (ev.type === 'projectile') {
         if (isHqArtySalvo || isHqCruiseMissile) continue;
@@ -4577,17 +4583,6 @@ export class Renderer {
     }
     entry.slotIdx = freeSlot;
     entry.slotOffsetPx = freeSlot * SLOT_STRIDE_PX;
-    if (
-      this.renderer3d?._lastState &&
-      Number.isFinite(gx) &&
-      Number.isFinite(gy) &&
-      (entry.kind === 'damage_hp' || entry.kind === 'ambush_intercept' || entry.kind === 'move_halt' || entry.kind === 'unit_reaction' || entry.kind === 'breach_tag')
-    ) {
-      const stToast = this.renderer3d._lastState;
-      if (stToast.grid?.[Math.round(gy)]?.[Math.round(gx)]?.buildingId) {
-        this.renderer3d.openBuildingCutAtTile?.(stToast, gx, gy, (entry.duration || 1350) + 1100);
-      }
-    }
     this.floatingTexts.push(entry);
   }
 
@@ -5271,7 +5266,6 @@ export class Renderer {
 
     if (is3d) {
       try {
-        this.renderer3d.syncActiveToastCutaways?.(state, this.floatingTexts);
         this.renderer3d.render(state, uiState, dtMs, timeSec);
       } catch (err3d) {
         if (nowMs - (this._last3dErrWarnMs || 0) > 2000) {
@@ -5362,9 +5356,9 @@ export class Renderer {
             const rig = this.renderer3d._lastRenderedUnitMeta?.get(uu.uid);
             if (rig?.nodes) {
               // Recoil or settling suspension can move a badge within a tile.
-              h2d = Math.imul(h2d ^ Math.round(rig.badgeX*512), 16777619);
-              h2d = Math.imul(h2d ^ Math.round(rig.badgeY*512), 16777619);
-              h2d = Math.imul(h2d ^ Math.round(rig.badgeZ*512), 16777619);
+              h2d = Math.imul(h2d ^ Math.round(rig.anchorWX*512), 16777619);
+              h2d = Math.imul(h2d ^ Math.round((rig.uncutRoofTopY ?? rig.visualTopWorldY)*512), 16777619);
+              h2d = Math.imul(h2d ^ Math.round(rig.anchorWZ*512), 16777619);
             }
             if (uu.team !== 'player') h2d = Math.imul(h2d ^ (visibleToPlayer(state, uu) ? 71 : 7), 16777619);
             h2d = Math.imul(h2d ^ uFlags, 16777619);
@@ -6333,7 +6327,9 @@ export class Renderer {
           const a = ambAnchors[ai];
           if (!a || !a.active) continue;
           const occupant = getUnitById(state,a.uid);
-          if (!occupant || (!revealAll && !visibleToPlayer(state,occupant))) continue;
+          if (!occupant?.alive || (!revealAll && !visibleToPlayer(state,occupant))) continue;
+          const rig = this.renderer3d._lastRenderedUnitMeta?.get(a.uid);
+          if (rig?.nodes) continue; // A rendered occupant owns the normal rig-anchored diamond.
           if (strictSquadLos && squadObserver) {
             const chebA = Math.max(Math.abs(a.gx - squadObserver.x), Math.abs(a.gy - squadObserver.y));
             if (chebA > 1 && !hasLos(state, squadObserver.x, squadObserver.y, a.gx, a.gy)) continue;
@@ -6374,23 +6370,8 @@ export class Renderer {
         }
       }
     }
-    const hasDirectSquadLos = (enemy) => {
-      if (!strictSquadLos || !enemy || !squadObserver) return true;
-      const obsType = UNIT_TYPES[squadObserver.typeId];
-      if (
-        squadObserver.typeId === 'fpv' ||
-        squadObserver.typeId === 'fpv_fiber' ||
-        squadObserver.typeId === 'uav' ||
-        squadObserver.typeId === 'rec' ||
-        squadObserver.typeId === 'bmb' ||
-        squadObserver.typeId === 'mor' ||
-        obsType?.category === 'drone' ||
-        obsType?.abilities?.includes('indirect')
-      ) {
-        return true;
-      }
-      return hasLos(state, squadObserver.x, squadObserver.y, enemy.x, enemy.y);
-    };
+    const hasDirectSquadLos = enemy => !strictSquadLos || !enemy ||
+      this.renderer3d._hasDirectSquadLos(state,squadObserver,enemy);
     markerStats.losHiddenEnemies = 0;
 
     // Stage 2.7b Node 2: Signature-cached 0-GC SquadCam allied badge occlusion & rear-distance attenuation
@@ -6585,13 +6566,12 @@ export class Renderer {
       const isMarchingNow = this.renderer3d._unitMarches.has(u.uid);
       const isBldg = !isMarchingNow && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
       const def = UNIT_TYPES[u.typeId];
-      // Stage 5.16h Node 2 (Prompt 5/5): Suppress duplicate infantry shield on active ambush buildings STRICTLY in SquadCam
-      // so SquadCam displays ONLY the crimson plinth + single special ambush facade marker, while Overview shows clean carmine class shields!
+      // Only a closed ambush with no rendered rig needs the facade fallback.
       if (
+        !rig.nodes &&
         u.team !== 'player' &&
         def?.chassis === 'foot' &&
-        isBldg &&
-        tile.type !== 'ruins' &&
+        rig.uncutRoofTopY != null &&
         isSquadCamNow &&
         (state.scenarioId === 'bakhmut_polygon' || this.renderer3d?.hasActiveAmbushFacadeAt?.(u.x, u.y))
       ) {
@@ -6599,16 +6579,15 @@ export class Renderer {
       }
       const isEnemy = u.team !== 'player';
       const isSel = u.uid === sel?.uid;
-      const isArmor = def?.chassis === 'tracked' || def?.chassis === 'wheeled';
-      const lift = isArmor ? 2.45 : 1.95;
-      const wx = rig.nodes ? rig.badgeX : rig.wx;
-      const wy = (rig.nodes ? rig.badgeY : rig.wy) + lift;
-      const wz = rig.nodes ? rig.badgeZ : rig.wz;
+      const roof = !isSquadCamNow && rig.uncutRoofTopY != null;
+      const lift = roof ? .26 : isSquadCamNow ? .18 : .15;
+      const wx = rig.anchorWX, wz = rig.anchorWZ;
+      const wy = (roof ? rig.uncutRoofTopY : rig.visualTopWorldY) + lift;
       const sp = this.renderer3d.camera.projectToScreen(wx,wy,wz,vwSquadBadge,vhSquadBadge,
         this._scratchProjUnitSp ??= {});
       if (!sp?.visible) continue;
-      const anchorX = sp.x, anchorY = sp.y;
-      if (anchorX < 0 || anchorY < 0 || anchorX > this.viewW || anchorY > this.viewH) continue;
+      const anchorX = sp.x;
+      let anchorY = sp.y;
       const shieldDistance = Math.hypot(wx-eye[0],wy-eye[1],wz-eye[2]);
       const attacked = isEnemy && (targetUid === u.uid ||
         (fire?.status === 'ready' && fire.toX === u.x && fire.toY === u.y));
@@ -6617,16 +6596,34 @@ export class Renderer {
           markerStats.distantCulled++;
           continue;
         }
-        if (this.renderer3d.isBadgeBehindWall(state,wx,wy,wz)) {
-          markerStats.wallCulled++;
-          if (isEnemy) markerStats.squadCamWallOccludedEnemyShieldsCulled++;
-          continue;
-        }
         if (this.renderer3d._squadHiddenRearUnitIds?.has(u.uid)) continue;
       }
       const fade = isSquadCamNow ? fading(shieldDistance) : 0;
       const badgeScale = 1 - .20*fade;
-      const opacity = 1 - .55*fade;
+      const behindWall = isSquadCamNow && this.renderer3d.isBadgeBehindWall(state,wx,wy,wz);
+      const opacity = behindWall ? .5 : 1 - .55*fade;
+      let minDy = 0, maxDy = 0;
+      const maxDx = isSquadCamNow && !isEnemy ? 9 : 0;
+      if (isSquadCamNow) {
+        const top = this.renderer3d.camera.projectToScreen(wx,rig.visualTopWorldY,wz,
+          vwSquadBadge,vhSquadBadge,this._scratchRigTop ??= {});
+        // Include the four-pixel HP strip in the visible bottom edge.
+        const flush = top.y - (isEnemy ? 14 : 12)*badgeScale;
+        anchorY = flush - clamp(flush-anchorY,5,12);
+        minDy = flush-28-anchorY;
+        maxDy = flush-4-anchorY;
+      } else if (!isEnemy && !roof) {
+        const band = tileBand(this.renderer3d.camera,
+          isMarchingNow ? Math.floor(wx/TILE_WORLD_SIZE) : u.x,
+          isMarchingNow ? Math.floor(wz/TILE_WORLD_SIZE) : u.y,
+          rig.visualBaseY,anchorX,vwSquadBadge,vhSquadBadge);
+        if (band.lo <= band.hi) {
+          anchorY = clamp(anchorY,band.lo,band.hi);
+          minDy = band.lo-anchorY;
+          maxDy = band.hi-anchorY;
+        }
+      }
+      if (anchorX < 0 || anchorY < 0 || anchorX > this.viewW || anchorY > this.viewH) continue;
       const tagKey = `unit_tag.${u.typeId}`;
       const rawTag = t(lang, tagKey);
       const baseClassTag = rawTag && rawTag !== tagKey ? rawTag : String(u.typeId || '').toUpperCase().slice(0, 4);
@@ -6778,7 +6775,7 @@ export class Renderer {
       const plate = {
         id: 'unit_'+u.uid, kind:'unit_plate', anchorX, anchorY,
         unitMeta: {uid:u.uid, x:u.x, y:u.y, team:u.team, typeId:u.typeId, anchorX, anchorY,
-          wx, wy, wz, lift, shieldDistance, badgeScale, alpha, attacked, iconKind},
+          wx, wy, wz, lift, minDy, maxDy, maxDx, behindWall, shieldDistance, badgeScale, alpha, attacked, iconKind},
         zOrder: isSel || isHoveredUnit ? 14 : u.typeId==='hq_bunker' ? 12 : 10,
         x:plateLeft, y:plateTop, w:plateW, h:plateH,
         draw: (c, rx, ry, shift, visibility = 1) => {
@@ -8439,6 +8436,8 @@ export class Renderer {
         const hitRect = { ...item.rect };
         nextUnitPlateHitboxes.push({
           ...item.plate.unitMeta,
+          centerX: um.anchorX + (hitRect.x-item.plate.x),
+          centerY: um.anchorY + (hitRect.y-item.plate.y),
           zOrder: item.plate.zOrder || 0,
           rect: hitRect
         });
@@ -12065,22 +12064,6 @@ export class Renderer {
       if (tNorm >= 1) continue;
 
       const p = this._tileToWorld(state, ft.gx, ft.gy);
-      if (
-        this._is3dActive &&
-        this.renderer3d &&
-        (ft.kind === 'damage_hp' || ft.kind === 'ambush_intercept' || ft.kind === 'unit_reaction') &&
-        state.grid?.[Math.round(ft.gy)]?.[Math.round(ft.gx)]?.buildingId
-      ) {
-        const recToast = this.renderer3d.getBuildingCutRec?.(Math.round(ft.gx), Math.round(ft.gy));
-        if (recToast && !recToast.isOutskirts) {
-          if (!recToast.wantCut || (recToast.currentCut || 0) < 0.99) {
-            this.renderer3d.openBuildingCutAtTile?.(state, ft.gx, ft.gy, Math.max(1100, (ft.duration - ft.elapsed) + 1100));
-            if (!recToast.wantCut || (recToast.currentCut || 0) < 0.99) {
-              this.renderer3d._closedRoofInteriorHitsCount = (this.renderer3d._closedRoofInteriorHitsCount || 0) + 1;
-            }
-          }
-        }
-      }
       const lift = tNorm * (ft.kind === 'breach_tag' ? 22 : 28);
       const alpha = tNorm < 0.72 ? 1 : (1 - tNorm) / 0.28;
       const slotY = ft.slotOffsetPx || 0;

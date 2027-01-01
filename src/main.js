@@ -9084,7 +9084,7 @@ export class GameLoop {
                   } else if (act.type === 'hq') {
                     needsPan = !isInStrikeCenterFrame(camX, camY);
                   }
-                  if (act.type === 'fire' || act.type === 'hq') {
+                  if (act.type === 'fire' || (act.type === 'hq' && act.supportId !== 'hq_satellite')) {
                     this.renderer?.renderer3d?.notifyAiVisibleCombatFocus?.(
                       this.state,
                       act.toX ?? fx,
@@ -10029,11 +10029,9 @@ export class GameLoop {
     if (!act) return;
     if ((act.type === 'fire' || (act.type === 'hq' && act.supportId !== 'hq_satellite')) && !opts?.skipHiddenVisuals) {
       const stepAtt = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
-      const stepDef = stepAtt ? getUnitType(stepAtt.typeId) : null;
       this.renderer?.renderer3d?.openCombatCutaways?.(this.state, stepAtt, act.toX, act.toY, {
         fromX: act.fromX ?? stepAtt?.x,
         fromY: act.fromY ?? stepAtt?.y,
-        splashRadiusTiles: act.type === 'hq' ? (act.supportId === 'hq_artillery' ? 1 : 0) : (stepDef?.aoe || 0),
         isIndirectArc: Boolean(act.type === 'hq' || stepAtt?.typeId === 'mor' || stepAtt?.typeId === 'art' || stepAtt?.typeId === 'mrl'),
         isFpv: Boolean(stepAtt?.typeId === 'fpv' || stepAtt?.typeId === 'fpv_fiber')
       });
@@ -10700,10 +10698,8 @@ export class GameLoop {
         fromY: attacker.y,
         toX: pending.tx,
         toY: pending.ty,
-        splashRadiusTiles: def?.aoe || 0,
         flightMs: estShotFlightMs,
-        postImpactHoldMs: 1620,
-        isIndirectArc: attacker.typeId === 'mor' || attacker.typeId === 'art' || attacker.typeId === 'mrl',
+        isIndirectArc: isGrenadeAttack || attacker.typeId === 'mor' || attacker.typeId === 'art' || attacker.typeId === 'mrl',
         isFpv: isFpvLaunchFocus
       });
       this._advanceOnboarding('attack_or_hq');
@@ -11927,7 +11923,6 @@ export class GameLoop {
             snap.hold = { hp: snap.hp, wasVisible: true, holdPreImpact: true, ewZone: snap.ewZone,
               holdTerrain: res.terrainChanges?.some(change => change.degraded) };
             holds.set(snap.uid, snap.hold);
-            this.renderer.renderer3d?.openBuildingCutAtTile(s, snap.x, snap.y, 5200);
           }
           const revealImpact = () => {
             if (this.uiState.holdTerrain === terrainHold) this.uiState.holdTerrain = null;
@@ -11955,12 +11950,9 @@ export class GameLoop {
             this.renderer?.renderer3d?.openCombatCorridorCutaways?.(s, {
               toX: x,
               toY: y,
-              splashRadiusTiles: mode === 'hq_artillery' ? 1 : 0,
               flightMs: salvoSpanMs,
-              postImpactHoldMs: 1620,
               isIndirectArc: true
             });
-            for (const snap of victims) this.renderer.renderer3d?.openBuildingCutAtTile(s, snap.x, snap.y, salvoSpanMs + 1620);
             // Stage 2.19a Node 2.2: Glide main Overview camera to HQ artillery / cruise missile strike epicenter
           if (!this.renderer?.renderer3d?.isSquadCamActive?.()) {
             this._focusOverviewOnTileOptical?.(this.state, x, y, false, 0.45, 0.08);
@@ -13495,7 +13487,6 @@ export class GameLoop {
         if (res?.ok) {
           this._focusImpactZoneAfterAttack(x, y);
           this.renderer?.renderer3d?.openCombatCutaways?.(s, su, x, y, {
-            splashRadiusTiles: suDef?.aoe || 0,
             isIndirectArc: true
           });
         }
@@ -18007,7 +17998,6 @@ export class GameLoop {
       }
       if (camPlan?.isStrike && Number.isFinite(camPlan.targetGx) && Number.isFinite(camPlan.targetGy)) {
         const ordUnitSq = order?.unitId != null ? getUnitById(s, order.unitId) : null;
-        const ordDefSq = ordUnitSq ? getUnitType(ordUnitSq.typeId) : null;
         const isFpvSq = Boolean(ordUnitSq && (ordUnitSq.typeId === 'fpv' || ordUnitSq.typeId === 'fpv_fiber'));
         const tileDSq = Math.hypot(camPlan.targetGx - (camPlan.shooterGx ?? camPlan.targetGx), camPlan.targetGy - (camPlan.shooterGy ?? camPlan.targetGy));
         if (ordUnitSq && order.type === 'attack') {
@@ -18019,10 +18009,8 @@ export class GameLoop {
           fromY: camPlan.shooterGy,
           toX: camPlan.targetGx,
           toY: camPlan.targetGy,
-          splashRadiusTiles: order?.type === 'hq' ? (order.supportId === 'hq_artillery' ? 1 : 0) : (ordDefSq?.aoe || 0),
           preLeadMs: 260,
           flightMs: isFpvSq ? computeFpvStrikeFlightMs(tileDSq, this._autoBattle?.speed || 1) : 620,
-          postImpactHoldMs: 1620,
           isIndirectArc: Boolean(order?.type === 'hq' || ordUnitSq?.typeId === 'mor' || ordUnitSq?.typeId === 'art' || ordUnitSq?.typeId === 'mrl'),
           isFpv: isFpvSq
         });
@@ -18051,10 +18039,9 @@ export class GameLoop {
       360,
       followUid
     );
-    // Prompt 3/5: Pre-open corridor auto-cutaway ~150..350 ms BEFORE Auto-Battle strike fires!
+    // Open the target during camera lead-in. The projectile takes over at launch.
     if (camPlan.isStrike && Number.isFinite(camPlan.targetGx) && Number.isFinite(camPlan.targetGy)) {
       const ordUnit = order?.unitId != null ? getUnitById(s, order.unitId) : null;
-      const ordDef = ordUnit ? getUnitType(ordUnit.typeId) : null;
       const isFpvOrd = Boolean(ordUnit && (ordUnit.typeId === 'fpv' || ordUnit.typeId === 'fpv_fiber'));
       const tileD = Math.hypot(camPlan.targetGx - (camPlan.shooterGx ?? camPlan.targetGx), camPlan.targetGy - (camPlan.shooterGy ?? camPlan.targetGy));
       this.renderer?.renderer3d?.openCombatCorridorCutaways?.(s, {
@@ -18063,10 +18050,8 @@ export class GameLoop {
         fromY: camPlan.shooterGy,
         toX: camPlan.targetGx,
         toY: camPlan.targetGy,
-        splashRadiusTiles: order?.type === 'hq' ? (order.supportId === 'hq_artillery' ? 1 : 0) : (ordDef?.aoe || 0),
         preLeadMs: 360,
         flightMs: isFpvOrd ? computeFpvStrikeFlightMs(tileD, this._autoBattle?.speed || 1) : 620,
-        postImpactHoldMs: 1620,
         isIndirectArc: Boolean(order?.type === 'hq' || ordUnit?.typeId === 'mor' || ordUnit?.typeId === 'art' || ordUnit?.typeId === 'mrl'),
         isFpv: isFpvOrd
       });
