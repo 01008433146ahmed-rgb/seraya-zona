@@ -4,9 +4,9 @@
 // ZERO Minecraft stepped tile cliffs, ZERO green cone trees, ZERO pool-blue!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { canTraverseCellEdge, getCellPortal } from '../../core/map.js?v=6fe11027e5cb';
-import { TILE_WORLD_SIZE, ELEV_WORLD_STEP } from './math3d.js?v=6fe11027e5cb';
-import { MeshBuilder3D, makeRng3D, shadeCol, mixCol } from './meshBuilder.js?v=6fe11027e5cb';
+import { canTraverseCellEdge, getCellPortal } from '../../core/map.js?v=ee37263543a9';
+import { TILE_WORLD_SIZE, ELEV_WORLD_STEP } from './math3d.js?v=ee37263543a9';
+import { MeshBuilder3D, makeRng3D, shadeCol, mixCol } from './meshBuilder.js?v=ee37263543a9';
 
 function getBiomePalette(weather = 'clear') {
   if (weather === 'winter_frost') {

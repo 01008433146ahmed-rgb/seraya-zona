@@ -2,8 +2,15 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=6fe11027e5cb';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=6fe11027e5cb';
+import { isDropCrew } from './view/engine3d/ballistics3d.js?v=ee37263543a9';
+
+// These slots change presentation only. Availability, ammunition, range and
+// damage still come from the crew's standard attack in the simulation.
+function hasFragPresentation(u) {
+  return u && (u.typeId === 'inf' || isDropCrew(u.typeId, getUnitType(u.typeId)));
+}
+import { t, SUPPORTED_LANGS } from './i18n.js?v=ee37263543a9';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=ee37263543a9';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -16,7 +23,7 @@ import {
   getUnitDrillPips,
   getUtilityAp, getAvailableMoveAp, getAvailableCombatAp, spendCombatAp, finishActivation,
   getUnitType
-} from './core/config.js?v=6fe11027e5cb';
+} from './core/config.js?v=ee37263543a9';
 import {
   createInitialState,
   serializeState,
@@ -36,18 +43,18 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=6fe11027e5cb';
-import { revealSector, visibleToPlayer } from './view/visibility.js?v=6fe11027e5cb';
-import { MapEngine } from './core/map.js?v=6fe11027e5cb';
-import { UnitManager, unitNeedsAmmoResupply } from './core/units.js?v=6fe11027e5cb';
-import { CombatSystem } from './core/combat.js?v=6fe11027e5cb';
-import { AIController } from './core/ai.js?v=6fe11027e5cb';
-import { Renderer } from './view/renderer.js?v=6fe11027e5cb';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=6fe11027e5cb';
-import { soundEngine } from './view/sound.js?v=6fe11027e5cb';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=6fe11027e5cb';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=6fe11027e5cb';
-import { damageTracker } from './view/damageModel.js?v=6fe11027e5cb';
+} from './core/state.js?v=ee37263543a9';
+import { revealSector, visibleToPlayer } from './view/visibility.js?v=ee37263543a9';
+import { MapEngine } from './core/map.js?v=ee37263543a9';
+import { UnitManager, unitNeedsAmmoResupply } from './core/units.js?v=ee37263543a9';
+import { CombatSystem } from './core/combat.js?v=ee37263543a9';
+import { AIController } from './core/ai.js?v=ee37263543a9';
+import { Renderer } from './view/renderer.js?v=ee37263543a9';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=ee37263543a9';
+import { soundEngine } from './view/sound.js?v=ee37263543a9';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=ee37263543a9';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=ee37263543a9';
+import { damageTracker } from './view/damageModel.js?v=ee37263543a9';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -55,10 +62,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=6fe11027e5cb';
-import { hangar3d } from './view/hangar3d.js?v=6fe11027e5cb';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=6fe11027e5cb';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=6fe11027e5cb';
+} from './view/metaProgression.js?v=ee37263543a9';
+import { hangar3d } from './view/hangar3d.js?v=ee37263543a9';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=ee37263543a9';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=ee37263543a9';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -68,7 +75,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=6fe11027e5cb';
+} from './ui/interactionRules.js?v=ee37263543a9';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -78,7 +85,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=6fe11027e5cb';
+} from './ui/hommLoopHud.js?v=ee37263543a9';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -91,8 +98,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=6fe11027e5cb';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=6fe11027e5cb';
+} from './ui/tacticalPickups.js?v=ee37263543a9';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=ee37263543a9';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -152,8 +159,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind, smokeObservation, describeSmoke
-} from './ui/tacticalDirector.js?v=6fe11027e5cb';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=6fe11027e5cb';
+} from './ui/tacticalDirector.js?v=ee37263543a9';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=ee37263543a9';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -168,7 +175,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=6fe11027e5cb';
+} from './view/demoDirector.js?v=ee37263543a9';
 import {
   loadProfile,
   updateSavedSettings,
@@ -180,14 +187,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=6fe11027e5cb';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=6fe11027e5cb';
+} from './view/storage.js?v=ee37263543a9';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=ee37263543a9';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=6fe11027e5cb';
+} from './data/bakhmutPolygon.js?v=ee37263543a9';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -727,6 +734,8 @@ export class GameLoop {
     this._lockDarkNightPreset();
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.hoverWeaponPreview = null;
     this.ui?.clearOffscreenThreats?.();
     this._lastMoveAckAtMs = 0;
@@ -872,6 +881,8 @@ export class GameLoop {
       this.uiState.inLabyrinthQuarter = false;
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.spotterAimMode = false;
       this._lastSquadIncomingFireMs = 0;
       soundEngine.setSquadCamFilter(false, false);
@@ -1583,13 +1594,34 @@ export class GameLoop {
       this.uiState.squadCamUnitId = u.uid;
     }
 
-    if (isAlreadyDefending) return false;
+    if (isAlreadyDefending) {
+      if (isHumanManualOrder) {
+        const lang = s.lang || 'ru';
+        soundEngine.playAlert('warn');
+        this.ui?.pulseBlockedFeedback?.('hud6a-tact-defend', u.uid);
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.already_defending_toast'), '', 'warn', 2400, { anchor: 'dock' });
+      }
+      return false;
+    }
 
     if (!UnitManager.canUnitActivateDefend(s, u)) {
       if (isHumanManualOrder) {
         const lang = s.lang || 'ru';
+        const curAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
+        const maxAp = Math.max(1, Math.round(u.maxMoveAp || def?.maxMoveAp || u.maxAp || def?.ap || 3));
         soundEngine.playAlert('warn');
-        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.no_ap_defend_toast'), '', 'warn', 2100);
+        this.ui?.pulseBlockedFeedback?.('hud6a-tact-defend', u.uid);
+        let msg;
+        if (curAp <= 0) {
+          msg = t(lang, 'hud6a.no_ap_exact_toast', { max: maxAp });
+        } else if (curAp < 1) {
+          msg = t(lang, 'hud6a.not_enough_ap_exact_toast', { ap: curAp, max: maxAp });
+        } else if (u.typeId === 'ew' || u.typeId === 'rer_station') {
+          msg = t(lang, 'hud6a.ew_passive_toast');
+        } else {
+          msg = t(lang, 'hud6a.no_ap_defend_toast');
+        }
+        this.ui?.showClickFeedback?.(null, null, msg, '', 'warn', 2400, { anchor: 'dock' });
       }
       return false;
     }
@@ -1655,6 +1687,8 @@ export class GameLoop {
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverOverwatchThreats = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.hoverRpgBreach = null;
     this.uiState.hoverReachableMove = false;
     this.uiState.hoveredEnemy = null;
@@ -1684,7 +1718,7 @@ export class GameLoop {
     this.ui?.invalidateHud6aCache?.();
     this.ui.updateHud(s, this.uiState);
     if (this.uiState.autoCycleUnit !== false && !this._autoBattle?.active && !isBakhmutPolygonScenario(s)) {
-      this._scheduleAutoNextSquad(u.uid, 280, { afterDefend: true });
+      this._scheduleAutoNextSquad(u.uid, 370, { afterDefend: true });
       return true;
     }
     return true;
@@ -2034,7 +2068,7 @@ export class GameLoop {
       // Wait strictly until full march completion (`arrivingSettle -> idle`, i.e. deletion from `_unitMarches`)
       const m = r3d._unitMarches?.get?.(originUnitId);
       if (m) return true;
-      if (!opts?.afterMove) {
+      if (!opts?.afterMove && !opts?.afterDefend) {
         const actAnim = r3d._unitActionAnims?.get?.(originUnitId);
         if (actAnim) return true;
       }
@@ -2088,7 +2122,7 @@ export class GameLoop {
     if (s.over || s.activeTeam !== 'player') return;
     this._pendingAutoAdvance = {
       originUnitId,
-      delayMs: Math.max(220, Math.min(320, Number(delayMs) || 260)),
+      delayMs: Math.max(220, Math.min(420, Number(delayMs) || 260)),
       afterMove: Boolean(opts?.afterMove),
       afterDefend: Boolean(opts?.afterDefend),
       afterHqResupply: Boolean(opts?.afterHqResupply),
@@ -2152,6 +2186,7 @@ export class GameLoop {
     // immediately syncs from "ОБЗОР СЕКТОРА / НАЗАД К КАРТЕ" -> "ВИД ОТ ОТРЯДА / ПОГРУЖЕНИЕ"!
     this.ui?.invalidateHud6aCache?.();
     this.ui?.updateHud?.(cur, this.uiState);
+    this.ui?.showClickFeedback?.(null, null, t(cur.lang || 'ru', 'hud6a.all_squads_done_toast'), '', 'info', 2800, { anchor: 'dock' });
     return true;
   }
 
@@ -2232,6 +2267,20 @@ export class GameLoop {
       return;
     }
     this._turnEndPullbackDone = false;
+    if (req.afterDefend && !this.isSquadCamActive()) {
+      const r3d = this.renderer?.renderer3d;
+      let inComfortZone = false;
+      if (r3d?.camera?.projectToScreen && r3d.viewW > 0 && r3d.viewH > 0) {
+        const p = r3d.camera.projectToScreen(nextFree.x * 2 + 1, 0.5, nextFree.y * 2 + 1, r3d.viewW, r3d.viewH, {});
+        inComfortZone = Boolean(
+          p && p.visible &&
+          p.x >= r3d.viewW * 0.16 && p.x <= r3d.viewW * 0.84 &&
+          p.y >= r3d.viewH * 0.16 && p.y <= r3d.viewH * 0.82
+        );
+      }
+      this.selectUnitById(nextFree.uid, { fromAutoSwitch: true, noCamera: inComfortZone, forceCenter: false });
+      return;
+    }
     this.selectUnitById(nextFree.uid, { fromAutoSwitch: true, forceCenter: true });
   }
 
@@ -2262,6 +2311,8 @@ export class GameLoop {
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.squadHqPickerOpen = false;
     this._clearRecommendedWeaponSlot();
     this._resetStreetTacticalState();
@@ -3474,6 +3525,8 @@ export class GameLoop {
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.spotterAimMode = false;
     this.uiState.squadHqPickerOpen = false;
     this.uiState.squadRosterOpen = false;
@@ -3725,7 +3778,8 @@ export class GameLoop {
     const su = this.state ? getSelectedUnit(this.state) : null;
     if (this.state && su && su.alive && su.team === 'player' && !opts?.force) {
       if (!opts.silent && !opts.clearExplicit && this._rejectJammedRadio(su)) return this.uiState.assaultWeaponMode || 'mg';
-      if ((valid === 'grenade' || valid === 'rpg') && su.typeId !== 'ass') {
+      if ((valid === 'grenade' || valid === 'rpg') && su.typeId !== 'ass' &&
+          !(valid === 'grenade' && hasFragPresentation(su) && this.renderer?.renderer3d?.available)) {
         return this.uiState.assaultWeaponMode || 'mg';
       }
       const isSupportDock = su.typeId === 'ew' || su.typeId === 'rer_station' || su.typeId === 'supply_truck';
@@ -3756,21 +3810,34 @@ export class GameLoop {
       }
       const outOfBat = Boolean(su.maxBattery != null && su.maxBattery > 0 && (su.battery ?? 0) <= 0);
       if (valid === 'grenade' || valid === 'rpg' || (valid === 'mg' && !isSupportDock && !opts?.clearExplicit)) {
-        const chk = canUnitUseWeaponSlot(this.state, su, valid);
+        const chk = canUnitUseWeaponSlot(this.state, su, valid === 'grenade' && hasFragPresentation(su) ? 'mg' : valid);
         if (!chk.ok || outOfBat) {
           if (!opts?.silent) {
             soundEngine.playAlert('warn');
             const lang = this.state.lang || 'ru';
+            const suDef = getUnitType(su.typeId);
+            const curAp = Math.max(0, Math.floor((su.ap || 0) + 1e-6));
+            const maxAp = Math.max(1, Math.round(su.maxMoveAp || suDef?.maxMoveAp || su.maxAp || suDef?.ap || 3));
             const msg = outOfBat
               ? t(lang, 'fail.no_battery')
               : (chk.reason === 'no_ammo'
-                ? t(lang, 'target.blocked_ammo')
-                : t(lang, 'click.no_ap_fire_t', { need: chk.cost }));
-            this.ui?.showClickFeedback?.(null, null, msg, '', 'warn', 1900);
+                ? t(lang, 'hud6a.out_of_ammo_toast')
+                : (curAp <= 0
+                  ? t(lang, 'hud6a.no_ap_exact_toast', { max: maxAp })
+                  : t(lang, 'hud6a.not_enough_ap_exact_toast', { ap: curAp, max: maxAp })));
+            this.ui?.pulseBlockedFeedback?.(`hud6a-w-${valid}`, su.uid);
+            this.ui?.showClickFeedback?.(null, null, msg, '', 'warn', 2400, { anchor: 'dock' });
           }
           this.ui?.invalidateHud6aCache?.();
           this.ui.updateHud(this.state, this.uiState);
           return this.uiState.assaultWeaponMode || 'mg';
+        }
+        if (valid === 'mg' && (su.typeId === 'mor' || su.typeId === 'mortar') && !opts?.silent && !opts?.clearExplicit) {
+          const mortarHint = this.ui?._computeMortarNoSpotBannerText?.(this.state, this.uiState, this.state.lang || 'ru');
+          if (mortarHint) {
+            soundEngine.playAlert('warn');
+            this.ui?.showClickFeedback?.(null, null, mortarHint, '', 'warn', 2600, { anchor: 'dock' });
+          }
         }
       }
     }
@@ -3779,7 +3846,7 @@ export class GameLoop {
     if (!opts?.silent && !opts?.clearExplicit && su) {
       this.uiState.weaponExplicitUid = su.uid;
       this.uiState.weaponExplicitSlot = valid;
-      if (valid === 'mg' && (su.typeId === 'fpv' || su.typeId === 'fpv_fiber')) {
+      if ((valid === 'mg' || valid === 'grenade') && (su.typeId === 'fpv' || su.typeId === 'fpv_fiber')) {
         setActionMode(this.state, 'fpv_launch');
       }
     } else if (opts?.clearExplicit) {
@@ -3798,7 +3865,7 @@ export class GameLoop {
         isInBounds(this.state, hovNow.x, hovNow.y) &&
         !(hovNow.x === su.x && hovNow.y === su.y)
       ) {
-        const effR = CombatSystem.getEffectiveAttackRange(this.state, su, { weaponMode: valid });
+        const effR = CombatSystem.getEffectiveAttackRange(this.state, su, su.typeId === 'ass' ? { weaponMode: valid } : null);
         const maxR = effR?.maxRange || (valid === 'rpg' ? 3 : 2);
         const minR = effR?.minRange || 1;
         const dHov = MapEngine.manhattanDist(su.x, su.y, hovNow.x, hovNow.y);
@@ -3808,7 +3875,8 @@ export class GameLoop {
         const allyOcc = Boolean(occU && occU.alive && occU.team === 'player');
         const tlObj = getTile(this.state, hovNow.x, hovNow.y);
         const solidBlind = Boolean(tlObj && tlObj.type === 'urban_block' && !(valid === 'rpg' && CombatSystem.canRpgBreachTile?.(this.state, su, hovNow.x, hovNow.y)));
-        keepInitialHover = dHov >= minR && dHov <= maxR && losOk && !allyOcc && !solidBlind;
+        keepInitialHover = dHov >= minR && dHov <= maxR && !allyOcc &&
+          (isDropCrew(su.typeId, getUnitType(su.typeId)) || (losOk && !solidBlind));
       }
       if (!keepInitialHover) {
         this._lastHoverKey = '';
@@ -6291,7 +6359,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=6fe11027e5cb')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=ee37263543a9')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -7526,6 +7594,8 @@ export class GameLoop {
       this.uiState.hoverIncomingFireFan = null;
       this.uiState.hoverOverwatchThreats = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.coverMagnetTile = null;
       this.uiState.hoverBlockedTile = null;
       this.uiState.hoverRpgBreach = null;
@@ -7538,6 +7608,8 @@ export class GameLoop {
       this.uiState.weaponAimMode = false;
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.weaponExplicitUid = null;
       this.uiState.weaponExplicitSlot = null;
       this.uiState.hoveredWeaponSlot = null;
@@ -7772,6 +7844,8 @@ export class GameLoop {
     this.uiState.weaponExplicitUid = null;
     this.uiState.weaponExplicitSlot = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.abilityZone = null;
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
@@ -9495,6 +9569,8 @@ export class GameLoop {
       this.uiState.spotterTarget = null;
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.hoverEngPreview = null;
       this.uiState.hoverRpgBreach = null;
       if (this.state.pendingCombat) {
@@ -10590,6 +10666,8 @@ export class GameLoop {
     this.uiState.targetCallouts = null;
     this.uiState.guideArc3D = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.hoverReachableMove = false;
     this.renderer?.clearTacticalAlert?.();
     this.ui?.hideTacticalAlertBanner?.();
@@ -10669,15 +10747,19 @@ export class GameLoop {
       }
     }
 
-    const isGrenadeAttack = Boolean(
-      attacker.typeId === 'ass' && this.uiState.assaultWeaponMode === 'grenade'
-    );
+    // The commander issues standard FPV attack orders. Represent anti-personnel
+    // sorties as drops, keeping the dedicated dive for armour and slot one.
+    const fragSelected = (order?.weaponMode ?? this.uiState.assaultWeaponMode) === 'grenade';
+    const vog = Boolean(this.renderer?.renderer3d?.available && isDropCrew(attacker.typeId, def) &&
+      (fragSelected || (order && defTypePre?.chassis === 'foot' && !defTypePre.armor && !defTypePre.staticObj)));
+    const infantryFrag = Boolean(this.renderer?.renderer3d?.available && attacker.typeId === 'inf' && fragSelected);
+    const isGrenadeAttack = vog || infantryFrag || (attacker.typeId === 'ass' && fragSelected);
     const activeAssWpnCore = (attacker.team === 'player' && attacker.typeId === 'ass')
       ? (this.uiState.assaultWeaponMode || 'mg')
       : null;
     const isSyncedOrdnance3D = Boolean(
       this.renderer?.renderer3d?.available && (
-        activeAssWpnCore === 'grenade' ||
+        isGrenadeAttack ||
         activeAssWpnCore === 'rpg' ||
         attacker.typeId === 'mor' ||
         attacker.typeId === 'art' ||
@@ -10703,7 +10785,7 @@ export class GameLoop {
       attacker._expendedBySelfFpv = true;
     }
     if (res?.ok) {
-      const isFpvLaunchFocus = attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber';
+      const isFpvLaunchFocus = !vog && (attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber');
       const isMortarLaunchFocus = attacker.typeId === 'mor' || attacker.typeId === 'mortar';
       const curSpdForShot = this._autoBattle?.active ? (this._autoBattle.speed || 1) : (Number(this.uiState?.animSpeed) || 1);
       const shotTileDist = Math.hypot(pending.tx - attacker.x, pending.ty - attacker.y);
@@ -10939,8 +11021,9 @@ export class GameLoop {
       let dedicatedImpactMs = null;
       let syncedContactHandled = false;
       const useDedicatedManpads = Boolean(!activeAssaultWeapon && attacker.typeId === 'atg' && isAirTarget);
-      if ((activeAssaultWeapon && assaultProfile) || useDedicatedManpads) {
-        const fxMode = useDedicatedManpads
+      const fragPresentation = (vog || infantryFrag) && !res?.jammed;
+      if ((activeAssaultWeapon && assaultProfile) || useDedicatedManpads || fragPresentation) {
+        const fxMode = fragPresentation ? 'grenade' : useDedicatedManpads
           ? 'manpads'
           : (activeAssaultWeapon === 'rpg' && isAirTarget ? 'manpads' : activeAssaultWeapon);
         let appliedBonusDmg = 0;
@@ -10989,14 +11072,15 @@ export class GameLoop {
           deferredContactHighlightRefresh = true;
           handledWeaponAudio = true;
           if (fxMode === 'grenade') {
-            soundEngine.playGrenadeThrow?.(atkPan);
+            if (vog) soundEngine.playDrone(def.controlLink === 'fiber_optic', atkPan);
+            else soundEngine.playGrenadeThrow?.(atkPan);
             soundEngine.playTacticalVoice?.('grenade');
           } else {
             soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
             soundEngine.playTacticalVoice?.('rpg');
           }
           let contactApplied = false;
-          onOrdnanceContact = () => {
+          onOrdnanceContact = (contactY) => {
             if (contactApplied || this._matchSession !== matchSessionAtShot || !this.state) return;
             contactApplied = true;
             if (!this.uiState.spentAmbushUnitIds) this.uiState.spentAmbushUnitIds = new Set();
@@ -11042,7 +11126,8 @@ export class GameLoop {
                 skipGenericProjectile: true,
                 fixedImpactMs: 0,
                 immediate: true,
-                targetIsAir: isAirTarget
+                targetIsAir: isAirTarget,
+                groundImpact: fxMode === 'grenade' ? { x: pending.tx, y: pending.ty, contactY } : null
               });
             }
             if (artBoost) {
@@ -11127,7 +11212,7 @@ export class GameLoop {
               }
             } : null;
         let mortarContactApplied = false;
-        const onMortarContact = () => {
+        const onMortarContact = (contactY) => {
           if (mortarContactApplied || this._matchSession !== matchSessionAtShot || !this.state) return;
           mortarContactApplied = true;
           if (flight) {
@@ -11176,7 +11261,9 @@ export class GameLoop {
               skipGenericProjectile: true,
               fixedImpactMs: 0,
               immediate: true,
-              targetIsAir: isAirTarget
+              targetIsAir: isAirTarget,
+              groundImpact: attacker.typeId === 'mor' || attacker.typeId === 'mortar'
+                ? { x: pending.tx, y: pending.ty, contactY } : null
             });
           }
           for (let ri = 0; ri < deferredRankUpFns.length; ri++) {
@@ -11440,7 +11527,7 @@ export class GameLoop {
         syncedWithPip: true
       });
     }
-    const syncedGhostDelayMs = isSyncedOrdnance3D ? 1200 : undefined;
+    const syncedGhostDelayMs = isSyncedOrdnance3D ? (vog ? 3000 : 1200) : undefined;
     this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty, {
       handledByInWorldFpv: Boolean(pipSpec1?._usedInWorldFpv),
       preStrikeDelayMs: usedDemo3dPip ? 3200 : syncedGhostDelayMs,
@@ -11481,10 +11568,12 @@ export class GameLoop {
     this.uiState.weaponExplicitSlot = null;
     this.uiState.weaponExplicitUid = null;
     // Always cleanly disarm grenade/rpg/knife sub-modes after throwing/firing or when AP reaches 0
-    if (attacker.typeId === 'ass' && (activeAssaultWeapon === 'grenade' || activeAssaultWeapon === 'knife' || (attacker.ap || 0) <= 0)) {
+    if (vog || infantryFrag || (attacker.typeId === 'ass' && (activeAssaultWeapon === 'grenade' || activeAssaultWeapon === 'knife' || (attacker.ap || 0) <= 0))) {
       this.uiState.assaultWeaponMode = 'mg';
     }
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.hoverSmokeTiles = null;
     this.uiState.hoverEngPreview = null;
     this.uiState.hoverRpgBreach = null;
@@ -13199,6 +13288,8 @@ export class GameLoop {
     ) {
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       setActionMode(s, 'normal');
       soundEngine.playUiClick();
       this._recomputeHighlights();
@@ -13255,6 +13346,8 @@ export class GameLoop {
         this.uiState.hoverIncomingFireFan = null;
         this.uiState.hoverOverwatchThreats = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
         this.uiState.hoverReachableMove = false;
         this.uiState.hoverFireLine = null;
         this.uiState.hoveredEnemy = null;
@@ -13835,6 +13928,23 @@ export class GameLoop {
       }
     }
 
+    if (su && (su.typeId === 'mor' || su.typeId === 'mortar') && Math.floor((su.ap || 0) + 1e-6) > 0) {
+      const effR = CombatSystem.getEffectiveAttackRange(s, su, null);
+      const dMor = MapEngine.manhattanDist(su.x, su.y, x, y);
+      if (dMor >= (effR?.minRange ?? 2) && dMor <= (effR?.maxRange ?? 6)) {
+        const curTurn = s.turn || 1;
+        const activeSmoke = (s.smokeTiles || []).filter((sm) => sm && (sm.expiresTurn == null || sm.expiresTurn >= curTurn));
+        const smokedHere = Boolean(MapEngine.isTileSmoked?.(s, x, y));
+        if (smokedHere || activeSmoke.length > 0) {
+          this.ui?.showClickFeedback?.(screenX, screenY, t(lang, 'hud6a.mortar_tile_smoke_no_spot'), '', 'warn', 2400, { anchor: 'dock' });
+          return;
+        }
+        if (fogged) {
+          this.ui?.showClickFeedback?.(screenX, screenY, t(lang, 'hud6a.mortar_tile_unspotted'), '', 'warn', 2400, { anchor: 'dock' });
+          return;
+        }
+      }
+    }
     if (fogged && (s.highlights?.move?.length || 0) > 0 && !Number.isFinite(MapEngine.getMoveCost(s, su, x, y))) {
       emitDenial(t(lang, 'click.fog_t'), t(lang, 'click.fog_a'), 'info');
       return;
@@ -14793,7 +14903,7 @@ export class GameLoop {
       suForWpnNoHov &&
       suForWpnNoHov.alive &&
       suForWpnNoHov.team === 'player' &&
-      suForWpnNoHov.typeId === 'ass' &&
+      (suForWpnNoHov.typeId === 'ass' || hasFragPresentation(suForWpnNoHov)) &&
       (this.uiState.assaultWeaponMode === 'grenade' || this.uiState.assaultWeaponMode === 'rpg' || this.uiState.assaultWeaponMode === 'knife')
     );
       this.uiState.hoverIncomingFireFan = null;
@@ -14833,7 +14943,7 @@ export class GameLoop {
       su &&
       su.alive &&
       su.team === 'player' &&
-      su.typeId === 'ass' &&
+      (su.typeId === 'ass' || hasFragPresentation(su)) &&
       (this.uiState.assaultWeaponMode === 'grenade' || this.uiState.assaultWeaponMode === 'rpg' || this.uiState.assaultWeaponMode === 'knife')
     );
     this.uiState.hoverIncomingFireFan = null;
@@ -14906,18 +15016,19 @@ export class GameLoop {
       su &&
       su.alive &&
       su.team === 'player' &&
-      su.typeId === 'ass' &&
+      (su.typeId === 'ass' || (hasFragPresentation(su) && this.uiState.assaultWeaponMode === 'grenade')) &&
       !su.acted &&
       !su.entrenched &&
       getAvailableCombatAp(su) > 0 &&
       !this.renderer?.renderer3d?._unitMarches?.has?.(su.uid) &&
-      (s.activeActionMode === 'normal' || s.activeActionMode === 'fire_mode') &&
+      (s.activeActionMode === 'normal' || s.activeActionMode === 'fire_mode' || s.activeActionMode === 'fpv_launch') &&
       (this.uiState.assaultWeaponMode === 'grenade' || this.uiState.assaultWeaponMode === 'rpg') &&
       !(x === su.x && y === su.y) &&
       isInBounds(s, x, y)
     ) ? this.uiState.assaultWeaponMode : null;
     if (activeWpnPreviewMode) {
-      const wpnOpts = { weaponMode: activeWpnPreviewMode };
+      const wpnOpts = su.typeId === 'ass' ? { weaponMode: activeWpnPreviewMode } : {};
+      const aerial = isDropCrew(su.typeId, getUnitType(su.typeId));
       const pvCore = CombatSystem.previewAttack(s, su, x, y, wpnOpts);
       const effRange = CombatSystem.getEffectiveAttackRange(s, su, wpnOpts);
       const maxRange = effRange?.maxRange || (activeWpnPreviewMode === 'rpg' ? 3 : 2);
@@ -14925,9 +15036,9 @@ export class GameLoop {
       const dist = MapEngine.manhattanDist(su.x, su.y, x, y);
       const hasEnemyTarget = Boolean(isVisibleEnemy);
       const coreExec = hasEnemyTarget ? CombatSystem.canExecutePlayerAttack(s, su, x, y, wpnOpts) : null;
-      const losBlocker = MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null;
-      const losOk = !losBlocker && MapEngine.hasLos(s, su.x, su.y, x, y);
-      const apNeed = getWeaponActionApCost(s, su, activeWpnPreviewMode);
+      const losBlocker = aerial ? null : MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null;
+      const losOk = aerial || (!losBlocker && MapEngine.hasLos(s, su.x, su.y, x, y));
+      const apNeed = getWeaponActionApCost(s, su, wpnOpts?.weaponMode || 'mg');
       const hasEnoughAp = getAvailableCombatAp(su) >= apNeed;
       const targetTileObj = getTile(s, x, y);
       const isRpgBreachable = Boolean(
@@ -15598,6 +15709,22 @@ export class GameLoop {
         // Stage 2.13b-fix3 Node 3: All hover refusal/blocked messages go strictly to the fixed top slot below the compass!
         this.uiState._cursorApPillText = '';
         this.ui.updateHoverWarning(0, 0, hoverRefusalTxt, 'danger', { dangerIcon: false, anchorAtTile: false });
+      } else if (su && (su.typeId === 'mor' || su.typeId === 'mortar') && Math.floor((su.ap || 0) + 1e-6) > 0 && !this.uiState.hoverFireLine) {
+        const effRM = CombatSystem.getEffectiveAttackRange(s, su, null);
+        const dMorH = MapEngine.manhattanDist(su.x, su.y, x, y);
+        const fogH = s.fog?.player?.[y]?.[x] === 1;
+        const smH = Boolean(MapEngine.isTileSmoked?.(s, x, y));
+        const hasAnySmokeH = Array.isArray(s.smokeTiles) && s.smokeTiles.some((sm) => sm && (sm.expiresTurn == null || sm.expiresTurn >= (s.turn || 1)));
+        if (dMorH >= (effRM?.minRange ?? 2) && dMorH <= (effRM?.maxRange ?? 6) && (smH || (fogH && hasAnySmokeH) || fogH)) {
+          const mHoverMsg = (smH || hasAnySmokeH)
+            ? t(s.lang, 'hud6a.mortar_tile_smoke_no_spot')
+            : t(s.lang, 'hud6a.mortar_tile_unspotted');
+          this.uiState._cursorApPillText = '';
+          this.ui.updateHoverWarning(0, 0, mHoverMsg, 'warn', { dangerIcon: false, anchorAtTile: false });
+        } else {
+          this.uiState._cursorApPillText = '';
+          this.ui.updateHoverWarning(0, 0, '');
+        }
       } else {
         this.uiState._cursorApPillText = '';
         this.ui.updateHoverWarning(0, 0, '');
@@ -16206,7 +16333,7 @@ export class GameLoop {
       this.undoLastStep();
       return;
     }
-    if (e.code === 'KeyF' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if ((e.code === 'KeyF' || e.code === 'KeyG') && !e.ctrlKey && !e.altKey && !e.metaKey) {
       const selF = !this._cinemaDemo?.active && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over
         ? getSelectedUnit(this.state)
         : null;
@@ -16367,6 +16494,8 @@ export class GameLoop {
         this.uiState.weaponExplicitUid = null;
         this.uiState.weaponExplicitSlot = null;
         this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
         this.uiState.assaultWeaponMode = 'mg';
         this.dismissGuide();
         this.ui?.invalidateHud6aCache?.();
@@ -17927,6 +18056,8 @@ export class GameLoop {
       this._sanitizePlayerInputLocks();
       r3d?.cancelSmoothOverviewGlide?.();
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.weaponExplicitUid = this.uiState.weaponExplicitSlot = null;
       this.uiState.weaponAimMode = false;
       const selected = getSelectedUnit(this.state);

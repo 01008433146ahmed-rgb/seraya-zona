@@ -5,14 +5,14 @@
 // Zero core mutations, zero external dependencies.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { deserializeState, serializeState } from '../core/state.js?v=6fe11027e5cb';
+import { deserializeState, serializeState } from '../core/state.js?v=ee37263543a9';
 import {
   VK_STORAGE_CHUNK_MAX_BYTES,
   crc32String,
   getSafeLocalStorage,
   updateDebugPlatformTelemetry,
   vkPlayBridge
-} from '../platform/vkplayBridge.js?v=6fe11027e5cb';
+} from '../platform/vkplayBridge.js?v=ee37263543a9';
 
 const STORAGE_KEY = 'gz2026_vkplay_profile_v1';
 const ACTIVE_MATCH_KEY = 'gz2026_active_match_v1';

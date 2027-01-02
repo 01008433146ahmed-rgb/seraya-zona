@@ -23,7 +23,7 @@ import {
   getDefaultSecondaryObjectiveForScenario,
   getScenarioById,
   getTimeOfDayForTurn
-} from './config.js?v=6fe11027e5cb';
+} from './config.js?v=ee37263543a9';
 
 export const ACTION_MODES = Object.freeze([
   'normal',

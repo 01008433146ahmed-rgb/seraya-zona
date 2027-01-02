@@ -9,8 +9,8 @@
 //   - Compact 1-line Army Export / Import (Base64URL + schema version + CRC32 checksum)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { UNIT_TYPES, UNIT_LIST } from '../core/config.js?v=6fe11027e5cb';
-import { crc32String, bytesToBase64Url, base64UrlToBytes } from '../platform/vkplayBridge.js?v=6fe11027e5cb';
+import { UNIT_TYPES, UNIT_LIST } from '../core/config.js?v=ee37263543a9';
+import { crc32String, bytesToBase64Url, base64UrlToBytes } from '../platform/vkplayBridge.js?v=ee37263543a9';
 
 export const ECHELONS = Object.freeze([
   { id: 'recon', label: 'Разведка / Авангард', color: '#38bdf8', categories: ['recon', 'drone', 'infantry'] },

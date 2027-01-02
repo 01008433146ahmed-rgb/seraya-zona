@@ -13,8 +13,8 @@
 // verifying `src/core/ -> aDamageMask -> QuarksVfx -> TacticalAudio -> UI`.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { UNIT_TYPES } from '../core/config.js?v=6fe11027e5cb';
-import { encodeDamageMask } from './three25dRenderer.js?v=6fe11027e5cb';
+import { UNIT_TYPES } from '../core/config.js?v=ee37263543a9';
+import { encodeDamageMask } from './three25dRenderer.js?v=ee37263543a9';
 
 export const PAPERDOLL_NODES = Object.freeze([
   { id: 'hull_front',   label: 'Корпус (ВЛД/Борт)',     bitField: 'hull',   svgRect: [78, 56, 84, 52],  debuffLabel: 'Стойкость брони' },

@@ -5,7 +5,7 @@
 //   [px, py, pz,  nx, ny, nz,  r, g, b,  specMetal, thermalHeat]
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { mat4Identity, mat4Mul, mat4TRS } from './math3d.js?v=6fe11027e5cb';
+import { mat4Identity, mat4Mul, mat4TRS } from './math3d.js?v=ee37263543a9';
 
 export const VERTEX_FLOATS = 11;
 export const VERTEX_STRIDE = VERTEX_FLOATS * 4;

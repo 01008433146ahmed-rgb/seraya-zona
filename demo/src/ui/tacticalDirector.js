@@ -1,5 +1,5 @@
-import { t } from '../i18n.js?v=6fe11027e5cb';
-import { visibleToPlayer } from '../view/visibility.js?v=6fe11027e5cb';
+import { t } from '../i18n.js?v=ee37263543a9';
+import { visibleToPlayer } from '../view/visibility.js?v=ee37263543a9';
 // ═══════════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Semi-Auto "Smart HQ [Auto]" Tactical Director
 // 100% UI / presentation-layer advisor & click-guard (ZERO src/core/ edits!)
@@ -18,15 +18,15 @@ import { visibleToPlayer } from '../view/visibility.js?v=6fe11027e5cb';
 //      "Pull Up Behind Infantry (Into Cover)" + End-Turn Rear-Echelon Safety Check.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=6fe11027e5cb';
-import { getUnitType, getUtilityAp, getAvailableMoveAp, spendCombatAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=6fe11027e5cb';
-import { MapEngine } from '../core/map.js?v=6fe11027e5cb';
-import { CombatSystem } from '../core/combat.js?v=6fe11027e5cb';
-import { UnitManager, previewIdleRecovery } from '../core/units.js?v=6fe11027e5cb';
-import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=6fe11027e5cb';
+import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=ee37263543a9';
+import { getUnitType, getUtilityAp, getAvailableMoveAp, spendCombatAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=ee37263543a9';
+import { MapEngine } from '../core/map.js?v=ee37263543a9';
+import { CombatSystem } from '../core/combat.js?v=ee37263543a9';
+import { UnitManager, previewIdleRecovery } from '../core/units.js?v=ee37263543a9';
+import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=ee37263543a9';
 export { previewIdleRecovery };
-import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=6fe11027e5cb';
-import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=6fe11027e5cb';
+import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=ee37263543a9';
+import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=ee37263543a9';
 
 export function hasTucha(type) {
   return ['tnk', 'btr', 'apc', 'ifv', 'ew'].includes(type);

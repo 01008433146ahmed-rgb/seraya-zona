@@ -1,5 +1,5 @@
-import { getTile } from '../../core/state.js?v=6fe11027e5cb';
-import { clamp, mat4Mul, mat4TRS, TILE_WORLD_SIZE as CELL } from './math3d.js?v=6fe11027e5cb';
+import { getTile } from '../../core/state.js?v=ee37263543a9';
+import { clamp, mat4Mul, mat4TRS, TILE_WORLD_SIZE as CELL } from './math3d.js?v=ee37263543a9';
 
 const center = n => (n + .5) * CELL;
 const isBlockedWorld = (state, wx, wz) => {

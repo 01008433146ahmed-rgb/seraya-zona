@@ -1,15 +1,16 @@
-import { bakhmutCrosswalks, isBakhmutBattleShell } from './engine3d/terrain3dMeshes.js?v=6fe11027e5cb';
+import { isDropCrew } from './engine3d/ballistics3d.js?v=ee37263543a9';
+import { bakhmutCrosswalks, isBakhmutBattleShell } from './engine3d/terrain3dMeshes.js?v=ee37263543a9';
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=6fe11027e5cb';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=6fe11027e5cb';
-import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=6fe11027e5cb';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=6fe11027e5cb';
-import { titleDiorama3d } from './titleDiorama3d.js?v=6fe11027e5cb';
-import { titleMenuFx } from './titleMenuFx.js?v=6fe11027e5cb';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=6fe11027e5cb';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=ee37263543a9';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js?v=ee37263543a9';
+import { getScenarioMaxTurns, hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=ee37263543a9';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=ee37263543a9';
+import { titleDiorama3d } from './titleDiorama3d.js?v=ee37263543a9';
+import { titleMenuFx } from './titleMenuFx.js?v=ee37263543a9';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=ee37263543a9';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -25,13 +26,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=6fe11027e5cb';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=6fe11027e5cb';
+} from '../ui/tacticalDirector.js?v=ee37263543a9';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=ee37263543a9';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=6fe11027e5cb';
+} from '../ui/battleBriefingGuide.js?v=ee37263543a9';
 import {
   damageTracker,
   getSectorCatalog,
@@ -39,7 +40,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=6fe11027e5cb';
+} from './damageModel.js?v=ee37263543a9';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -75,7 +76,7 @@ import {
   getUnitType, getAvailableCombatAp, getAvailableMoveAp,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=6fe11027e5cb';
+} from '../core/config.js?v=ee37263543a9';
 import {
   createInitialState,
   isInBounds,
@@ -85,13 +86,13 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=6fe11027e5cb';
-import { UnitManager } from '../core/units.js?v=6fe11027e5cb';
-import { visibleToPlayer } from './visibility.js?v=6fe11027e5cb';
-import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=6fe11027e5cb';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=6fe11027e5cb';
-import { getWeaponActionApCost, canUnitUseWeaponSlot, radioLinkBlocked } from '../ui/tacticalDirector.js?v=6fe11027e5cb';
-import { drawUnitThumbnail } from './renderer.js?v=6fe11027e5cb';
+} from '../core/state.js?v=ee37263543a9';
+import { UnitManager } from '../core/units.js?v=ee37263543a9';
+import { visibleToPlayer } from './visibility.js?v=ee37263543a9';
+import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js?v=ee37263543a9';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=ee37263543a9';
+import { getWeaponActionApCost, canUnitUseWeaponSlot, radioLinkBlocked } from '../ui/tacticalDirector.js?v=ee37263543a9';
+import { drawUnitThumbnail } from './renderer.js?v=ee37263543a9';
 
 function formatMoveCombat(lang, unit) {
   return t(lang, 'hud6a.move_combat', {
@@ -208,11 +209,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=6fe11027e5cb';
+} from './glossary.js?v=ee37263543a9';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=6fe11027e5cb';
+} from './metaProgression.js?v=ee37263543a9';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -641,7 +642,7 @@ export class UIManager {
   /**
    * Show friendly cursor-anchored "Talking Click" feedback (title + concrete next step).
    */
-  showClickFeedback(_screenX, _screenY, title, advice = '', tone = 'warn', durationMs = 2100) {
+  showClickFeedback(_screenX, _screenY, title, advice = '', tone = 'warn', durationMs = 2100, opts = null) {
     const toast = this._el('click-feedback-toast');
     if (!toast) return;
     // Stage 2.21 Node 1.3: Hard low-level DOM-sink filter blocking EW radius & "unit in building" spam toasts!
@@ -712,12 +713,17 @@ export class UIManager {
       advEl.textContent = effAdvice;
       advEl.classList.toggle('hidden', !effAdvice);
     }
+    const anchorDock = Boolean(opts?.anchor === 'dock');
     const modeBannerOpen = Boolean(
-      !this._el('mode-banner')?.classList.contains('hidden') ||
-      !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden') ||
-      !this._el('hud6a-immersion-pill')?.classList.contains('hidden')
+      !anchorDock && (
+        !this._el('mode-banner')?.classList.contains('hidden') ||
+        !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden') ||
+        !this._el('hud6a-immersion-pill')?.classList.contains('hidden')
+      )
     );
-    toast.className = modeBannerOpen ? `tone-${tone} is-below-mode-banner` : `tone-${tone}`;
+    toast.className = anchorDock
+      ? `tone-${tone} is-above-dock`
+      : (modeBannerOpen ? `tone-${tone} is-below-mode-banner` : `tone-${tone}`);
     toast.classList.remove('hidden');
 
     // Stage 2.13a-fix Node 3: Single fixed centered slot strictly below compass (CSS top: 80px on 1080p / 77px on 720p; ZERO left/right jumping!)
@@ -731,7 +737,72 @@ export class UIManager {
     if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
     this._clickToastTimer = setTimeout(() => {
       toast.classList.add('hidden');
+      restoreModeBannerIfNeeded();
     }, dur);
+  }
+
+  pulseBlockedFeedback(btnId = null, unitUid = null) {
+    const pulseEl = (el) => {
+      if (!el) return;
+      el.classList.remove('is-deny-pulse');
+      void el.offsetWidth;
+      el.classList.add('is-deny-pulse');
+      if (el._denyPulseTimer) clearTimeout(el._denyPulseTimer);
+      el._denyPulseTimer = setTimeout(() => {
+        el.classList.remove('is-deny-pulse');
+        el._denyPulseTimer = null;
+      }, 460);
+    };
+    if (btnId) pulseEl(this._el(btnId));
+    if (unitUid != null) {
+      const rec = this._hud6aCardByUid?.get?.(unitUid);
+      if (rec?.apRowEl) pulseEl(rec.apRowEl);
+    }
+  }
+
+  _computeMortarNoSpotBannerText(state, uiState, lang) {
+    if (!state || state.over || state.activeTeam !== 'player' || uiState?.autoBattleActive || uiState?.aiRunning) return '';
+    if (state.activeActionMode && state.activeActionMode !== 'normal') return '';
+    const sel = getSelectedUnit(state);
+    if (!sel || !sel.alive || sel.team !== 'player' || (sel.typeId !== 'mor' && sel.typeId !== 'mortar')) return '';
+    if (Math.floor((sel.ap || 0) + 1e-6) <= 0) return '';
+    if (sel.ammo != null && sel.ammo <= 0) return '';
+    const effR = getEffectiveAttackRange(state, sel, null);
+    const minR = effR?.minRange ?? 2;
+    const maxR = effR?.maxRange ?? (getUnitType(sel.typeId)?.range || 6);
+    const fog = state.fog?.player;
+    const curTurn = state.turn || 1;
+    const smokeTiles = Array.isArray(state.smokeTiles) ? state.smokeTiles : [];
+    const activeSmoke = smokeTiles.filter((sm) => sm && (sm.expiresTurn == null || sm.expiresTurn >= curTurn));
+    const isSmokedCell = (cx, cy) => activeSmoke.some((sm) => Math.abs(sm.x - cx) + Math.abs(sm.y - cy) <= (sm.radius ?? 0));
+    const isTileSpottedByAbility = (cx, cy) => Array.isArray(state.spottedTiles) && state.spottedTiles.some((st) => (
+      st && st.team === 'player' && (st.expiresTurn == null || st.expiresTurn >= curTurn) &&
+      Math.abs(st.x - cx) + Math.abs(st.y - cy) <= (st.radius ?? 0)
+    ));
+    let hasSpottedInRange = false;
+    let hasEnemyInRange = false;
+    let hasSmokeObscuring = false;
+    const units = state.units || [];
+    for (let i = 0; i < units.length; i++) {
+      const eu = units[i];
+      if (!eu || !eu.alive || eu.team === 'player' || eu.embarkedInId != null) continue;
+      const dist = Math.abs(eu.x - sel.x) + Math.abs(eu.y - sel.y);
+      if (dist < minR || dist > maxR) continue;
+      hasEnemyInRange = true;
+      const smHere = isSmokedCell(eu.x, eu.y);
+      const inFog = Array.isArray(fog) ? fog[eu.y]?.[eu.x] === 1 : false;
+      const spottedVis = Boolean((!inFog && eu.concealedFor?.player !== true && !smHere) || (eu.spotted && !smHere) || isTileSpottedByAbility(eu.x, eu.y));
+      if (spottedVis) {
+        hasSpottedInRange = true;
+        break;
+      }
+      if (smHere || activeSmoke.length > 0) hasSmokeObscuring = true;
+    }
+    if (hasSpottedInRange) return '';
+    if (hasSmokeObscuring || (activeSmoke.length > 0 && !hasEnemyInRange)) {
+      return t(lang, 'hud6a.mortar_smoke_no_spot_hint');
+    }
+    return t(lang, 'hud6a.mortar_fog_no_spot_hint');
   }
 
   /**
@@ -1352,7 +1423,7 @@ export class UIManager {
     // Stage the secondary WebGL context during deployment. The adapter
     // schedules its renderer, diorama and shaders in separate idle slices.
     if (scenarioId==='bakhmut' && !this._pipWarmup && this._lastUiState?.pipEnabled!==false) {
-      this._pipWarmup=import('./demo3d/demo3dPipAdapter.js?v=6fe11027e5cb')
+      this._pipWarmup=import('./demo3d/demo3dPipAdapter.js?v=ee37263543a9')
         .then(mod=>mod.preloadDemo3dPip())
         .catch(()=>{ this._pipWarmup=null; });
     }
@@ -3441,15 +3512,28 @@ export class UIManager {
       const modeBannerFast = this._el('mode-banner');
       if (modeBannerFast) {
         const clickToastOpenFast = Boolean(!this._el('click-feedback-toast')?.classList.contains('hidden'));
+        const mortarHintFast = this._computeMortarNoSpotBannerText(state, uiState, lang);
+        const cancelBtnFast = this._el('btn-cancel-mode');
         if (state.activeActionMode && state.activeActionMode !== 'normal' && !clickToastOpenFast) {
           modeBannerFast.classList.remove('hidden');
-          const modeKeyFast = `hud.mode_${state.activeActionMode}`;
+          modeBannerFast.classList.remove('is-mortar-spot-hint');
+          const modeKeyFast = state.activeActionMode === 'fpv_launch' && uiState.assaultWeaponMode === 'grenade'
+            ? 'hud.mode_vog' : `hud.mode_${state.activeActionMode}`;
           const modeTxtFast = t(lang, modeKeyFast);
           const isRawFast = !modeTxtFast || modeTxtFast === modeKeyFast || /^hud\.mode_/i.test(modeTxtFast);
           const mTxtEl = this._el('mode-banner-text');
           if (mTxtEl) mTxtEl.textContent = isRawFast ? t(lang, 'hud.mode_normal') : modeTxtFast;
+          if (cancelBtnFast) cancelBtnFast.classList.remove('hidden');
+        } else if (mortarHintFast && !clickToastOpenFast) {
+          modeBannerFast.classList.remove('hidden');
+          modeBannerFast.classList.add('is-mortar-spot-hint');
+          const mTxtEl = this._el('mode-banner-text');
+          if (mTxtEl) mTxtEl.textContent = mortarHintFast;
+          if (cancelBtnFast) cancelBtnFast.classList.add('hidden');
         } else {
           modeBannerFast.classList.add('hidden');
+          modeBannerFast.classList.remove('is-mortar-spot-hint');
+          if (cancelBtnFast) cancelBtnFast.classList.remove('hidden');
           if (clickToastOpenFast && state.activeActionMode && state.activeActionMode !== 'normal') {
             modeBannerFast.dataset.suppressedByToast = '1';
           }
@@ -3978,7 +4062,8 @@ export class UIManager {
     const clickToastOpenFull = Boolean(!this._el('click-feedback-toast')?.classList.contains('hidden'));
     if (state.activeActionMode && state.activeActionMode !== 'normal' && !clickToastOpenFull) {
       modeBanner.classList.remove('hidden');
-      const modeKey = `hud.mode_${state.activeActionMode}`;
+      const modeKey = state.activeActionMode === 'fpv_launch' && uiState.assaultWeaponMode === 'grenade'
+        ? 'hud.mode_vog' : `hud.mode_${state.activeActionMode}`;
       const modeTxt = t(lang, modeKey);
       const isRawKey = !modeTxt || modeTxt === modeKey || /^[a-z0-9_]+\.[a-z0-9_]+$/i.test(modeTxt);
       this._el('mode-banner-text').textContent = isRawKey ? t(lang, 'hud.mode_normal') : modeTxt;
@@ -6850,8 +6935,17 @@ export class UIManager {
             const plaqueEl = document.createElement('span');
             plaqueEl.className = 'hud6a-sq-plaque hud6a-ap-txt';
             plaqueEl.setAttribute('aria-hidden', 'true');
+            const defBadgeEl = document.createElement('span');
+            defBadgeEl.className = 'hud6a-def-badge hidden';
+            defBadgeEl.setAttribute('aria-hidden', 'true');
+            defBadgeEl.innerHTML =
+              '<svg class="hud6a-def-shield" viewBox="0 0 12 14" width="8" height="9" aria-hidden="true">' +
+                '<path d="M6 0.8 L11 2.6 V6.6 C11 9.8 8.8 12.1 6 13.2 C3.2 12.1 1 9.8 1 6.6 V2.6 Z" fill="currentColor"/>' +
+              '</svg><span class="hud6a-def-badge-txt"></span>';
+            const defBadgeTxtEl = defBadgeEl.querySelector('.hud6a-def-badge-txt');
             apRowEl.appendChild(sparkWrapEl);
             apRowEl.appendChild(plaqueEl);
+            apRowEl.appendChild(defBadgeEl);
 
             // Discrete chamfered AP segments row (Y = maxMoveSegs)
             const apSegsEl = document.createElement('span');
@@ -6892,12 +6986,14 @@ export class UIManager {
               lastFilledSegs: -1,
               ammoBadgeEl,
               deadStampEl,
+              defBadgeEl,
+              defBadgeTxtEl,
               hpFillEl,
               lastBpKey: ''
             };
             this._hud6aCardByUid.set(u.uid, rec);
           }
-          const { btn, plaqueEl, bpImgEl, apSegsEl, ammoBadgeEl, deadStampEl, hpFillEl } = rec;
+          const { btn, plaqueEl, bpImgEl, apSegsEl, ammoBadgeEl, deadStampEl, defBadgeEl, defBadgeTxtEl, hpFillEl } = rec;
           if (stripWrap.children[i] !== btn) {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
@@ -6910,6 +7006,14 @@ export class UIManager {
           }
           const wantPlaqueTxt = isDeadCard ? deadStampTxt : resources;
           if (plaqueEl.textContent !== wantPlaqueTxt) plaqueEl.textContent = wantPlaqueTxt;
+          if (defBadgeEl) {
+            defBadgeEl.classList.toggle('hidden', !isDefending);
+            if (defBadgeTxtEl) {
+              const wantDefTxt = t(lang, 'hud6a.defend_badge');
+              if (defBadgeTxtEl.textContent !== wantDefTxt) defBadgeTxtEl.textContent = wantDefTxt;
+            }
+          }
+          btn.dataset.defending = isDefending ? '1' : '0';
           if (rec.lastMaxSegs !== maxMoveSegs) {
             rec.lastMaxSegs = maxMoveSegs;
             rec.lastFilledSegs = -1;
@@ -7186,11 +7290,12 @@ export class UIManager {
         defLbl.classList.toggle('is-med-lbl', defLblTxt.length === 7);
         defLbl.classList.toggle('is-long-lbl', defLblTxt.length === 8);
         defLbl.classList.toggle('is-xlong-lbl', defLblTxt.length >= 9);
-        // Keep Tucha armored vehicles clickable even when already defending or at 0 AP so clicking ЗАЩИТА emits a crisp military report!
-        defBtn.disabled = isHideDefendSel || (!isTuchaVehicle && !canDefendNow);
-        defBtn.classList.toggle('is-disabled', Boolean(isHideDefendSel || !canDefendNow));
-        defBtn.setAttribute('aria-disabled', (isHideDefendSel || !canDefendNow) ? 'true' : 'false');
+        // Keep visible defend/protection tile clickable even at 0 AP or when already defending so clicks emit crisp tactical feedback!
+        defBtn.disabled = isHideDefendSel;
+        defBtn.classList.toggle('is-disabled', Boolean(isHideDefendSel || (!canDefendNow && !isDefOn)));
+        defBtn.setAttribute('aria-disabled', (isHideDefendSel || (!canDefendNow && !isDefOn)) ? 'true' : 'false');
         defBtn.classList.toggle('is-active', !isHideDefendSel && isDefOn);
+        defBtn.classList.toggle('is-active-defense', !isHideDefendSel && isDefOn);
         defBtn.classList.toggle('is-ready', Boolean(!isHideDefendSel && canDefendNow && !isDefOn));
         defBtn.setAttribute('aria-pressed', !isHideDefendSel && isDefOn ? 'true' : 'false');
         const dTipKey = isTuchaVehicle
@@ -7201,7 +7306,8 @@ export class UIManager {
               ? 'hud6a.defend_air_tip'
               : 'hud6a.defend_tip';
         const dTip = t(lang, dTipKey);
-        setEquipment(defBtn, armored ? 'tucha_era' : airborne ? 'uav_optics' : 'sandbags', 'F', dTip);
+        const defSubTxt = (!isHideDefendSel && isDefOn) ? t(lang, 'hud6a.defend_active_status') : 'F';
+        setEquipment(defBtn, armored ? 'tucha_era' : airborne ? 'uav_optics' : 'sandbags', defSubTxt, dTip);
       }
     }
 
@@ -7215,7 +7321,9 @@ export class UIManager {
       : uiState?.assaultWeaponMode === 'rpg'
         ? 'rpg'
         : 'mg';
-    const rawChk = canUnitUseWeaponSlot(state, sel, rawActiveW);
+    const canDrop = sel && uiState?.graphicsMode === '3d' && isDropCrew(sel.typeId, getUnitType(sel.typeId));
+    const fragSlot = canDrop || (sel?.typeId === 'inf' && uiState?.graphicsMode === '3d');
+    const rawChk = canUnitUseWeaponSlot(state, sel, fragSlot && rawActiveW === 'grenade' ? 'mg' : rawActiveW);
     const mgChk = canUnitUseWeaponSlot(state, sel, 'mg');
     const activeW = (!rawChk.ok && rawActiveW !== 'mg' && mgChk.ok) ? 'mg' : rawActiveW;
     if (uiState && activeW !== rawActiveW) {
@@ -7256,7 +7364,8 @@ export class UIManager {
       : ammoStr;
     const weaponDefs = [
       { id: 'mg', lbl: primaryWpn.lbl, tip: primaryWpn.tip, profileKey: primaryWpn.key, ammoText: ammoStr },
-      { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip', ammoText: grenadeAmmoStr },
+      { id: 'grenade', lbl: canDrop ? 'hud6a.w_vog' : 'hud6a.w_grenade',
+        tip: canDrop ? 'hud6a.w_vog_tip' : 'hud6a.w_grenade_tip', ammoText: fragSlot ? ammoStr : grenadeAmmoStr },
       { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip', ammoText: rpgAmmoStr }
     ];
     if (!this._hud6aWeaponTargets) {
@@ -7279,7 +7388,7 @@ export class UIManager {
     let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${canQueryTargets ? 1 : 0}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.floor((sel.ap || 0) * 10) : -1}|${sel ? getAvailableMoveAp(sel) : -1}:${sel ? getAvailableCombatAp(sel) : -1}|${sel?.acted ? 1 : 0}|${selBatVal}|${activeW}|${expAimUid}:${expAimSlot}|${ammoStr}|${grenadeAmmoStr}|${rpgAmmoStr}`;
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
-      let wChk = canUnitUseWeaponSlot(state, sel, wd.id);
+      let wChk = canUnitUseWeaponSlot(state, sel, fragSlot && wd.id === 'grenade' ? 'mg' : wd.id);
       if (wd.id === 'mg' && isSupportDockUnit) {
         const supCost = sel.typeId === 'supply_truck' ? GAME_CONSTANTS.RESUPPLY_AP_COST : sel.typeId === 'ew' && !sel.ewActive ? GAME_CONSTANTS.EW_AP_COST : 0;
         const supOk = sel.typeId === 'supply_truck'
@@ -7404,9 +7513,10 @@ export class UIManager {
         const isEwCard = wd.id === 'mg' && (sel?.typeId === 'ew' || sel?.typeId === 'rer_station');
         const isEwPassiveCard = isEwCard && (sel.ewActive || sel.typeId === 'rer_station');
         const isRadioJammedFpvCard = Boolean(
-          wd.id === 'mg' && sel && sel.typeId === 'fpv' && !sel.fiberOptic && !sel.ewImmune && selInEnemyEwDome
+          (wd.id === 'mg' || wd.id === 'grenade') && sel && sel.typeId === 'fpv' && !sel.fiberOptic && !sel.ewImmune && selInEnemyEwDome
         );
-        const hideNonAssSlot = !isAssUnit && wd.id !== 'mg';
+        const isDrop = wd.id === 'grenade' && canDrop;
+        const hideNonAssSlot = !isAssUnit && wd.id !== 'mg' && !(wd.id === 'grenade' && fragSlot);
         card.classList.toggle('hidden', hideNonAssSlot);
         const depleted = Boolean(sel && /^0\//.test(wd.ammoText));
         const isCardDisabled = Boolean(hideNonAssSlot || depleted || isRadioJammedFpvCard || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
@@ -7441,8 +7551,8 @@ export class UIManager {
         card.classList.toggle('is-manual-aim', isExplicitManualAim);
         card.classList.toggle('is-target-ready', isReadyTarget);
         card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
-        card.disabled = hideNonAssSlot || depleted;
-        card.tabIndex = card.disabled ? -1 : 0;
+        card.disabled = hideNonAssSlot;
+        card.tabIndex = hideNonAssSlot ? -1 : 0;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
         card.dataset.weaponKind = isManualAreaWeapon ? 'area' : (isSupportDockUnit ? 'support' : 'direct');
@@ -7451,25 +7561,26 @@ export class UIManager {
         card.setAttribute('aria-pressed', activeFrame ? 'true' : 'false');
         card.setAttribute('aria-disabled', isCardDisabled || isEwPassiveCard ? 'true' : 'false');
         if (hideNonAssSlot || !sel) continue;
-        const sprite = wd.id === 'mg' ? primarySprite : wd.id === 'grenade' ? 'f1' : 'rpg7';
+        const sprite = wd.id === 'mg' ? primarySprite : isDrop ? 'uav_optics' : wd.id === 'grenade' ? 'f1' : 'rpg7';
         const label = t(lang, isRadioJammedFpvCard ? 'fail.ew_jammed' : wd.id === 'mg' ? primaryLabel : wd.lbl).toUpperCase();
         const lblEl = this._el('hud6a-w-' + wd.id + '-lbl');
         if (lblEl) {
           lblEl.textContent = label;
+          lblEl.classList.toggle('is-long-lbl', label.length === 9);
           lblEl.classList.toggle('is-xlong-lbl', label.length >= 10);
         }
-        const gearTipKey = sprite === 'uav_optics'
+        const gearTipKey = isDrop ? 'hud6a.w_vog_tip' : sprite === 'uav_optics'
           ? (sel.typeId === 'fpv_fiber' ? 'hud.gear.fpv_fiber' : (sel.typeId === 'fpv' ? 'hud.gear.fpv_radio' : null))
           : (['ak74m','f1','rpg7','shell125','auto30','pkm','mortar82','ew_antenna'].includes(sprite) ? ('hud.gear.' + sprite) : null);
         const name = gearTipKey ? t(lang, gearTipKey) : label;
         const range = isEwCard ? selDefUc.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS :
           getEffectiveAttackRange(state,sel,isAssUnit ? {weaponMode:wd.id} : null)?.maxRange ?? selDefUc.range;
         const dmg = wd.id === 'rpg' ? GAME_CONSTANTS.ASSAULT_RPG_ARMOR_DAMAGE :
-          Math.round(selDefUc.damage * (wd.id === 'grenade' ? 1.45 : 1));
+          Math.round(selDefUc.damage * (wd.id === 'grenade' && isAssUnit ? 1.45 : 1));
         const apCostN = Math.max(0, Number(wChk.cost || 0));
         const apTip = !isEwPassiveCard && apCostN > 0 ? `${apCostN} ${t(lang,'hud6a.ap_unit')}` : null;
         const isOverRoofs = Boolean(
-          !isEwCard && wd.id === 'mg' && sel &&
+          !isEwCard && (wd.id === 'mg' || isDrop) && sel &&
           (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber' || sel.typeId === 'bmb' || sel.typeId === 'mor' || sel.typeId === 'mortar' || sel.typeId === 'art' || sel.typeId === 'mrl')
         );
         const rangeStr = `${t(lang, isEwCard ? 'hud6a.stat_radius_lbl' : 'hud6a.pill_range')}: ${range} ${t(lang, 'hud6a.pill_tiles')}`;
@@ -13296,7 +13407,7 @@ export class UIManager {
           this.closeSquadDossier();
           return;
         }
-        if (e.code !== 'KeyF' && e.code !== 'Tab') return;
+        if (e.code !== 'KeyF' && e.code !== 'KeyG' && e.code !== 'Tab') return;
         const tag = e.target?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
         const gs = this._el('game-screen');
@@ -13313,7 +13424,7 @@ export class UIManager {
           return;
         }
         if (e.repeat) return;
-        if (e.code === 'KeyF') {
+        if (e.code === 'KeyF' || e.code === 'KeyG') {
           e.preventDefault();
           e.stopImmediatePropagation();
           this.handlers.onUiClick?.();

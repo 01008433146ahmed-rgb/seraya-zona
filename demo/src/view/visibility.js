@@ -1,5 +1,5 @@
-import { hasLos } from '../core/map.js?v=6fe11027e5cb';
-import { UNIT_TYPES } from '../core/config.js?v=6fe11027e5cb';
+import { hasLos } from '../core/map.js?v=ee37263543a9';
+import { UNIT_TYPES } from '../core/config.js?v=ee37263543a9';
 
 // The simulation can retain spotted targets for AI planning. Only the view
 // that actually launched a scan gets its temporary, turn-local exception.

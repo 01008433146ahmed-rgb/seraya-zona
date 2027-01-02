@@ -174,8 +174,9 @@ export class VfxSystem3D {
     this._lastScorchQuads = 0;
     // Stage 2 + 5.4a: Pre-allocated zero-GC flat ground dust shockwave rings (0.35–0.56s) & ballistic concrete/earth clods
     this._groundDustRings = Array.from({ length: 24 }, () => ({
-      active: false, x: 0, y: 0, z: 0, age: 0, life: 0.44, r0: 0.24, r1: 1.95, w0: 0.22, w1: 0.52, rot: 0
+      active: false, x: 0, y: 0, z: 0, age: 0, life: 0.44, r0: 0.24, r1: 1.95, w0: 0.22, w1: 0.52, rot: 0, seed: 1
     }));
+    this._heImpactSeq = 0;
     this._groundDustRingCursor = 0;
     this._activeDustRingsCount = 0;
     this._totalDustRingsSpawned = 0;
@@ -271,6 +272,7 @@ export class VfxSystem3D {
     this._groundDustRingCursor = 0;
     this._activeDustRingsCount = 0;
     this._totalDustRingsSpawned = 0;
+    this._heImpactSeq = 0;
     for (let i = 0; i < this._concreteChips.length; i++) this._concreteChips[i].active = false;
     this._concreteChipCursor = 0;
     this._activeConcreteChipsCount = 0;
@@ -556,18 +558,125 @@ export class VfxSystem3D {
   spawnGroundDustRing(x, y, z, scale = 1.0) {
     const s = Math.max(0.65, Math.min(2.25, Number(scale) || 1.0));
     const slot = this._groundDustRings[this._groundDustRingCursor++ % this._groundDustRings.length];
+    const seq = this._totalDustRingsSpawned + 1;
+    const detSeed = ((Math.imul(Math.round(x * 73), 73856093) ^ Math.imul(Math.round(z * 73), 19349663) ^ Math.imul(seq, 83492791)) >>> 0) || 1;
     slot.active = true;
     slot.x = x;
     slot.y = y + 0.044;
     slot.z = z;
     slot.age = 0;
     slot.life = Math.min(0.62, 0.44 + Math.max(0, s - 1.0) * 0.12);
-    slot.r0 = 0.24 * s;
-    slot.r1 = 1.98 * s;
-    slot.w0 = 0.22 * s;
-    slot.w1 = 0.58 * s;
-    slot.rot = this._rnd() * Math.PI * 2;
-    this._totalDustRingsSpawned++;
+    slot.r0 = 0.18 * s;
+    slot.r1 = 1.38 * s;
+    slot.w0 = 0.24 * s;
+    slot.w1 = 0.62 * s;
+    slot.rot = ((detSeed & 1023) / 1024) * Math.PI * 2;
+    slot.seed = detSeed;
+    this._totalDustRingsSpawned = seq;
+  }
+
+  /**
+   * Deterministic multi-layered asymmetric HE explosion dust/smoke cloud (mortar, RGD frag, VOG drop):
+   * - Dense central dust/gunpowder core rising +0.15..0.95 m (zero hollow hole in center)
+   * - Ragged ground-hugging puffs across varied radii (0.20x..1.15x), jittered angles (±0.28 rad),
+   *   varied puff scales (0.55x..1.75x), and varied alpha fade rates (zero 10-12 sphere daisy ring!).
+   */
+  _spawnAsymmetricHeDustCloud(x, floorY, z, opts = null) {
+    const baseR = Number(opts?.baseRadiusM) || 0.76;
+    const baseSize = Number(opts?.baseSizeM) || 0.34;
+    const wVx = Number(opts?.windVx) || 0;
+    const wVz = Number(opts?.windVz) || 0;
+    const bnx = Number(opts?.bnx) || 0;
+    const bnz = Number(opts?.bnz) || 0;
+    const isHeavy = Boolean(opts?.isMortar);
+    const seq = ++this._heImpactSeq;
+    let h = ((Math.imul(Math.round(x * 97), 73856093) ^ Math.imul(Math.round(z * 97), 19349663) ^ Math.imul(seq, 2654435761)) >>> 0) || 1337;
+    const nextDet = () => {
+      h = (Math.imul(h ^ (h >>> 15), 2246822519) + 3266489917) >>> 0;
+      return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+    };
+    const baseYaw = nextDet() * Math.PI * 2;
+
+    // Layer A: Dense central rising dust & gunpowder smoke core (+0.15..0.95 m vertical rise, fills center)
+    const coreCnt = isHeavy ? 4 : 3;
+    for (let c = 0; c < coreCnt; c++) {
+      const cf = c / Math.max(1, coreCnt - 1);
+      const ang = baseYaw + c * 2.24 + (nextDet() - 0.5) * 0.56;
+      const rad = (0.02 + 0.13 * nextDet()) * baseR;
+      const scaleMul = 0.78 + 0.88 * (1 - cf * 0.35) * (0.65 + 0.55 * nextDet());
+      const yLift = 0.15 + cf * 0.42 + nextDet() * 0.14;
+      const vy = (isHeavy ? 0.95 : 0.72) + cf * 1.05 + nextDet() * 0.35;
+      const shade = isHeavy ? (0.17 + cf * 0.10 + nextDet() * 0.04) : (0.28 + cf * 0.10 + nextDet() * 0.05);
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad + bnx * 0.03,
+        y: floorY + yLift,
+        z: z + Math.sin(ang) * rad + bnz * 0.03,
+        vx: Math.cos(ang) * (0.16 + 0.22 * nextDet()) + bnx * 0.20 + wVx * (0.45 + 0.35 * cf),
+        vy,
+        vz: Math.sin(ang) * (0.16 + 0.22 * nextDet()) + bnz * 0.20 + wVz * (0.45 + 0.35 * cf),
+        drag: 1.75 + 0.45 * nextDet(),
+        grav: -0.14,
+        floorY: floorY + 0.04,
+        age: 0,
+        life: (isHeavy ? 0.86 : 0.72) + cf * 0.34 + nextDet() * 0.24,
+        size0: baseSize * 0.76 * scaleMul,
+        size1: baseSize * (isHeavy ? 2.45 : 2.10) * scaleMul,
+        rot: nextDet() * 6.283,
+        vrot: (nextDet() - 0.5) * 1.15,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        isHeDustCloud: true,
+        r0: shade * 1.10, g0: shade * 1.03, b0: shade * 0.94,
+        r1: shade * 0.82, g1: shade * 0.80, b1: shade * 0.78,
+        a0: 0.80 - cf * 0.12,
+        a1: 0.0
+      });
+    }
+
+    // Layer B: Ragged asymmetric ground-hugging blast lobes across varied radii (0.20x..1.15x) & scales (0.55x..1.75x)
+    const lobeCnt = isHeavy ? 9 : 8;
+    for (let k = 0; k < lobeCnt; k++) {
+      // Permuted radial band index so neighboring angles sit at starkly different radii (breaks all ring symmetry!)
+      const bandIdx = (k * 3 + (seq & 1 ? 1 : 2)) % lobeCnt;
+      const radFrac = 0.20 + 0.95 * ((bandIdx + 0.18 + 0.64 * nextDet()) / Math.max(1, lobeCnt - 0.2));
+      const rad = Math.min(1.15, Math.max(0.20, radFrac)) * baseR;
+      const jitter = (nextDet() - 0.5) * 0.56; // ±0.28 rad angular jitter
+      const ang = baseYaw + (k / lobeCnt) * Math.PI * 2 + jitter;
+      const scaleMul = 0.55 + 1.20 * ((0.55 * (1.18 - Math.min(1, radFrac * 0.75))) + 0.45 * nextDet());
+      const clampedScale = Math.min(1.75, Math.max(0.55, scaleMul));
+      const outSpd = (isHeavy ? 0.85 : 0.58) * (0.45 + 0.85 * radFrac) + nextDet() * 0.48;
+      const vy = 0.14 + (1.18 - Math.min(1.0, radFrac)) * 0.48 + nextDet() * 0.22;
+      const fastFade = 0.42 + 0.58 * (1.15 - Math.min(1.0, radFrac * 0.82)) * (0.65 + 0.55 * nextDet());
+      const warm = (k + seq) & 1;
+      const tone = (isHeavy ? 0.30 : 0.36) + 0.09 * nextDet();
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad + bnx * 0.04,
+        y: floorY + 0.06 + (1.15 - Math.min(1.0, radFrac)) * 0.16 + nextDet() * 0.07,
+        z: z + Math.sin(ang) * rad + bnz * 0.04,
+        vx: Math.cos(ang) * outSpd + bnx * 0.22 + wVx * 0.35,
+        vy,
+        vz: Math.sin(ang) * outSpd + bnz * 0.22 + wVz * 0.35,
+        drag: 2.35 + 0.65 * nextDet(),
+        grav: 0.26,
+        floorY: floorY + 0.035,
+        age: 0,
+        life: (isHeavy ? 0.42 : 0.36) + 0.54 * fastFade,
+        size0: baseSize * 0.62 * clampedScale,
+        size1: baseSize * (isHeavy ? 1.88 : 1.68) * clampedScale,
+        rot: nextDet() * 6.283,
+        vrot: (nextDet() - 0.5) * 1.35,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        isHeDustCloud: true,
+        isGrenadeDust: !isHeavy,
+        r0: tone * (warm ? 1.12 : 1.02), g0: tone * (warm ? 1.02 : 0.98), b0: tone * (warm ? 0.88 : 0.92),
+        r1: tone * 0.72, g1: tone * 0.70, b1: tone * 0.67,
+        a0: Math.min(0.84, 0.48 + 0.32 * (1.1 - Math.min(0.95, radFrac * 0.7))),
+        a1: 0.0
+      });
+    }
   }
 
   /**
@@ -2963,9 +3072,7 @@ export class VfxSystem3D {
     const dx = dirX / dLen;
     const dz = dirZ / dLen;
     // Exact 2B14 82mm tube muzzle mouth coordinates
-    const mx = x + dx * 0.414;
-    const my = y + 1.15;
-    const mz = z + dz * 0.414;
+    const mx = x, my = y + .85, mz = z;
 
     // 0. Short crisp muzzle flash core at barrel mouth (<= 56ms, compact, zero viewport flood!)
     this._pushParticle({
@@ -3181,45 +3288,32 @@ export class VfxSystem3D {
       });
     }
 
-    // 2. Surface-hugging shockwave dust ring
-    this.spawnGroundDustRing(x, y, z, 1.24);
-    for (let k = 0; k < 10; k++) {
-      const ang = (k / 10) * Math.PI * 2 + (this._rnd() - 0.5) * 0.22;
-      const spd = 2.25 + this._rnd() * 1.45;
-      this._pushParticle({
-        x: x + Math.cos(ang) * 0.22,
-        y: y + 0.08,
-        z: z + Math.sin(ang) * 0.22,
-        vx: Math.cos(ang) * spd + wVx * 0.35,
-        vy: 0.16 + this._rnd() * 0.22,
-        vz: Math.sin(ang) * spd + wVz * 0.35,
-        drag: 2.55, grav: 0.45, floorY: y + 0.03,
-        age: 0, life: 0.48 + this._rnd() * 0.22,
-        size0: 0.22, size1: 0.68,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
-        quad: 0, additive: false, ribbon: false,
-        r0: 0.34, g0: 0.32, b0: 0.29,
-        r1: 0.22, g1: 0.22, b1: 0.21,
-        a0: 0.64, a1: 0.0
-      });
-    }
+    // 2. Asymmetric multi-layered ground shockwave dust & rising smoke core (zero uniform 10-sphere ring!)
+    this.spawnGroundDustRing(x, y, z, 1.14);
+    this._spawnAsymmetricHeDustCloud(x, y, z, {
+      isMortar: true,
+      baseRadiusM: 0.86,
+      baseSizeM: 0.36,
+      windVx: wVx,
+      windVz: wVz
+    });
 
-    // 3. Ballistic fan of dark concrete/soil fragments + decaying column of dark-ash gunpowder smoke
+    // 3. Ballistic fan of dark concrete/soil fragments & hot shrapnel sparks
     this.spawnConcreteDebrisChips(x, y, z, 1.24, 9);
     for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2 + (this._rnd() - 0.5) * 0.55;
-      const spd = 1.45 + this._rnd() * 2.15;
+      const ang = (i / 6) * Math.PI * 2 + (this._rnd() - 0.5) * 0.72;
+      const spd = 1.35 + this._rnd() * 2.25;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.14,
+        x: x + Math.cos(ang) * (0.06 + 0.14 * this._rnd()),
         y: y + 0.12,
-        z: z + Math.sin(ang) * 0.14,
+        z: z + Math.sin(ang) * (0.06 + 0.14 * this._rnd()),
         vx: Math.cos(ang) * spd,
         vy: 2.85 + this._rnd() * 2.65,
         vz: Math.sin(ang) * spd,
         drag: 0.72, grav: 9.8, floorY: y + 0.03, bounce: 0.22,
         age: 0, life: 0.68 + this._rnd() * 0.36,
-        size0: 0.13 + this._rnd() * 0.07,
-        size1: 0.22 + this._rnd() * 0.10,
+        size0: 0.12 + this._rnd() * 0.08,
+        size1: 0.20 + this._rnd() * 0.11,
         rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 4.2,
         quad: 0, additive: false, ribbon: false,
         r0: 0.16, g0: 0.14, b0: 0.12,
@@ -3245,30 +3339,6 @@ export class VfxSystem3D {
         r0: 1.0, g0: 0.62, b0: 0.20,
         r1: 0.90, g1: 0.20, b1: 0.04,
         a0: 0.94, a1: 0.0
-      });
-    }
-    // Decaying vertical column of dark-ash gunpowder smoke
-    for (let s = 0; s < 8; s++) {
-      const frac = s / 7;
-      const ang = s * 2.1 + this._rnd() * 0.45;
-      const rad = (0.10 + (1 - frac) * 0.24);
-      const shade = 0.13 + frac * 0.07 + this._rnd() * 0.03;
-      this._pushParticle({
-        x: x + Math.cos(ang) * rad,
-        y: y + 0.16 + frac * 0.52,
-        z: z + Math.sin(ang) * rad,
-        vx: Math.cos(ang) * (0.28 + (1 - frac) * 0.45) + wVx * (0.55 + frac * 0.35),
-        vy: 1.25 + frac * 1.85 + this._rnd() * 0.45,
-        vz: Math.sin(ang) * (0.28 + (1 - frac) * 0.45) + wVz * (0.55 + frac * 0.35),
-        drag: 1.35, grav: -0.22,
-        age: 0, life: 1.05 + frac * 0.45 + this._rnd() * 0.25,
-        size0: 0.28 + frac * 0.14,
-        size1: 0.92 + frac * 0.48,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.1,
-        quad: 0, additive: false, ribbon: false,
-        r0: shade * 1.06, g0: shade * 1.04, b0: shade * 1.02,
-        r1: shade * 0.86, g1: shade * 0.88, b1: shade * 0.92,
-        a0: 0.74 - frac * 0.12, a1: 0.0
       });
     }
   }
@@ -4391,8 +4461,8 @@ export class VfxSystem3D {
         grav: -0.03,
         age: 0,
         life: 0.36 + this._rnd() * 0.08,
-        size0: 0.075,
-        size1: 0.21,
+        size0: 0.115,
+        size1: 0.28,
         rot: this._rnd() * 6.28,
         vrot: (this._rnd() - 0.5) * 0.9,
         quad: 0,
@@ -4533,45 +4603,16 @@ export class VfxSystem3D {
       });
     }
 
-    // 3. Dense volumetric grey-brown dust plume billowing upward (strictly capped inside MAX_SMOKE_PARTICLES <= 96!)
-    let curSmoke = 0;
-    for (let si = 0; si < this._particles.length; si++) {
-      const pt = this._particles[si];
-      if (pt && pt.quad === 0 && !pt.additive && !pt.ribbon) curSmoke++;
-    }
-    const puffCnt = Math.min(8, Math.max(3, MAX_SMOKE_PARTICLES - 4 - curSmoke));
-    for (let p = 0; p < puffCnt; p++) {
-      const isUpperColumn = p >= puffCnt - 3;
-      const ang = (p / Math.max(1, puffCnt)) * Math.PI * 2 + this._rnd() * 0.42;
-      const rad = isUpperColumn ? (0.04 + this._rnd() * 0.06) : (0.09 + (p % 3) * 0.07);
-      const hSpd = isUpperColumn ? (0.24 + this._rnd() * 0.26) : (0.48 + this._rnd() * 0.36);
-      const vy = isUpperColumn ? (1.05 + this._rnd() * 0.55) : (0.46 + this._rnd() * 0.36);
-      const warmBrown = (p % 2) === 0;
-      this._pushParticle({
-        x: x + Math.cos(ang) * rad + bnx * 0.04,
-        y: blastY + (isUpperColumn ? 0.18 : 0.06) + (p % 3) * 0.05,
-        z: z + Math.sin(ang) * rad + bnz * 0.04,
-        vx: Math.cos(ang) * hSpd + bnx * 0.24 + windVx * 0.35,
-        vy,
-        vz: Math.sin(ang) * hSpd + bnz * 0.24 + windVz * 0.35,
-        drag: 2.15,
-        grav: 0.14,
-        floorY: floor + 0.05,
-        age: 0,
-        life: 0.84 + this._rnd() * 0.32,
-        size0: isUpperColumn ? 0.28 : 0.32,
-        size1: (isUpperColumn ? 0.96 : 1.12) + this._rnd() * 0.18,
-        rot: this._rnd() * 6.28,
-        vrot: (this._rnd() - 0.5) * 1.15,
-        quad: 0,
-        additive: false,
-        ribbon: false,
-        isGrenadeDust: true,
-        r0: warmBrown ? 0.50 : 0.44, g0: warmBrown ? 0.45 : 0.41, b0: warmBrown ? 0.39 : 0.37,
-        r1: 0.32, g1: 0.30, b1: 0.28,
-        a0: 0.78, a1: 0.0
-      });
-    }
+    // 3. Asymmetric multi-layered grey-brown dust & smoke cloud (central rising core + ragged varied-radius ground lobes)
+    this._spawnAsymmetricHeDustCloud(x, floor, z, {
+      isMortar: false,
+      baseRadiusM: 0.68,
+      baseSizeM: 0.30,
+      windVx,
+      windVz,
+      bnx,
+      bnz
+    });
   }
 
   /**
@@ -5577,27 +5618,39 @@ export class VfxSystem3D {
       }
       activeDustRings++;
       const t = dr.age / Math.max(0.05, dr.life);
-      const easeOut = 1 - Math.pow(1 - t, 2.4);
-      const outerR = dr.r0 + (dr.r1 - dr.r0) * easeOut;
-      const bandW = dr.w0 + (dr.w1 - dr.w0) * easeOut;
-      const innerR = Math.max(0.06, outerR - bandW);
-      const alpha = (1 - t) * (1 - t * 0.35) * 0.80;
-      const cr = 0.76 + (0.44 - 0.76) * t;
-      const cg = 0.72 + (0.42 - 0.72) * t;
-      const cb = 0.65 + (0.38 - 0.65) * t;
-      const segs = 10;
+      const easeOut = 1 - Math.pow(1 - t, 2.2);
+      const spanR = dr.r0 + (dr.r1 - dr.r0) * easeOut;
+      const baseHalf = dr.w0 + (dr.w1 - dr.w0) * easeOut;
+      const cr = 0.42 + (0.28 - 0.42) * t;
+      const cg = 0.39 + (0.26 - 0.39) * t;
+      const cb = 0.35 + (0.24 - 0.35) * t;
       const ry = dr.y;
-      for (let si = 0; si < segs; si++) {
-        const a0 = dr.rot + (si / segs) * Math.PI * 2;
-        const a1 = dr.rot + ((si + 1) / segs) * Math.PI * 2;
-        const c0 = Math.cos(a0), s0 = Math.sin(a0);
-        const c1 = Math.cos(a1), s1 = Math.sin(a1);
+      let h = (dr.seed || 1337) >>> 0;
+      for (let si = 0; si < 5; si++) {
+        h = (Math.imul(h ^ (h >>> 15), 2246822519) + 3266489917) >>> 0;
+        const r1 = (h & 1023) / 1023;
+        const r2 = ((h >>> 10) & 1023) / 1023;
+        const r3 = ((h >>> 20) & 1023) / 1023;
+        const lifeCut = 0.58 + 0.42 * r3;
+        if (t >= lifeCut) continue;
+        const lt = t / lifeCut;
+        const alpha = (1 - lt) * (1 - lt * 0.45) * (si === 0 ? 0.52 : 0.40);
+        const ang = dr.rot + si * 1.37 + (r1 - 0.5) * 0.56;
+        const dist = si === 0 ? spanR * 0.08 * r2 : spanR * (0.22 + 0.78 * ((si - 1 + r2 * 0.75) / 4));
+        const cx = dr.x + Math.cos(ang) * dist;
+        const cz = dr.z + Math.sin(ang) * dist;
+        const hx = baseHalf * (0.65 + 0.95 * r1);
+        const hz = baseHalf * (0.58 + 0.92 * r3);
+        const qr = ang + r2 * 1.4;
+        const cq = Math.cos(qr), sq = Math.sin(qr);
+        const ux = cq * hx, uz = sq * hx;
+        const vx = -sq * hz, vz = cq * hz;
         this._writeQuadFlat(
           this._alphaData, alphaRef,
-          dr.x + c0 * innerR, ry, dr.z + s0 * innerR,
-          dr.x + c0 * outerR, ry, dr.z + s0 * outerR,
-          dr.x + c1 * outerR, ry, dr.z + s1 * outerR,
-          dr.x + c1 * innerR, ry, dr.z + s1 * innerR,
+          cx - ux - vx, ry, cz - uz - vz,
+          cx + ux - vx, ry, cz + uz - vz,
+          cx + ux + vx, ry, cz + uz + vz,
+          cx - ux + vx, ry, cz - uz + vz,
           QUAD_UV[0], cr, cg, cb, alpha
         );
       }
@@ -6482,10 +6535,14 @@ export class VfxSystem3D {
     const gl = this.gl;
     if (!gl || !shaders?.vfx || !textures?.vfxAtlas || !camera?.vpMat) return false;
     const savedSeed = this._seed;
+    const savedHeSeq = this._heImpactSeq;
     const savedMuzBursts = this._mortarMuzzleBurstsCount;
     const savedDustTotal = this._totalDustRingsSpawned;
     const savedSpawns = { ...this._lpLifetimeSpawns };
     const savedOnLoud = this.onLoudEvent;
+    const savedScorches = this._scorchMarks;
+    const revision = this._scorchRevision, recorded = this._totalGroundScorchesRecorded;
+    this._scorchMarks = [];
     this.onLoudEvent = null;
     try {
       this.spawnMortarMuzzleBurst(0, -999, 0, 0.7, -0.7, 0, 0);
@@ -6493,6 +6550,9 @@ export class VfxSystem3D {
       this.spawnMortarFlightSmokePuff(0, -999, 0, 0, 4, -2);
       this.spawnMortarImpactBlast(0, -999, 0, { skipScorch: true });
       this.spawnRpgLaunchLowPoly?.(0, -999, 0, 0, -999, 0.4, 0, 0, -1, -999);
+      this.spawnRpgSmokeRibbonStep(0, -999, 0, 0, -999, -.7, -999);
+      this.spawnRpgImpactFan(0, -999, 0, 1, 0, false, 0, 0, -999);
+      this.spawnGrenadeFragFan(0, -999, 0, 0, 0, 0, 0, -999);
       this.spawnPenetrationSparks?.(0, -999, 0, 0, -1, true);
       this.emitFrameRibbon(0, -999, 0, 0, -998, -1, 0.08, 0.9, 0.85, 0.75, 0.5, false);
       this.emitFrameRibbon(0, -999, 0, 0, -998, -1, 0.06, 1.0, 0.8, 0.3, 0.8, true);
@@ -6512,6 +6572,9 @@ export class VfxSystem3D {
       gl.colorMask(true, true, true, true);
       gl.depthMask(true);
       gl.disable(gl.BLEND);
+      this._scorchMarks = savedScorches;
+      this._scorchRevision = revision;
+      this._totalGroundScorchesRecorded = recorded;
       this.onLoudEvent = savedOnLoud;
       this._particles.length = 0;
       this._frameRibbons.length = 0;
@@ -6531,6 +6594,7 @@ export class VfxSystem3D {
       this._activeDustRingsCount = 0;
       this._concreteChipCursor = 0;
       this._seed = savedSeed;
+      this._heImpactSeq = savedHeSeq;
       this._mortarMuzzleBurstsCount = savedMuzBursts;
       this._totalDustRingsSpawned = savedDustTotal;
       this._lpLifetimeSpawns.sparks = savedSpawns.sparks;

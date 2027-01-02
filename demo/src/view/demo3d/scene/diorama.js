@@ -5,18 +5,18 @@
 // drifting ground haze, and burnt target armored hull at z = -52m.
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=6fe11027e5cb';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=ee37263543a9';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
   makeTube,
   createSandbagGeometry
-} from './geomUtils.js?v=6fe11027e5cb';
+} from './geomUtils.js?v=ee37263543a9';
 import {
   getProceduralSmokeTexture,
   getContactShadowTexture,
   computeLitSmokeColor
-} from './smokeSystem.js?v=6fe11027e5cb';
+} from './smokeSystem.js?v=ee37263543a9';
 
 function seededRand(seed) {
   let s = seed >>> 0;

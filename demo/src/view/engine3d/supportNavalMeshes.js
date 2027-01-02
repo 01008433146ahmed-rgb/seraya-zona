@@ -3,8 +3,8 @@
 // SIGINT/RER Direction-Finding Station & Naval USV Attack Boat (ew, rer_station, usv).
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { COMPACT_SOLDIER_METRICS, UNIFIED_SOLDIER_SCALE, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=6fe11027e5cb';
-import { registerUnitRigBuilder } from './unitCatalog3d.js?v=6fe11027e5cb';
+import { COMPACT_SOLDIER_METRICS, UNIFIED_SOLDIER_SCALE, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=ee37263543a9';
+import { registerUnitRigBuilder } from './unitCatalog3d.js?v=ee37263543a9';
 
 const DARK_METAL = [0.13, 0.14, 0.16];
 const GUN_STEEL = [0.22, 0.24, 0.27];
