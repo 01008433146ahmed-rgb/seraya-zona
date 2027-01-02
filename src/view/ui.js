@@ -642,7 +642,7 @@ export class UIManager {
   /**
    * Show friendly cursor-anchored "Talking Click" feedback (title + concrete next step).
    */
-  showClickFeedback(_screenX, _screenY, title, advice = '', tone = 'warn', durationMs = 2100) {
+  showClickFeedback(_screenX, _screenY, title, advice = '', tone = 'warn', durationMs = 2100, opts = null) {
     const toast = this._el('click-feedback-toast');
     if (!toast) return;
     // Stage 2.21 Node 1.3: Hard low-level DOM-sink filter blocking EW radius & "unit in building" spam toasts!
@@ -713,12 +713,17 @@ export class UIManager {
       advEl.textContent = effAdvice;
       advEl.classList.toggle('hidden', !effAdvice);
     }
+    const anchorDock = Boolean(opts?.anchor === 'dock');
     const modeBannerOpen = Boolean(
-      !this._el('mode-banner')?.classList.contains('hidden') ||
-      !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden') ||
-      !this._el('hud6a-immersion-pill')?.classList.contains('hidden')
+      !anchorDock && (
+        !this._el('mode-banner')?.classList.contains('hidden') ||
+        !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden') ||
+        !this._el('hud6a-immersion-pill')?.classList.contains('hidden')
+      )
     );
-    toast.className = modeBannerOpen ? `tone-${tone} is-below-mode-banner` : `tone-${tone}`;
+    toast.className = anchorDock
+      ? `tone-${tone} is-above-dock`
+      : (modeBannerOpen ? `tone-${tone} is-below-mode-banner` : `tone-${tone}`);
     toast.classList.remove('hidden');
 
     // Stage 2.13a-fix Node 3: Single fixed centered slot strictly below compass (CSS top: 80px on 1080p / 77px on 720p; ZERO left/right jumping!)
@@ -732,7 +737,72 @@ export class UIManager {
     if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
     this._clickToastTimer = setTimeout(() => {
       toast.classList.add('hidden');
+      restoreModeBannerIfNeeded();
     }, dur);
+  }
+
+  pulseBlockedFeedback(btnId = null, unitUid = null) {
+    const pulseEl = (el) => {
+      if (!el) return;
+      el.classList.remove('is-deny-pulse');
+      void el.offsetWidth;
+      el.classList.add('is-deny-pulse');
+      if (el._denyPulseTimer) clearTimeout(el._denyPulseTimer);
+      el._denyPulseTimer = setTimeout(() => {
+        el.classList.remove('is-deny-pulse');
+        el._denyPulseTimer = null;
+      }, 460);
+    };
+    if (btnId) pulseEl(this._el(btnId));
+    if (unitUid != null) {
+      const rec = this._hud6aCardByUid?.get?.(unitUid);
+      if (rec?.apRowEl) pulseEl(rec.apRowEl);
+    }
+  }
+
+  _computeMortarNoSpotBannerText(state, uiState, lang) {
+    if (!state || state.over || state.activeTeam !== 'player' || uiState?.autoBattleActive || uiState?.aiRunning) return '';
+    if (state.activeActionMode && state.activeActionMode !== 'normal') return '';
+    const sel = getSelectedUnit(state);
+    if (!sel || !sel.alive || sel.team !== 'player' || (sel.typeId !== 'mor' && sel.typeId !== 'mortar')) return '';
+    if (Math.floor((sel.ap || 0) + 1e-6) <= 0) return '';
+    if (sel.ammo != null && sel.ammo <= 0) return '';
+    const effR = getEffectiveAttackRange(state, sel, null);
+    const minR = effR?.minRange ?? 2;
+    const maxR = effR?.maxRange ?? (getUnitType(sel.typeId)?.range || 6);
+    const fog = state.fog?.player;
+    const curTurn = state.turn || 1;
+    const smokeTiles = Array.isArray(state.smokeTiles) ? state.smokeTiles : [];
+    const activeSmoke = smokeTiles.filter((sm) => sm && (sm.expiresTurn == null || sm.expiresTurn >= curTurn));
+    const isSmokedCell = (cx, cy) => activeSmoke.some((sm) => Math.abs(sm.x - cx) + Math.abs(sm.y - cy) <= (sm.radius ?? 0));
+    const isTileSpottedByAbility = (cx, cy) => Array.isArray(state.spottedTiles) && state.spottedTiles.some((st) => (
+      st && st.team === 'player' && (st.expiresTurn == null || st.expiresTurn >= curTurn) &&
+      Math.abs(st.x - cx) + Math.abs(st.y - cy) <= (st.radius ?? 0)
+    ));
+    let hasSpottedInRange = false;
+    let hasEnemyInRange = false;
+    let hasSmokeObscuring = false;
+    const units = state.units || [];
+    for (let i = 0; i < units.length; i++) {
+      const eu = units[i];
+      if (!eu || !eu.alive || eu.team === 'player' || eu.embarkedInId != null) continue;
+      const dist = Math.abs(eu.x - sel.x) + Math.abs(eu.y - sel.y);
+      if (dist < minR || dist > maxR) continue;
+      hasEnemyInRange = true;
+      const smHere = isSmokedCell(eu.x, eu.y);
+      const inFog = Array.isArray(fog) ? fog[eu.y]?.[eu.x] === 1 : false;
+      const spottedVis = Boolean((!inFog && eu.concealedFor?.player !== true && !smHere) || (eu.spotted && !smHere) || isTileSpottedByAbility(eu.x, eu.y));
+      if (spottedVis) {
+        hasSpottedInRange = true;
+        break;
+      }
+      if (smHere || activeSmoke.length > 0) hasSmokeObscuring = true;
+    }
+    if (hasSpottedInRange) return '';
+    if (hasSmokeObscuring || (activeSmoke.length > 0 && !hasEnemyInRange)) {
+      return t(lang, 'hud6a.mortar_smoke_no_spot_hint');
+    }
+    return t(lang, 'hud6a.mortar_fog_no_spot_hint');
   }
 
   /**
@@ -3442,16 +3512,28 @@ export class UIManager {
       const modeBannerFast = this._el('mode-banner');
       if (modeBannerFast) {
         const clickToastOpenFast = Boolean(!this._el('click-feedback-toast')?.classList.contains('hidden'));
+        const mortarHintFast = this._computeMortarNoSpotBannerText(state, uiState, lang);
+        const cancelBtnFast = this._el('btn-cancel-mode');
         if (state.activeActionMode && state.activeActionMode !== 'normal' && !clickToastOpenFast) {
           modeBannerFast.classList.remove('hidden');
+          modeBannerFast.classList.remove('is-mortar-spot-hint');
           const modeKeyFast = state.activeActionMode === 'fpv_launch' && uiState.assaultWeaponMode === 'grenade'
             ? 'hud.mode_vog' : `hud.mode_${state.activeActionMode}`;
           const modeTxtFast = t(lang, modeKeyFast);
           const isRawFast = !modeTxtFast || modeTxtFast === modeKeyFast || /^hud\.mode_/i.test(modeTxtFast);
           const mTxtEl = this._el('mode-banner-text');
           if (mTxtEl) mTxtEl.textContent = isRawFast ? t(lang, 'hud.mode_normal') : modeTxtFast;
+          if (cancelBtnFast) cancelBtnFast.classList.remove('hidden');
+        } else if (mortarHintFast && !clickToastOpenFast) {
+          modeBannerFast.classList.remove('hidden');
+          modeBannerFast.classList.add('is-mortar-spot-hint');
+          const mTxtEl = this._el('mode-banner-text');
+          if (mTxtEl) mTxtEl.textContent = mortarHintFast;
+          if (cancelBtnFast) cancelBtnFast.classList.add('hidden');
         } else {
           modeBannerFast.classList.add('hidden');
+          modeBannerFast.classList.remove('is-mortar-spot-hint');
+          if (cancelBtnFast) cancelBtnFast.classList.remove('hidden');
           if (clickToastOpenFast && state.activeActionMode && state.activeActionMode !== 'normal') {
             modeBannerFast.dataset.suppressedByToast = '1';
           }
@@ -6853,8 +6935,17 @@ export class UIManager {
             const plaqueEl = document.createElement('span');
             plaqueEl.className = 'hud6a-sq-plaque hud6a-ap-txt';
             plaqueEl.setAttribute('aria-hidden', 'true');
+            const defBadgeEl = document.createElement('span');
+            defBadgeEl.className = 'hud6a-def-badge hidden';
+            defBadgeEl.setAttribute('aria-hidden', 'true');
+            defBadgeEl.innerHTML =
+              '<svg class="hud6a-def-shield" viewBox="0 0 12 14" width="8" height="9" aria-hidden="true">' +
+                '<path d="M6 0.8 L11 2.6 V6.6 C11 9.8 8.8 12.1 6 13.2 C3.2 12.1 1 9.8 1 6.6 V2.6 Z" fill="currentColor"/>' +
+              '</svg><span class="hud6a-def-badge-txt"></span>';
+            const defBadgeTxtEl = defBadgeEl.querySelector('.hud6a-def-badge-txt');
             apRowEl.appendChild(sparkWrapEl);
             apRowEl.appendChild(plaqueEl);
+            apRowEl.appendChild(defBadgeEl);
 
             // Discrete chamfered AP segments row (Y = maxMoveSegs)
             const apSegsEl = document.createElement('span');
@@ -6895,12 +6986,14 @@ export class UIManager {
               lastFilledSegs: -1,
               ammoBadgeEl,
               deadStampEl,
+              defBadgeEl,
+              defBadgeTxtEl,
               hpFillEl,
               lastBpKey: ''
             };
             this._hud6aCardByUid.set(u.uid, rec);
           }
-          const { btn, plaqueEl, bpImgEl, apSegsEl, ammoBadgeEl, deadStampEl, hpFillEl } = rec;
+          const { btn, plaqueEl, bpImgEl, apSegsEl, ammoBadgeEl, deadStampEl, defBadgeEl, defBadgeTxtEl, hpFillEl } = rec;
           if (stripWrap.children[i] !== btn) {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
@@ -6913,6 +7006,14 @@ export class UIManager {
           }
           const wantPlaqueTxt = isDeadCard ? deadStampTxt : resources;
           if (plaqueEl.textContent !== wantPlaqueTxt) plaqueEl.textContent = wantPlaqueTxt;
+          if (defBadgeEl) {
+            defBadgeEl.classList.toggle('hidden', !isDefending);
+            if (defBadgeTxtEl) {
+              const wantDefTxt = t(lang, 'hud6a.defend_badge');
+              if (defBadgeTxtEl.textContent !== wantDefTxt) defBadgeTxtEl.textContent = wantDefTxt;
+            }
+          }
+          btn.dataset.defending = isDefending ? '1' : '0';
           if (rec.lastMaxSegs !== maxMoveSegs) {
             rec.lastMaxSegs = maxMoveSegs;
             rec.lastFilledSegs = -1;
@@ -7189,11 +7290,12 @@ export class UIManager {
         defLbl.classList.toggle('is-med-lbl', defLblTxt.length === 7);
         defLbl.classList.toggle('is-long-lbl', defLblTxt.length === 8);
         defLbl.classList.toggle('is-xlong-lbl', defLblTxt.length >= 9);
-        // Keep Tucha armored vehicles clickable even when already defending or at 0 AP so clicking ЗАЩИТА emits a crisp military report!
-        defBtn.disabled = isHideDefendSel || (!isTuchaVehicle && !canDefendNow);
-        defBtn.classList.toggle('is-disabled', Boolean(isHideDefendSel || !canDefendNow));
-        defBtn.setAttribute('aria-disabled', (isHideDefendSel || !canDefendNow) ? 'true' : 'false');
+        // Keep visible defend/protection tile clickable even at 0 AP or when already defending so clicks emit crisp tactical feedback!
+        defBtn.disabled = isHideDefendSel;
+        defBtn.classList.toggle('is-disabled', Boolean(isHideDefendSel || (!canDefendNow && !isDefOn)));
+        defBtn.setAttribute('aria-disabled', (isHideDefendSel || (!canDefendNow && !isDefOn)) ? 'true' : 'false');
         defBtn.classList.toggle('is-active', !isHideDefendSel && isDefOn);
+        defBtn.classList.toggle('is-active-defense', !isHideDefendSel && isDefOn);
         defBtn.classList.toggle('is-ready', Boolean(!isHideDefendSel && canDefendNow && !isDefOn));
         defBtn.setAttribute('aria-pressed', !isHideDefendSel && isDefOn ? 'true' : 'false');
         const dTipKey = isTuchaVehicle
@@ -7204,7 +7306,8 @@ export class UIManager {
               ? 'hud6a.defend_air_tip'
               : 'hud6a.defend_tip';
         const dTip = t(lang, dTipKey);
-        setEquipment(defBtn, armored ? 'tucha_era' : airborne ? 'uav_optics' : 'sandbags', 'F', dTip);
+        const defSubTxt = (!isHideDefendSel && isDefOn) ? t(lang, 'hud6a.defend_active_status') : 'F';
+        setEquipment(defBtn, armored ? 'tucha_era' : airborne ? 'uav_optics' : 'sandbags', defSubTxt, dTip);
       }
     }
 
@@ -7448,8 +7551,8 @@ export class UIManager {
         card.classList.toggle('is-manual-aim', isExplicitManualAim);
         card.classList.toggle('is-target-ready', isReadyTarget);
         card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
-        card.disabled = hideNonAssSlot || depleted;
-        card.tabIndex = card.disabled ? -1 : 0;
+        card.disabled = hideNonAssSlot;
+        card.tabIndex = hideNonAssSlot ? -1 : 0;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
         card.dataset.weaponKind = isManualAreaWeapon ? 'area' : (isSupportDockUnit ? 'support' : 'direct');
@@ -13304,7 +13407,7 @@ export class UIManager {
           this.closeSquadDossier();
           return;
         }
-        if (e.code !== 'KeyF' && e.code !== 'Tab') return;
+        if (e.code !== 'KeyF' && e.code !== 'KeyG' && e.code !== 'Tab') return;
         const tag = e.target?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
         const gs = this._el('game-screen');
@@ -13321,7 +13424,7 @@ export class UIManager {
           return;
         }
         if (e.repeat) return;
-        if (e.code === 'KeyF') {
+        if (e.code === 'KeyF' || e.code === 'KeyG') {
           e.preventDefault();
           e.stopImmediatePropagation();
           this.handlers.onUiClick?.();

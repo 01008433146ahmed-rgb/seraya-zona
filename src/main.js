@@ -734,6 +734,8 @@ export class GameLoop {
     this._lockDarkNightPreset();
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.hoverWeaponPreview = null;
     this.ui?.clearOffscreenThreats?.();
     this._lastMoveAckAtMs = 0;
@@ -879,6 +881,8 @@ export class GameLoop {
       this.uiState.inLabyrinthQuarter = false;
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.spotterAimMode = false;
       this._lastSquadIncomingFireMs = 0;
       soundEngine.setSquadCamFilter(false, false);
@@ -1590,13 +1594,34 @@ export class GameLoop {
       this.uiState.squadCamUnitId = u.uid;
     }
 
-    if (isAlreadyDefending) return false;
+    if (isAlreadyDefending) {
+      if (isHumanManualOrder) {
+        const lang = s.lang || 'ru';
+        soundEngine.playAlert('warn');
+        this.ui?.pulseBlockedFeedback?.('hud6a-tact-defend', u.uid);
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.already_defending_toast'), '', 'warn', 2400, { anchor: 'dock' });
+      }
+      return false;
+    }
 
     if (!UnitManager.canUnitActivateDefend(s, u)) {
       if (isHumanManualOrder) {
         const lang = s.lang || 'ru';
+        const curAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
+        const maxAp = Math.max(1, Math.round(u.maxMoveAp || def?.maxMoveAp || u.maxAp || def?.ap || 3));
         soundEngine.playAlert('warn');
-        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.no_ap_defend_toast'), '', 'warn', 2100);
+        this.ui?.pulseBlockedFeedback?.('hud6a-tact-defend', u.uid);
+        let msg;
+        if (curAp <= 0) {
+          msg = t(lang, 'hud6a.no_ap_exact_toast', { max: maxAp });
+        } else if (curAp < 1) {
+          msg = t(lang, 'hud6a.not_enough_ap_exact_toast', { ap: curAp, max: maxAp });
+        } else if (u.typeId === 'ew' || u.typeId === 'rer_station') {
+          msg = t(lang, 'hud6a.ew_passive_toast');
+        } else {
+          msg = t(lang, 'hud6a.no_ap_defend_toast');
+        }
+        this.ui?.showClickFeedback?.(null, null, msg, '', 'warn', 2400, { anchor: 'dock' });
       }
       return false;
     }
@@ -1662,6 +1687,8 @@ export class GameLoop {
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverOverwatchThreats = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.hoverRpgBreach = null;
     this.uiState.hoverReachableMove = false;
     this.uiState.hoveredEnemy = null;
@@ -1691,7 +1718,7 @@ export class GameLoop {
     this.ui?.invalidateHud6aCache?.();
     this.ui.updateHud(s, this.uiState);
     if (this.uiState.autoCycleUnit !== false && !this._autoBattle?.active && !isBakhmutPolygonScenario(s)) {
-      this._scheduleAutoNextSquad(u.uid, 280, { afterDefend: true });
+      this._scheduleAutoNextSquad(u.uid, 370, { afterDefend: true });
       return true;
     }
     return true;
@@ -2041,7 +2068,7 @@ export class GameLoop {
       // Wait strictly until full march completion (`arrivingSettle -> idle`, i.e. deletion from `_unitMarches`)
       const m = r3d._unitMarches?.get?.(originUnitId);
       if (m) return true;
-      if (!opts?.afterMove) {
+      if (!opts?.afterMove && !opts?.afterDefend) {
         const actAnim = r3d._unitActionAnims?.get?.(originUnitId);
         if (actAnim) return true;
       }
@@ -2095,7 +2122,7 @@ export class GameLoop {
     if (s.over || s.activeTeam !== 'player') return;
     this._pendingAutoAdvance = {
       originUnitId,
-      delayMs: Math.max(220, Math.min(320, Number(delayMs) || 260)),
+      delayMs: Math.max(220, Math.min(420, Number(delayMs) || 260)),
       afterMove: Boolean(opts?.afterMove),
       afterDefend: Boolean(opts?.afterDefend),
       afterHqResupply: Boolean(opts?.afterHqResupply),
@@ -2159,6 +2186,7 @@ export class GameLoop {
     // immediately syncs from "ОБЗОР СЕКТОРА / НАЗАД К КАРТЕ" -> "ВИД ОТ ОТРЯДА / ПОГРУЖЕНИЕ"!
     this.ui?.invalidateHud6aCache?.();
     this.ui?.updateHud?.(cur, this.uiState);
+    this.ui?.showClickFeedback?.(null, null, t(cur.lang || 'ru', 'hud6a.all_squads_done_toast'), '', 'info', 2800, { anchor: 'dock' });
     return true;
   }
 
@@ -2239,6 +2267,20 @@ export class GameLoop {
       return;
     }
     this._turnEndPullbackDone = false;
+    if (req.afterDefend && !this.isSquadCamActive()) {
+      const r3d = this.renderer?.renderer3d;
+      let inComfortZone = false;
+      if (r3d?.camera?.projectToScreen && r3d.viewW > 0 && r3d.viewH > 0) {
+        const p = r3d.camera.projectToScreen(nextFree.x * 2 + 1, 0.5, nextFree.y * 2 + 1, r3d.viewW, r3d.viewH, {});
+        inComfortZone = Boolean(
+          p && p.visible &&
+          p.x >= r3d.viewW * 0.16 && p.x <= r3d.viewW * 0.84 &&
+          p.y >= r3d.viewH * 0.16 && p.y <= r3d.viewH * 0.82
+        );
+      }
+      this.selectUnitById(nextFree.uid, { fromAutoSwitch: true, noCamera: inComfortZone, forceCenter: false });
+      return;
+    }
     this.selectUnitById(nextFree.uid, { fromAutoSwitch: true, forceCenter: true });
   }
 
@@ -2269,6 +2311,8 @@ export class GameLoop {
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.squadHqPickerOpen = false;
     this._clearRecommendedWeaponSlot();
     this._resetStreetTacticalState();
@@ -3481,6 +3525,8 @@ export class GameLoop {
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.spotterAimMode = false;
     this.uiState.squadHqPickerOpen = false;
     this.uiState.squadRosterOpen = false;
@@ -3769,16 +3815,29 @@ export class GameLoop {
           if (!opts?.silent) {
             soundEngine.playAlert('warn');
             const lang = this.state.lang || 'ru';
+            const suDef = getUnitType(su.typeId);
+            const curAp = Math.max(0, Math.floor((su.ap || 0) + 1e-6));
+            const maxAp = Math.max(1, Math.round(su.maxMoveAp || suDef?.maxMoveAp || su.maxAp || suDef?.ap || 3));
             const msg = outOfBat
               ? t(lang, 'fail.no_battery')
               : (chk.reason === 'no_ammo'
-                ? t(lang, 'target.blocked_ammo')
-                : t(lang, 'click.no_ap_fire_t', { need: chk.cost }));
-            this.ui?.showClickFeedback?.(null, null, msg, '', 'warn', 1900);
+                ? t(lang, 'hud6a.out_of_ammo_toast')
+                : (curAp <= 0
+                  ? t(lang, 'hud6a.no_ap_exact_toast', { max: maxAp })
+                  : t(lang, 'hud6a.not_enough_ap_exact_toast', { ap: curAp, max: maxAp })));
+            this.ui?.pulseBlockedFeedback?.(`hud6a-w-${valid}`, su.uid);
+            this.ui?.showClickFeedback?.(null, null, msg, '', 'warn', 2400, { anchor: 'dock' });
           }
           this.ui?.invalidateHud6aCache?.();
           this.ui.updateHud(this.state, this.uiState);
           return this.uiState.assaultWeaponMode || 'mg';
+        }
+        if (valid === 'mg' && (su.typeId === 'mor' || su.typeId === 'mortar') && !opts?.silent && !opts?.clearExplicit) {
+          const mortarHint = this.ui?._computeMortarNoSpotBannerText?.(this.state, this.uiState, this.state.lang || 'ru');
+          if (mortarHint) {
+            soundEngine.playAlert('warn');
+            this.ui?.showClickFeedback?.(null, null, mortarHint, '', 'warn', 2600, { anchor: 'dock' });
+          }
         }
       }
     }
@@ -7535,6 +7594,8 @@ export class GameLoop {
       this.uiState.hoverIncomingFireFan = null;
       this.uiState.hoverOverwatchThreats = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.coverMagnetTile = null;
       this.uiState.hoverBlockedTile = null;
       this.uiState.hoverRpgBreach = null;
@@ -7547,6 +7608,8 @@ export class GameLoop {
       this.uiState.weaponAimMode = false;
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.weaponExplicitUid = null;
       this.uiState.weaponExplicitSlot = null;
       this.uiState.hoveredWeaponSlot = null;
@@ -7781,6 +7844,8 @@ export class GameLoop {
     this.uiState.weaponExplicitUid = null;
     this.uiState.weaponExplicitSlot = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.abilityZone = null;
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
@@ -9504,6 +9569,8 @@ export class GameLoop {
       this.uiState.spotterTarget = null;
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.hoverEngPreview = null;
       this.uiState.hoverRpgBreach = null;
       if (this.state.pendingCombat) {
@@ -10599,6 +10666,8 @@ export class GameLoop {
     this.uiState.targetCallouts = null;
     this.uiState.guideArc3D = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.hoverReachableMove = false;
     this.renderer?.clearTacticalAlert?.();
     this.ui?.hideTacticalAlertBanner?.();
@@ -11503,6 +11572,8 @@ export class GameLoop {
       this.uiState.assaultWeaponMode = 'mg';
     }
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
     this.uiState.hoverSmokeTiles = null;
     this.uiState.hoverEngPreview = null;
     this.uiState.hoverRpgBreach = null;
@@ -13217,6 +13288,8 @@ export class GameLoop {
     ) {
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       setActionMode(s, 'normal');
       soundEngine.playUiClick();
       this._recomputeHighlights();
@@ -13273,6 +13346,8 @@ export class GameLoop {
         this.uiState.hoverIncomingFireFan = null;
         this.uiState.hoverOverwatchThreats = null;
     this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
         this.uiState.hoverReachableMove = false;
         this.uiState.hoverFireLine = null;
         this.uiState.hoveredEnemy = null;
@@ -13853,6 +13928,23 @@ export class GameLoop {
       }
     }
 
+    if (su && (su.typeId === 'mor' || su.typeId === 'mortar') && Math.floor((su.ap || 0) + 1e-6) > 0) {
+      const effR = CombatSystem.getEffectiveAttackRange(s, su, null);
+      const dMor = MapEngine.manhattanDist(su.x, su.y, x, y);
+      if (dMor >= (effR?.minRange ?? 2) && dMor <= (effR?.maxRange ?? 6)) {
+        const curTurn = s.turn || 1;
+        const activeSmoke = (s.smokeTiles || []).filter((sm) => sm && (sm.expiresTurn == null || sm.expiresTurn >= curTurn));
+        const smokedHere = Boolean(MapEngine.isTileSmoked?.(s, x, y));
+        if (smokedHere || activeSmoke.length > 0) {
+          this.ui?.showClickFeedback?.(screenX, screenY, t(lang, 'hud6a.mortar_tile_smoke_no_spot'), '', 'warn', 2400, { anchor: 'dock' });
+          return;
+        }
+        if (fogged) {
+          this.ui?.showClickFeedback?.(screenX, screenY, t(lang, 'hud6a.mortar_tile_unspotted'), '', 'warn', 2400, { anchor: 'dock' });
+          return;
+        }
+      }
+    }
     if (fogged && (s.highlights?.move?.length || 0) > 0 && !Number.isFinite(MapEngine.getMoveCost(s, su, x, y))) {
       emitDenial(t(lang, 'click.fog_t'), t(lang, 'click.fog_a'), 'info');
       return;
@@ -15617,6 +15709,22 @@ export class GameLoop {
         // Stage 2.13b-fix3 Node 3: All hover refusal/blocked messages go strictly to the fixed top slot below the compass!
         this.uiState._cursorApPillText = '';
         this.ui.updateHoverWarning(0, 0, hoverRefusalTxt, 'danger', { dangerIcon: false, anchorAtTile: false });
+      } else if (su && (su.typeId === 'mor' || su.typeId === 'mortar') && Math.floor((su.ap || 0) + 1e-6) > 0 && !this.uiState.hoverFireLine) {
+        const effRM = CombatSystem.getEffectiveAttackRange(s, su, null);
+        const dMorH = MapEngine.manhattanDist(su.x, su.y, x, y);
+        const fogH = s.fog?.player?.[y]?.[x] === 1;
+        const smH = Boolean(MapEngine.isTileSmoked?.(s, x, y));
+        const hasAnySmokeH = Array.isArray(s.smokeTiles) && s.smokeTiles.some((sm) => sm && (sm.expiresTurn == null || sm.expiresTurn >= (s.turn || 1)));
+        if (dMorH >= (effRM?.minRange ?? 2) && dMorH <= (effRM?.maxRange ?? 6) && (smH || (fogH && hasAnySmokeH) || fogH)) {
+          const mHoverMsg = (smH || hasAnySmokeH)
+            ? t(s.lang, 'hud6a.mortar_tile_smoke_no_spot')
+            : t(s.lang, 'hud6a.mortar_tile_unspotted');
+          this.uiState._cursorApPillText = '';
+          this.ui.updateHoverWarning(0, 0, mHoverMsg, 'warn', { dangerIcon: false, anchorAtTile: false });
+        } else {
+          this.uiState._cursorApPillText = '';
+          this.ui.updateHoverWarning(0, 0, '');
+        }
       } else {
         this.uiState._cursorApPillText = '';
         this.ui.updateHoverWarning(0, 0, '');
@@ -16225,7 +16333,7 @@ export class GameLoop {
       this.undoLastStep();
       return;
     }
-    if (e.code === 'KeyF' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if ((e.code === 'KeyF' || e.code === 'KeyG') && !e.ctrlKey && !e.altKey && !e.metaKey) {
       const selF = !this._cinemaDemo?.active && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over
         ? getSelectedUnit(this.state)
         : null;
@@ -16386,6 +16494,8 @@ export class GameLoop {
         this.uiState.weaponExplicitUid = null;
         this.uiState.weaponExplicitSlot = null;
         this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
         this.uiState.assaultWeaponMode = 'mg';
         this.dismissGuide();
         this.ui?.invalidateHud6aCache?.();
@@ -17946,6 +18056,8 @@ export class GameLoop {
       this._sanitizePlayerInputLocks();
       r3d?.cancelSmoothOverviewGlide?.();
       this.uiState.weaponSelectActive = false;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
       this.uiState.weaponExplicitUid = this.uiState.weaponExplicitSlot = null;
       this.uiState.weaponAimMode = false;
       const selected = getSelectedUnit(this.state);
