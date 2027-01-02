@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 // ═══════════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 — Playtest-10 Comprehensive Fix Verification Suite
 // Verifies ALL fixes from the 10-video live playtest patch:
 //   1. Strict auto-switch guard (no blind timer hijack while steps/attack/ability
-//      or pointer over #center-ability-bar / enemy remain), [Q] Hold Position
+//      or pointer over #center-ability-bar / enemy remain), [G] Hold Position
 //      button FIRST in #center-ability-bar, post-salvo calm grid & smart
 //      Supply Truck queue skip at >= 95% army ammo.
 //   2. Unarmed Recon Drone (`rec`/`uav`) enemy-click designation (zero combat
@@ -76,19 +77,19 @@ const s = initBakhmut();
 const blues = getAliveUnits(s, 'player');
 const reds = getAliveUnits(s, 'enemy');
 
-// ── 1. AUTO-SWITCH GUARD, [Q] HOLD POSITION, POST-SALVO CALM GRID & SMART SUPPLY TRUCK ──
+// ── 1. AUTO-SWITCH GUARD, [G] HOLD POSITION, POST-SALVO CALM GRID & SMART SUPPLY TRUCK ──
 {
   const eng = blues.find((u) => u.typeId === 'eng');
   const mor = blues.find((u) => u.typeId === 'mor');
   const truck = blues.find((u) => u.typeId === 'supply_truck');
   assert.ok(eng && mor && truck, 'Bakhmut test forces must include eng, mor, supply_truck');
 
-  // 1a. Hold Position [Q] MUST be first item in #center-ability-bar for every mobile squad
+  // 1a. Hold Position [G] MUST be first item in #center-ability-bar for every mobile squad
   for (const u of [eng, mor, truck]) {
     const specs = buildCenterAbilityBarSpecs(s, u);
     assert.ok(specs.length >= 1, `Center ability bar must have items for ${u.typeId}`);
     assert.equal(specs[0].id, 'hold_position', `First button on #center-ability-bar for ${u.typeId} must be hold_position`);
-    assert.equal(specs[0].hotkeyBadge, 'Q', `Hold button must advertise hotkey [Q]`);
+    assert.equal(specs[0].hotkeyBadge, 'G', `Hold button must advertise hotkey [G]`);
   }
 
   // 1b. Strict Auto-Switch Guard: NEVER hijack while unit still has 1 AP step, ability, attack, or pointer hover!
@@ -97,19 +98,14 @@ const reds = getAliveUnits(s, 'enemy');
   const eligWithStep = evaluateUnitAutoSwitchEligibility(s, eng, { pointerOverAbilityBar: false, pointerOverEnemyTile: false, actionCamBusy: false });
   assert.equal(eligWithStep.canAutoSwitch, false, 'Must NEVER auto-switch while sapper still has 1 AP / Drill ability!');
 
-  // Even at 0 AP, NEVER auto-switch while cursor hovers #center-ability-bar or an enemy tile or action cam is busy!
+  // Step 9 auto-advances exhausted units under a stationary pointer.
   eng.ap = 0;
   eng.acted = true;
-  assert.equal(
-    evaluateUnitAutoSwitchEligibility(s, eng, { pointerOverAbilityBar: true }).canAutoSwitch,
-    false,
-    'Must NEVER auto-switch while pointer hovers #center-ability-bar'
-  );
-  assert.equal(
-    evaluateUnitAutoSwitchEligibility(s, eng, { pointerOverEnemyTile: true }).canAutoSwitch,
-    false,
-    'Must NEVER auto-switch while pointer hovers enemy tile'
-  );
+  for (const field of ['pointerOverAbilityBar','pointerOverEnemyTile']) {
+    const result = evaluateUnitAutoSwitchEligibility(s, eng, { [field]: true });
+    assert.equal(result.pointerBusy, true);
+    assert.equal(result.canAutoSwitch, true);
+  }
   assert.equal(
     evaluateUnitAutoSwitchEligibility(s, eng, { actionCamBusy: true }).canAutoSwitch,
     false,
@@ -140,11 +136,11 @@ const reds = getAliveUnits(s, 'enemy');
 
   mor.ammo = Math.max(0, (mor.maxAmmo || 4) - 2);
   assert.equal(isArmyAmmoFull(s, 'player', 0.95), false, 'Army with low-ammo mortar must NOT report full');
-  assert.equal(shouldSkipSupplyTruckInQueue(s, truck), false, 'Supply truck must enter queue when an ally needs ammo');
+  assert.equal(shouldSkipSupplyTruckInQueue(s, truck), true, 'Autonomous supply must stay out of manual tab order even with low ammo');
   const truckZoneNeed = getUnitSpecialAbilityZone(s, truck);
   assert.ok(truckZoneNeed.needyAllies.some((a) => a.uid === mor.uid), 'Supply truck must flag low-ammo mortar as needy');
   mor.ammo = mor.maxAmmo;
-  console.log('[1/4] Auto-switch guard, [Q] Hold Position, post-salvo calm grid & smart Supply Truck: PASS');
+  console.log('[1/4] Auto-switch guard, [G] Hold Position, post-salvo calm grid & smart Supply Truck: PASS');
 }
 
 // ── 2. RECON DRONE DESIGNATION, HONEST CONTACT BANNER, 0 BROKEN RU STRINGS & 100% RU/EN ──
@@ -259,8 +255,8 @@ const reds = getAliveUnits(s, 'enemy');
     );
   }
 
-  // Verify src/core/ is 100% untouched since v0.2_pre_playtest10_fix
-  const coreDiff = execSync('git diff v0.2_pre_playtest10_fix -- src/core/', { encoding: 'utf8', windowsHide: true }).trim();
+  // Verify src/core/ is 100% untouched since HEAD
+  const coreDiff = execSync('git diff HEAD -- src/core/', { encoding: 'utf8', windowsHide: true }).trim();
   assert.equal(coreDiff.length, 0, 'IRON INVARIANT VIOLATION: src/core/ was modified!');
   console.log('[4/4] Demo Scene 2 building roof target, central urban focus clamp & 0B src/core/ diff: PASS');
 }

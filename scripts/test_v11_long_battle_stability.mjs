@@ -78,6 +78,7 @@ try {
       difficulty: 'medium',
       combatDifficulty: 'standard',
       operationDifficulty: 'advantage',
+      skipFlyover: true, skipOpsBrief: true, skipSeamless: true,
       weather: 'clear',
       playerFaction: 'blue',
       rngSeed: 202608
@@ -93,7 +94,7 @@ try {
     const ensureUnitOfType = (team, typeId, gx, gy, extra = {}) => {
       const existing = s.units.find((u) => u && u.alive && u.team === team && u.typeId === typeId);
       if (existing) return existing;
-      const uid = 70000 + s.units.length + Math.floor(Math.random() * 1000);
+      const uid = 70000 + s.units.length;
       const u = {
         uid,
         typeId,
@@ -237,10 +238,16 @@ try {
       }
       const pEnd = loop.endPlayerTurn();
       const tStart = performance.now();
-      await Promise.race([
-        pEnd,
-        waitMs(12000).then(() => { aiHangs++; })
-      ]);
+      // A losing timeout must not increment aiHangs several successful turns later.
+      let timer;
+      try {
+        const timeout = new Promise(resolve => {
+          timer = setTimeout(() => { aiHangs++; resolve(); }, 12000);
+        });
+        await Promise.race([pEnd, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
       // Wait for aiRunning to clear cleanly
       const waitLimit = performance.now() + 4000;
       while ((loop.aiRunning || s.activeTeam !== 'player') && performance.now() < waitLimit && !s.over) {
@@ -287,7 +294,9 @@ try {
           r.zoomBy(1.1);
           await raf();
           const scAfterIn = r3d._squadCam?.zoomOffset ?? 0;
-          if (!(scAfterOut > scBefore && scAfterIn < scAfterOut)) {
+          // Renderer.zoomBy locks the street pose in SquadCam (Stage 2.18b).
+          // Check both directions and make sure wheel input didn't leave SquadCam.
+          if (!r3d.isSquadCamActive() || scAfterOut !== scBefore || scAfterIn !== scBefore) {
             zoomGlitches.push({ turn: 1, reason: 'squadcam_wheel_zoom_failed', scBefore, scAfterOut, scAfterIn });
           }
           // Fire MG burst at eInf (place within range 2 with LOS)
@@ -296,7 +305,7 @@ try {
           s.grid[eInf.y][eInf.x].type = 'road';
           revealAround(eInf.x, eInf.y);
           loop.setAssaultWeaponMode('mg', { silent: true });
-          s.pendingCombat = { attackerId: pAss.uid, targetId: eInf.uid, tx: eInf.x, ty: eInf.y };
+          s.pendingCombat = { attackerId: pAss.uid, defenderId: eInf.uid, tx: eInf.x, ty: eInf.y };
           loop.confirmCombat();
           await waitMs(180);
           // Arm street overwatch
@@ -343,7 +352,7 @@ try {
           s.grid[pTnk.y - 1][pTnk.x].type = 'road';
           s.grid[eTnk.y][eTnk.x].type = 'road';
           revealAround(eTnk.x, eTnk.y);
-          s.pendingCombat = { attackerId: pTnk.uid, targetId: eTnk.uid, tx: eTnk.x, ty: eTnk.y };
+          s.pendingCombat = { attackerId: pTnk.uid, defenderId: eTnk.uid, tx: eTnk.x, ty: eTnk.y };
           loop.confirmCombat();
           await waitMs(180);
           // Switch to APC in SquadCam
@@ -389,8 +398,9 @@ try {
           s.selectedUnitId = pAtg.uid;
           loop.enterSquadCam(pAtg.uid, { silent: true });
           await waitMs(220);
-          s.pendingCombat = { attackerId: pAtg.uid, targetId: eHel.uid, tx: eHel.x, ty: eHel.y };
-          loop.confirmCombat();
+          // confirmCombat reads defenderId, particularly for air targets over ground units.
+          s.pendingCombat = { attackerId: pAtg.uid, defenderId: eHel.uid, tx: eHel.x, ty: eHel.y };
+          await loop.confirmCombat();
           await raf();
           const actStats = r3d.getActionTimingStats();
           manpadsAscendingOk = Boolean(actStats?.lastAscending);
@@ -446,7 +456,7 @@ try {
           s.grid[eInf.y][eInf.x].type = 'road';
           revealAround(eInf.x, eInf.y);
           loop.setAssaultWeaponMode('grenade', { silent: true });
-          s.pendingCombat = { attackerId: pAss.uid, targetId: eInf.uid, tx: eInf.x, ty: eInf.y };
+          s.pendingCombat = { attackerId: pAss.uid, defenderId: eInf.uid, tx: eInf.x, ty: eInf.y };
           loop.confirmCombat();
           await waitMs(280);
           const sc1 = r3d._squadCam?.anchor ? [...r3d._squadCam.anchor] : null;
@@ -485,7 +495,7 @@ try {
           loop.enterSquadCam(pAss.uid, { silent: true });
           await waitMs(240);
           loop.setAssaultWeaponMode('rpg', { silent: true });
-          s.pendingCombat = { attackerId: pAss.uid, targetId: eTnk.uid, tx: eTnk.x, ty: eTnk.y };
+          s.pendingCombat = { attackerId: pAss.uid, defenderId: eTnk.uid, tx: eTnk.x, ty: eTnk.y };
           loop.confirmCombat();
           await waitMs(260);
           loop.exitSquadCam(false);

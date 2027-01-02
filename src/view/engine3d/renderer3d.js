@@ -8,6 +8,7 @@
 
 import {
   ROAD_Y, APRON_Y, arenaOutdoorY, arenaParcels, emitArenaDecks,
+  emitStep8SeamlessRoadExitsAndSeams, paintStep8BakhmutMarkings,
   fitGroundStorey, alignGutterGrates, emitApronShrubs, arenaCutaway, doorCrossings, alignDoorwayPose
 } from './arenaGridAlignment.js';
 import { footprint, overlapsVehicle, reserveVehicle, visibleHull, wallEntry } from './streetClearance.js';
@@ -411,25 +412,49 @@ function buildingCutBounds(b) {
   return [cx - hx, b.wy + 1.30, cz - hz, cx + hx, b.wy + b.fullHeight, cz + hz];
 }
 
-// Support in world +Y. Most nodes only yaw, so one local maximum serves
-// every instance. Tilted armour and articulated poses use the actual vertices.
+// The same projected bounds serve markers, terrain seating and continuity.
+// Translation does not change local bounds. A new pose invalidates both ends.
 const nodeHeights = new WeakMap();
 const pillarRing = Array.from({length:8}, (_,i) =>
   [Math.cos(i*Math.PI/4), Math.sin(i*Math.PI/4)]);
 
-function nodeTopY(vertices, m) {
-  if (!vertices?.length) return -Infinity;
+function nodeVerticalBounds(vertices, m) {
   let h = nodeHeights.get(vertices);
   if (!h || h.x !== m[1] || h.y !== m[5] || h.z !== m[9]) {
     if (!h) nodeHeights.set(vertices, h = {});
     h.x = m[1]; h.y = m[5]; h.z = m[9];
-    let top = -Infinity;
+    let top = -Infinity, bottom = Infinity;
     for (let i = 0; i < vertices.length; i += VERTEX_FLOATS) {
-      top = Math.max(top, h.x*vertices[i] + h.y*vertices[i+1] + h.z*vertices[i+2]);
+      const y = h.x*vertices[i] + h.y*vertices[i+1] + h.z*vertices[i+2];
+      if (y > top) top = y;
+      if (y < bottom) bottom = y;
     }
     h.top = top;
+    h.bottom = bottom;
   }
-  return m[13] + h.top;
+  return h;
+}
+
+function nodeTopY(vertices, m) {
+  return vertices?.length ? m[13] + nodeVerticalBounds(vertices, m).top : -Infinity;
+}
+
+function nodeBottomY(vertices, m) {
+  return m[13] + nodeVerticalBounds(vertices, m).bottom;
+}
+
+function accumulateFootContacts(a, m, threshold, group, sumX, sumZ, counts) {
+  // Reject only entire meshes strictly above the sole band. Retain the exact
+  // vertex order and Float32 accumulation for every contributing triangle.
+  if (nodeBottomY(a, m) > threshold) return;
+  for (let j = 0; j < a.length; j += VERTEX_FLOATS) {
+    const wy = m[1] * a[j] + m[5] * a[j + 1] + m[9] * a[j + 2] + m[13];
+    if (wy <= threshold) {
+      sumX[group] += m[0] * a[j] + m[4] * a[j + 1] + m[8] * a[j + 2] + m[12];
+      sumZ[group] += m[2] * a[j] + m[6] * a[j + 1] + m[10] * a[j + 2] + m[14];
+      counts[group]++;
+    }
+  }
 }
 
 function buildingWallBounds(b) {
@@ -836,6 +861,27 @@ const FLOOR_PLATE_Y = ROOM_FLOOR_Y + .022;
 const PLATE_FILL = [.70, .66, .51];
 const PLATE_BORDER = [.82, .79, .66];
 const TERRAIN_SCALE = TERRAIN_SAMPLES / TILE_WORLD_SIZE;
+
+function rasterCraterFast(h, v) {
+  if (!v) return;
+  const { w, rows, data, peaks, width, height, blocked } = h;
+  const k = TERRAIN_SCALE;
+  const invTile = 1 / TILE_WORLD_SIZE;
+  for (let i = 0; i < v.length; i += 33) {
+    const x = (v[i] + v[i + 11] + v[i + 22]) * 0.33333334;
+    const z = (v[i + 2] + v[i + 13] + v[i + 24]) * 0.33333334;
+    const tx = (x * invTile) | 0, tz = (z * invTile) | 0;
+    if (tx < 0 || tx >= width || tz < 0 || tz >= height || blocked[tz * width + tx]) continue;
+    const y0 = v[i + 1], y1 = v[i + 12], y2 = v[i + 23];
+    const top = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+    const gx = Math.round(x * k), gz = Math.round(z * k);
+    if (gx >= 0 && gx < w && gz >= 0 && gz < rows) {
+      const idx = gz * w + gx;
+      if (top > data[idx]) data[idx] = top;
+      if (top > peaks[idx]) peaks[idx] = top;
+    }
+  }
+}
 
 function rasterSurface(h, v) {
   if (!v) return;
@@ -2773,6 +2819,17 @@ export class Renderer3D {
     this.cache.upload('crow:wing_r', crowMeshes.wingR);
     this._rimVertices = this._buildBrokenRim(false);
     this._rimVerticesEarth = this._buildBrokenRim(true);
+    // Cache polar coordinates and the radial falloff once for both topology
+    // templates. Only the impact-dependent warp changes at contact.
+    this._rimPolar = new Map();
+    for (const src of [this._rimVertices, this._rimVerticesEarth]) {
+      const polar = new Float64Array(src.length / 11 * 2);
+      for (let i=0, k=0; i<src.length; i+=11) {
+        polar[k++] = (Math.atan2(src[i+2],src[i])+Math.PI)*(10/Math.PI);
+        polar[k++] = clamp((Math.hypot(src[i],src[i+2])-.39)*2.6,0,1);
+      }
+      this._rimPolar.set(src,polar);
+    }
     this._impactPool = Array.from({length:28},(_,i)=>({
       key:'impact:rim:'+i, vertices:new Float32Array(this._rimVertices.length)
     }));
@@ -2791,7 +2848,7 @@ export class Renderer3D {
       elevation:Array.from({length:8},()=>Array(8).fill(0)),scenarioId:'bakhmut'};
     const probe=terrainField(demo,null,null);
     const fx={_scorchMarks:[],overlapsBakedBowl:()=>false};
-    for(let i=0;i<72;i++) {
+    for(let i=0;i<120;i++) {
       fx._scorchMarks.push({x:2.5+(i%6)*1.8,z:3.5+((i/6|0)%4)*1.9,radius:1.15,rot:i*.67,crater:true,revision:i});
       if(fx._scorchMarks.length>5) fx._scorchMarks.shift();
       this._stampImpacts(probe,fx,demo);
@@ -3784,11 +3841,11 @@ export class Renderer3D {
       indirect: Boolean(opts.isIndirectArc || opts.isFpv ||
         ['mor','art','mrl','fpv','fpv_fiber'].includes(u?.typeId)),
       flight: (opts.preLeadMs ?? 0) + (opts.flightMs ?? 720),
-      hold: opts.postImpactHoldMs ?? 550
+      hold: opts.postImpactHoldMs ?? 1550
     };
     this._aimCut.spentTile = state.hoverTile;
     const source = visible ? this.getBuildingCutRec(sx, sy)?.componentId : null;
-    const target = this._targetCutId(x, y, shot.indirect);
+    const target = this._targetCutId(x, y, shot.indirect || !this._squadCam);
     const ids = source == null ? [] : [source];
     if (source == null && !shot.indirect && !this._squadCam && u?.team === 'player') {
       const unitBlocker = this._findActiveUnitOccludingBuilding(state, u);
@@ -3806,7 +3863,6 @@ export class Renderer3D {
     // A late projectile from the preceding order must not re-open its target.
     if (fx.cutShot && fx.cutShot === this._combatCut) {
       fx.cutShot.flight = 0;
-      fx.cutShot.hold = 550;
     }
   }
 
@@ -3848,7 +3904,7 @@ export class Renderer3D {
     if (this._streetSquad && shot && (!manual || shot.shooterUid !== actor.uid)) shot = null;
     if (enabled && shot) {
       if (shot.sx != null) shooter = this.getBuildingCutRec(shot.sx, shot.sy)?.componentId ?? -1;
-      target = this._targetCutId(shot.x, shot.y, shot.indirect);
+      target = this._targetCutId(shot.x, shot.y, shot.indirect || !sc);
     } else if (enabled && actor?.alive && actor.embarkedInId == null &&
         (actor.team === 'player' || uiState.spectatorRevealAll || visibleToPlayer(state, actor))) {
       const def = UNIT_TYPES[actor.typeId];
@@ -5951,6 +6007,9 @@ export class Renderer3D {
     let southMarkingCount = 0;
     let northMarkingCount = 0;
     let sideStreetMouthZebraCount = 0;
+    let southLaneDashCount = 0;
+    let verticalAlleyDashCounts = null;
+    let southSidewalkGapSmallCrosswalkCount = 0;
 
     const aveTopWorldZ = southStartGy * S;
     const EXT_NORTH_SIDEWALK_M = 0.64;
@@ -6048,61 +6107,8 @@ export class Renderer3D {
     const aveMouthSpans = [[-14.6,-5.9],[0,2],[12,14],[20,22],[28,30],[35.95,46.36]];
     const isAtAveIntersectionMouth = (wx, pad = 0.42) => aveMouthSpans.some(([a, b]) => wx >= a - pad && wx <= b + pad);
 
-    if (isFullUrban) {
-      actx.save();
-      clipRoadPaint3D(actx, craters3D, evalCraterPolyRadius);
-      const aveTopZ = southStartGy * S;
-      const aveBotZ = mapH - 0.65;
-      const aveSpan = Math.max(3.6, aveBotZ - aveTopZ);
-      const aveCenterZ = aveTopZ + Math.min(2.95, aveSpan * 0.44);
-      const MEDIAN_TOTAL_W = 0.425; // 0.40 .. 0.45 m outer-to-outer (~4.5..5.5 px height on 1080p!)
-      const MEDIAN_LINE_H = 0.105;  // 0.095 .. 0.115 m each longitudinal solid line
-      const medOuterHalf = MEDIAN_TOTAL_W * 0.5;
-      const medInnerHalf = medOuterHalf - MEDIAN_LINE_H;
-
-      const isNearAveZebraX = (wx, pad = 1.32) => aveZebraCentersX.some((zx) => Math.abs(wx - zx) < pad);
-      const aveDrawMinX = minWorldX + 0.35;
-      const aveDrawMaxX = maxWorldX - 0.35;
-
-      // (2a) Southern Avenue Central 45-deg Hatched Median (continuous across [-outskirts .. mapW + outskirts], broken ONLY at street mouths & flank zebras!)
-      const segStep = 0.36;
-      for (let wx = aveDrawMinX; wx < aveDrawMaxX - 0.10; wx += segStep) {
-        const midX = wx + segStep * 0.5;
-        if (isAtAveIntersectionMouth(midX, 0.38) || isNearAveZebraX(midX, 1.30)) continue;
-        drawWornPaintBar(wx, aveCenterZ - medOuterHalf, segStep + 0.018, MEDIAN_LINE_H, 673, 0.20);
-        drawWornPaintBar(wx, aveCenterZ + medInnerHalf, segStep + 0.018, MEDIAN_LINE_H, 679, 0.20);
-      }
-      actx.save();
-      actx.beginPath();
-      actx.rect(minWorldX, aveCenterZ - medInnerHalf, spanX, medInnerHalf * 2.0);
-      actx.clip();
-      const hatchDz = medInnerHalf * 2.0 + 0.04;
-      for (let hx = aveDrawMinX + 0.12; hx < aveDrawMaxX - 0.35; hx += 0.60) {
-        const hMidX = hx + hatchDz * 0.5;
-        if (isAtAveIntersectionMouth(hMidX, 0.42) || isNearAveZebraX(hMidX, 1.34)) continue;
-        drawWornAngledPaintSeg(
-          hx, aveCenterZ + medInnerHalf + 0.02,
-          hx + hatchDz, aveCenterZ - medInnerHalf - 0.02,
-          0.092, 683, 0.20
-        );
-      }
-      actx.restore();
-
-      // (2b) Southern Avenue Dashed Lane Dividers (1 above & 1 below median: thickness 0.098m, dash 1.45m, gap 1.65m -> pitch 3.10m)
-      const laneNorthZ = aveCenterZ - 1.48;
-      const laneSouthZ = aveCenterZ + 1.50;
-      for (let dx = aveDrawMinX + .62; dx + 1.45 < aveDrawMaxX; dx += 3.10) {
-        const dMidX = dx + 0.725;
-        if (isAtAveIntersectionMouth(dMidX, .83) || isNearAveZebraX(dMidX, 1.79)) continue;
-        if (laneNorthZ > aveTopZ + 0.55) {
-          drawWornPaintBar(dx, laneNorthZ - 0.049, 1.45, 0.098, 691, 0.20);
-        }
-        if (laneSouthZ < mapH - 0.85) {
-          drawWornPaintBar(dx, laneSouthZ - 0.049, 1.45, 0.098, 697, 0.20);
-        }
-      }
-      actx.restore();
-    }
+    // Step 8 Node 2: Removed old 5-section 45-deg ladder hatched median & dual lane dividers;
+    // clean single GOST crosswalk [4.70..6.30] + single wz = 23.00 dashed centerline baked via paintStep8BakhmutMarkings.
 
     // (Repair patches already baked in Step 1c under thermoplastic markings so the horizontal median stays crisp!)
 
@@ -6354,7 +6360,7 @@ export class Renderer3D {
           drawSidewalkStrip(minWorldX, aveTopWorldZ, -14.60 - minWorldX, EXT_NORTH_SIDEWALK_M, 'S');
         }
       }
-      if (maxWorldX > mapW) drawSidewalkStrip(mapW, aveTopWorldZ, maxWorldX - mapW, EXT_NORTH_SIDEWALK_M, 'S');
+      if (maxWorldX > 37.84) drawSidewalkStrip(37.84, aveTopWorldZ, maxWorldX - 37.84, EXT_NORTH_SIDEWALK_M, 'S');
     }
 
     if (isFullUrban) {
@@ -6367,19 +6373,33 @@ export class Renderer3D {
         actx.fillStyle=dust;
         const gap = dir>0 ? [-14.6,-5.9] : [35.9,46.4];
         const innerZ = dir>0 ? 20 : 26;
-        actx.fillRect(minWorldX,z,Math.min(0,gap[0])-minWorldX,dir*.32);
+        const eastOuterStart = dir>0 ? 37.84 : Math.max(36,gap[1]);
+        const westOuterEnd = dir>0 ? Math.min(0,gap[0]) : -2.18;
+        actx.fillRect(minWorldX,z,westOuterEnd-minWorldX,dir*.32);
         if (gap[1]<0) actx.fillRect(gap[1],z,-gap[1],dir*.32);
-        actx.fillRect(Math.max(36,gap[1]),z,maxWorldX-Math.max(36,gap[1]),dir*.32);
+        actx.fillRect(eastOuterStart,z,maxWorldX-eastOuterStart,dir*.32);
         const innerDust=actx.createLinearGradient(0,innerZ,0,innerZ+dir*.32);
         innerDust.addColorStop(0,'rgba(36,33,29,0.34)');
         innerDust.addColorStop(1,'rgba(78,70,61,0)');
         actx.fillStyle=innerDust;
-        actx.fillRect(0,innerZ,mapW,dir*.32);
+        if (dir>0) {
+          actx.fillRect(0,innerZ,37.80,dir*.32);
+        } else {
+          actx.fillRect(-0.14,innerZ,28.14,dir*.32);
+          actx.fillRect(30.00,innerZ,mapW-30.00,dir*.32);
+        }
       }
       // Apply soot after wear so no old paint shines through a depression.
       actx.save();
       clipRoadPaint3D(actx,craters3D,evalCraterPolyRadius);
-      ({northMarkingCount,sideStreetMouthZebraCount}=paintBakhmutJunctions(actx,hash2i));
+      ({
+        northMarkingCount,
+        southMarkingCount,
+        southLaneDashCount,
+        verticalAlleyDashCounts,
+        southSidewalkGapSmallCrosswalkCount,
+        sideStreetMouthZebraCount
+      }=paintStep8BakhmutMarkings(actx,hash2i,craters3D,evalCraterPolyRadius));
       actx.restore();
       paintImpactScars3D(actx,craters3D,evalCraterPolyRadius,hash2i);
     }
@@ -6434,6 +6454,9 @@ export class Renderer3D {
       sideStreetMouthZebraCount,
       southMarkingCount,
       northMarkingCount,
+      southLaneDashCount,
+      verticalAlleyDashCounts,
+      southSidewalkGapSmallCrosswalkCount,
       northMarkingCoverage: northMarkingCount > 0 ? +(northMarkingCount / Math.max(1, southMarkingCount + northMarkingCount)).toFixed(3) : 0,
       trackGrooveWorldPts,
       nsCenterlineDashes: []
@@ -6465,7 +6488,7 @@ export class Renderer3D {
     const maxWorldX = isFullUrban ? mapW+38 : mapW;
     const maxWorldZ = isFullUrban ? mapH+28 : mapH;
     const seedBase = ((((this._initialSceneSeed ?? state.rngSeed) || 1337) & 0xffff) + W * 37 + H * 101) >>> 0;
-    const megaSig = `fin4_craters_roads:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
+    const megaSig = `step8b_clean_roads:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
 
     const hash2i = (ix, iz, salt = 0) => {
       let n = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263) + Math.imul((seedBase + salt) | 0, 1442695041);
@@ -6845,7 +6868,7 @@ export class Renderer3D {
       if (gx < 0 || gx >= W || gy < 0 || gy >= H) {
         if (isFullUrban && gy === southStartGy) {
           const wxExt = gx * S + lx;
-          if (wxExt < -5.90 && wxExt > -14.60) return -99.0;
+          if ((wxExt < -5.90 && wxExt > -14.60) || (wxExt >= mapW && wxExt < 37.84)) return -99.0;
           return WIDE_SIDEWALK_M - lz;
         }
         return -99.0;
@@ -6911,7 +6934,7 @@ export class Renderer3D {
       }
       playerTanks.sort((a, b) => a.x - b.x);
     }
-    const aveZebraCentersX = isFullUrban ? BAKHMUT_ROADS.crossings : [0.2, mapW - 0.2];
+    const aveZebraCentersX = isFullUrban ? [] : [0.2, mapW - 0.2];
 
     const isClearOfSpawns = (cx, cz, minD = 1.45) => {
       if (Math.hypot(cx - hqWx, cz - hqWz) < minD) return false;
@@ -7385,15 +7408,8 @@ export class Renderer3D {
       }
     }
 
+    // Step 8b Node 1: ZERO circular manhole covers on Bakhmut asphalt (pure monolithic dark ROAD_Y asphalt)
     const manholes = [];
-    if (isFullUrban) {
-      for (const z of [23.84,3.23]) {
-        for (const x of (z>20 ? [2.04,18.04,32.94] : [6.5,22.5])) {
-          if (evalRoadwayClearanceAt(x,z)<.4 || craters3D.some(c=>Math.hypot(x-c.cx,z-c.cz)<c.rad+ .56)) continue;
-          manholes.push({cx:x,cz:z,collarDiam:.66});
-        }
-      }
-    }
 
     let courtyardCellsCount = 0;
     for (let gy = 0; gy < H; gy++) {
@@ -7684,7 +7700,7 @@ export class Renderer3D {
         const wE = !isExtAveCell ? cellSwE[idx] : 0.0;
         const wN = !isExtAveCell
           ? cellSwN[idx]
-          : (gy === southStartGy && !(gx <= -4 && gx >= -7) ? WIDE_SIDEWALK_M : 0.0);
+          : (gy === southStartGy && !(gx <= -4 && gx >= -7) && gx !== W ? WIDE_SIDEWALK_M : 0.0);
         const wS = !isExtAveCell ? cellSwS[idx] : 0.0;
         if (!isExtAveCell) {
           if (wW > 0) curbSegmentsCount++;
@@ -7703,6 +7719,7 @@ export class Renderer3D {
         extraU.length = 0;
         extraV.length = 0;
         if (isFullUrban) {
+          if (gx === W && gy === southStartGy) extraU.push(37.84 - xBase);
           const xMinCell = xBase - extNegX, xMaxCell = xBase + S + extPosX;
           const zMinCell = zBase - extNegZ, zMaxCell = zBase + S + extPosZ;
           for (let ci = 0; ci < craters3D.length; ci++) {
@@ -8040,6 +8057,7 @@ export class Renderer3D {
     if (isFullUrban) {
       emitArenaDecks(mb,this._arenaParcels);
       emitAvenueApproaches3D(mb);
+      emitStep8SeamlessRoadExitsAndSeams(mb);
     }
 
     const built = mb.vertexCount > 0 ? mb.build() : null;
@@ -9239,16 +9257,23 @@ export class Renderer3D {
       if (box[0]<=x+range && box[3]>=x-range && box[2]<=z+range && box[5]>=z-range) walls.push(box);
     }
     // The root is reserved by the hull solver. Never slide it to force a shot.
-    const blocked = !checkBarrelClearance(walls,x,y,z,goal,reach,WALL_PAD);
-    if (blocked) pose._pinchTraversalActive=false;
     pose.pivotX=x; pose.pivotY=y; pose.pivotZ=z;
     pose.rigX=root[12]; pose.rigZ=root[14];
-    const arcs=this._gunArcs ??= [];
-    gunSectors(walls,x,y,z,reach,arcs,WALL_PAD);
     const prev=pose.clearYaw ?? (Number.isFinite(pose.muzzleYaw) ? pose.muzzleYaw : pose.hullYaw);
     let start=prev;
     let delta=0;
-    if (!pose._pinchTraversalActive) {
+    const arcs=this._gunArcs ??= [];
+    const blocked = !marchingForward && !checkBarrelClearance(walls,x,y,z,goal,reach,WALL_PAD);
+    if (blocked || marchingForward) pose._pinchTraversalActive=false;
+    if (marchingForward) {
+      // A forward march tracks the hull through corners. Deflecting to a free
+      // horizontal bearing here made the turret hunt at each facade edge.
+      // The ray test below elevates the tube at its actual intermediate yaw.
+      delta=this._yawDelta(goal,start);
+    } else {
+      gunSectors(walls,x,y,z,reach,arcs,WALL_PAD);
+    }
+    if (!marchingForward && !pose._pinchTraversalActive) {
       const left=freeBearing(arcs,prev,1), right=freeBearing(arcs,prev,-1);
       start=left-prev<=prev-right ? left : right;
       let low=-TAU_GUN, high=TAU_GUN;
@@ -9841,7 +9866,7 @@ export class Renderer3D {
           this._pushBlastFlash(mwx + morStartOffX, mwy + morStartOffY, mwz + morStartOffZ, 2.6, 0.85, 58, 0, false, false, true);
           morImmediateMuzzleDone = true;
         }
-        // Keep target building surgical cutaway open throughout the entire high-arc flight until _impactCut resets hold=550!
+      // The impact starts the hold configured by the shot, even after a long flight.
         if (this._combatCut && Math.round(this._combatCut.x) === Math.round(toX) && Math.round(this._combatCut.y) === Math.round(toY)) {
           this._combatCut.flight = Math.max(this._combatCut.flight || 0, primaryFlightMs * 4 + 360);
         } else if (this._lastState) {
@@ -12807,9 +12832,9 @@ export class Renderer3D {
         const si = n.soldierIdx;
         if (si < 0 || si >= outArr.length) continue;
         let off = 0;
-        if (n.flankSide < 0 || n.basePose === 'crouch_flank_l') {
+        if (n.flankSide < 0 || n.basePose === 'crouch_flank_l' || n.basePose === 'stand_flank_l') {
           off = leftYaw;
-        } else if (n.flankSide > 0 || n.basePose === 'crouch_flank_r') {
+        } else if (n.flankSide > 0 || n.basePose === 'crouch_flank_r' || n.basePose === 'stand_flank_r') {
           off = rightYaw;
         }
         outArr[si] = off;
@@ -17801,7 +17826,10 @@ export class Renderer3D {
 
     // Stage 2.18b Node 1.1: All 4 cardinal Q/E steps (90°) are 100% allowed in narrow alleys for BOTH infantry & tanks!
     const CARDINAL_YAWS_STEP = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
-    const newCamYaw = CARDINAL_YAWS_STEP[nextIdx];
+    // A quarter turn is relative to the last commanded heading, including a
+    // free mouse heading. Do not round it or treat due east (zero) as unset.
+    const newCamYaw = Math.atan2(Math.sin(baseYawForCard + step * Math.PI / 2),
+      Math.cos(baseYawForCard + step * Math.PI / 2));
     sc.freeYaw = newCamYaw;
     const liveYawNow = Number.isFinite(sc.curForwardYaw) ? sc.curForwardYaw : CARDINAL_YAWS_STEP[baseIdx];
     let dTurn = newCamYaw - liveYawNow;
@@ -17990,7 +18018,7 @@ export class Renderer3D {
   setSquadCamEdgePointer(_nx = 0.5, _ny = 0.5, _active = false) {
     const sc = this._squadCam;
     if (!sc) return false;
-    if (uiState?.autoBattleActive) sc.allowRearSupport = true;
+    if (this._lastUiState?.autoBattleActive) sc.allowRearSupport = true;
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
@@ -18045,7 +18073,7 @@ export class Renderer3D {
   setSquadCamOrbitHold(_dir = 0) {
     const sc = this._squadCam;
     if (!sc) return false;
-    if (uiState?.autoBattleActive) sc.allowRearSupport = true;
+    if (this._lastUiState?.autoBattleActive) sc.allowRearSupport = true;
     sc.orbitHoldDir = 0;
     return false;
   }
@@ -18671,7 +18699,7 @@ export class Renderer3D {
     const CARDINAL_YAWS_REC = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
     const prevRecIdx = Number.isInteger(sc.cardinalIdx)
       ? ((sc.cardinalIdx % 4) + 4) % 4
-      : (((Math.round((Number(sc.curForwardYaw) || (Math.PI * 0.5)) / (Math.PI * 0.5)) % 4) + 4) % 4);
+      : (((Math.round((Number.isFinite(sc.curForwardYaw) ? sc.curForwardYaw : Math.PI * 0.5) / (Math.PI * 0.5)) % 4) + 4) % 4);
     const turnStartIdx = this._pickInwardForwardCardinalIdx(state, u, {
       context: 'turn_start',
       preferredIdx: prevRecIdx
@@ -19173,6 +19201,11 @@ export class Renderer3D {
     let nextEyeZ;
 
     const isUnitMarchingNow = Boolean(this._unitMarches?.has?.(u.uid));
+    // Finish damping the last fraction of the march instead of snapping the eye
+    // to the anchor on the first stationary frame. Manual orbit always wins.
+    if (isUnitMarchingNow) sc.followTailMs = 350;
+    else if (isDirectOrbit || isOrbSpinning || isCrossMapJump) sc.followTailMs = 0;
+    else sc.followTailMs = Math.max(0, (sc.followTailMs || 0) - dtMs);
     if (isSwitchGlidingNow && !isUnitMarchingNow) {
       sc.curRadius = rawTgtHoriz;
       sc.curBackDist = rawTgtHoriz;
@@ -19189,7 +19222,7 @@ export class Renderer3D {
       sc.switchToLookX = targetLookX;
       sc.switchToLookY = targetLookY;
       sc.switchToLookZ = targetLookZ;
-    } else if (!isUnitMarchingNow || isCrossMapJump) {
+    } else if ((!isUnitMarchingNow && !sc.followTailMs) || isCrossMapJump) {
       // The angular profile already bounds radial speed. A temporal filter
       // here would both drift on release and overshoot the safe radius.
       sc.curRadius = rawTgtHoriz;
@@ -24356,7 +24389,7 @@ export class Renderer3D {
       };
       shard(a,b); shard(b,c); shard(c,a);
     };
-    const center=[.032,.014,-.024,pit,-18], sectors=[], N=32;
+    const center=[.032,.014,-.024,pit,-18], sectors=[], N=12;
     for(let i=0;i<N;i++) {
       const a=i*2*Math.PI/N+.038*Math.sin(i*5.7+0.4);
       const r=.64+.055*Math.sin(3*a+.3)+.036*Math.cos(5*a-.5)+.014*Math.sin(11*a+.8);
@@ -24431,29 +24464,47 @@ export class Renderer3D {
       if(Math.hypot(p.x-m.x,p.z-m.z)<1.95) near.push(p);
     }
     v.set(src);
-    for(let i=0;i<v.length;i+=11) {
-      const ray=(Math.atan2(src[i+2],src[i])+Math.PI)*(10/Math.PI);
-      const j=Math.min(19,Math.floor(ray))*2, t=ray-j*.5;
-      const turn=angle+lerp(knots[j+1],knots[j+3],t);
-      const ca=Math.cos(turn),sa=Math.sin(turn);
-      // Keep the chipped sectors irregular, but round off isolated spikes
-      // along the skirt where it meets intact pavement.
-      const radius=Math.hypot(src[i],src[i+2]);
-      const weight=clamp((radius-.39)*2.6,0,1);
-      const length=lerp(knots[j],knots[j+2],t);
-      const adjacent=lerp(knots[(j+38)%40],knots[(j+4)%40],t);
-      const scale=r*lerp(length,adjacent,weight*.43);
+    const polar = this._rimPolar.get(src);
+    let prevRay = -1, ca = 1, sa = 0, scale = r;
+    const wStatic = h.w, hStatic = h.staticY, maxX = wStatic - 1.00001, maxZ = h.rows - 1.00001;
+    for(let i=0,k=0;i<v.length;i+=11) {
+      const ray=polar[k++];
+      const weight=polar[k++];
+      if (ray !== prevRay) {
+        prevRay = ray;
+        const j=Math.min(19,ray|0)*2, t=ray-j*.5;
+        const turn=angle+knots[j+1]+(knots[j+3]-knots[j+1])*t;
+        ca=Math.cos(turn); sa=Math.sin(turn);
+        const length=knots[j]+(knots[j+2]-knots[j])*t;
+        const adjacent=knots[(j+38)%40]+(knots[(j+4)%40]-knots[(j+38)%40])*t;
+        scale=r*(length+(adjacent-length)*weight*.43);
+      } else {
+        const j=Math.min(19,ray|0)*2, t=ray-j*.5;
+        const length=knots[j]+(knots[j+2]-knots[j])*t;
+        const adjacent=knots[(j+38)%40]+(knots[(j+4)%40]-knots[(j+38)%40])*t;
+        scale=r*(length+(adjacent-length)*weight*.43);
+      }
       const x=v[i]=m.x+scale*(src[i]*ca-src[i+2]*sa);
       const z=v[i+2]=m.z+scale*(src[i]*sa+src[i+2]*ca);
-      const y=interpolateField(h.staticY,h.w,clamp(x*TERRAIN_SCALE,0,h.w-1.00001),clamp(z*TERRAIN_SCALE,0,h.rows-1.00001));
+      const sx = x * TERRAIN_SCALE, sz = z * TERRAIN_SCALE;
+      const y=interpolateField(hStatic,wStatic,sx<0?0:(sx>maxX?maxX:sx),sz<0?0:(sz>maxZ?maxZ:sz));
       let rise=src[i+1];
-      const micro=5e-5*Math.sin(x*13.7+z*19.3);
-      for(let j=0;j<near.length;j++) {
-        const p=near[j],dx=x-p.x,dz=z-p.z;
-        const fade=clamp((dx*dx+dz*dz-.16)/.84,0,1);
-        rise=Math.min(rise,.005+micro+fade*rise);
+      if (near.length > 0) {
+        const micro=5e-5*((((Math.imul((x*100)|0,374761393)^Math.imul((z*100)|0,668265263))&1023)*0.001953125)-1);
+        for(let nj=0;nj<near.length;nj++) {
+          const p=near[nj],dx=x-p.x,dz=z-p.z;
+          const d2=(dx*dx+dz*dz-.16)*1.19047619;
+          const fade=d2<=0?0:(d2>=1?1:d2);
+          const cap=.005+micro+fade*rise;
+          if (cap < rise) rise = cap;
+        }
       }
       v[i+1]=y+rise;
+      if (rise > .014) {
+        v[i+6] *= .87;
+        v[i+7] *= .87;
+        v[i+8] *= .87;
+      }
       v[i+3]=src[i+3]*ca-src[i+5]*sa;
       v[i+5]=src[i+3]*sa+src[i+5]*ca;
     }
@@ -24506,7 +24557,7 @@ export class Renderer3D {
     if(!dirty.length) return;
     for(const p of h.marks) {
       if(!p.baked && (dirty.includes(p) || (restored && dirty.some(m=>m.x0<=p.x1 && m.x1>=p.x0 && m.z0<=p.z1 && m.z1>=p.z0))))
-        rasterSurface(h,p.vertices);
+        rasterCraterFast(h,p.vertices);
     }
     if (dirty.length === 1) {
       const m = dirty[0];
@@ -26055,6 +26106,7 @@ export class Renderer3D {
     const tOuterPlane = (ray && ray.dir[1] < -1e-5) ? ((0.0 - ray.origin[1]) / ray.dir[1]) : 1e6;
 
     const hasGround = Boolean(exactGroundHit && isInBounds(state, exactGroundHit.x, exactGroundHit.y));
+    if (opts?.terrainOnly) return hasGround ? { x: exactGroundHit.x, y: exactGroundHit.y } : null;
     const inSquadCam = this.isSquadCamActive();
     const selUnitPick = getSelectedUnit(state);
 
@@ -26710,11 +26762,8 @@ export class Renderer3D {
       if (!n || !m || !n.vertices || n.vertices.length === 0) continue;
       const grp = classifyGroup(n);
       if (grp < 0 || !isGroupAnchorNode(n, grp)) continue;
-      const a = n.vertices;
-      for (let j = 0; j < a.length; j += 11) {
-        const wy = m[1] * a[j] + m[5] * a[j + 1] + m[9] * a[j + 2] + m[13];
-        if (wy < sMinY[grp]) sMinY[grp] = wy;
-      }
+      const wy = nodeBottomY(n.vertices, m);
+      if (wy < sMinY[grp]) sMinY[grp] = wy;
     }
 
     // Pass 2: Compute sole/baseplate contact centroid (vertices within 3.5 cm of group minY)
@@ -26724,16 +26773,7 @@ export class Renderer3D {
       if (!n || !m || !n.vertices || n.vertices.length === 0) continue;
       const grp = classifyGroup(n);
       if (grp < 0 || !isGroupAnchorNode(n, grp) || !Number.isFinite(sMinY[grp])) continue;
-      const threshY = sMinY[grp] + 0.035;
-      const a = n.vertices;
-      for (let j = 0; j < a.length; j += 11) {
-        const wy = m[1] * a[j] + m[5] * a[j + 1] + m[9] * a[j + 2] + m[13];
-        if (wy <= threshY) {
-          sFootX[grp] += m[0] * a[j] + m[4] * a[j + 1] + m[8] * a[j + 2] + m[12];
-          sFootZ[grp] += m[2] * a[j] + m[6] * a[j + 1] + m[10] * a[j + 2] + m[14];
-          sCnt[grp]++;
-        }
-      }
+      accumulateFootContacts(n.vertices, m, sMinY[grp] + 0.035, grp, sFootX, sFootZ, sCnt);
     }
 
     const sDy = this._craterSoldDy ??= new Float32Array(8);
@@ -26951,10 +26991,12 @@ export class Renderer3D {
 
     const hasSquadSoldiers = rig.nodes.some((n) => n && n.soldierIdx >= 0);
     const rawDtSec = clamp((rawDtMs || 16.67) * 0.001, 0.004, 0.050);
-    const effDtSec = clamp((effDtMs || rawDtMs || 16.67) * 0.001, 0.004, 0.105);
+    // Compare like-for-like clock deltas. Capping only the denominator at
+    // 50 ms made a slow 1x frame look like accelerated playback.
+    const playbackRate = rawDtMs > 0 && effDtMs > 0 ? effDtMs / rawDtMs : 1;
     const marchTempoNow = Number(this._unitMarches?.get?.(uid)?.tempo) || 1.0;
     if (isMoving) tr.tempo = Math.max(1.0, marchTempoNow);
-    const spdMul = clamp(Math.max(effDtSec / Math.max(0.004, rawDtSec), isMoving || tr.settling ? (tr.tempo || 1.0) : 1.0), 1.0, 2.5);
+    const spdMul = clamp(Math.max(playbackRate, isMoving || tr.settling ? (tr.tempo || 1.0) : 1.0), 1.0, 2.5);
     const scaledDtSec = rawDtSec * spdMul;
     const maxStepM = spdMul > 1.18
       ? clamp(4.45 * scaledDtSec, 0.025, 0.148)
@@ -27004,10 +27046,8 @@ export class Renderer3D {
         }
         const a = n.vertices;
         if (!a || a.length === 0) continue;
-        for (let j = 0; j < a.length; j += 11) {
-          const wy = m[1] * a[j] + m[5] * a[j + 1] + m[9] * a[j + 2] + m[13];
-          if (wy < sMinY[s]) sMinY[s] = wy;
-        }
+        const wy = nodeBottomY(a, m);
+        if (wy < sMinY[s]) sMinY[s] = wy;
       }
       for (let i = 0; i < rig.nodes.length; i++) {
         const n = rig.nodes[i];
@@ -27017,15 +27057,7 @@ export class Renderer3D {
         if (!sHas[s] || !Number.isFinite(sMinY[s])) continue;
         const a = n.vertices;
         if (!a || a.length === 0) continue;
-        const th = sMinY[s] + 0.038;
-        for (let j = 0; j < a.length; j += 11) {
-          const wy = m[1] * a[j] + m[5] * a[j + 1] + m[9] * a[j + 2] + m[13];
-          if (wy <= th) {
-            sFootX[s] += m[0] * a[j] + m[4] * a[j + 1] + m[8] * a[j + 2] + m[12];
-            sFootZ[s] += m[2] * a[j] + m[6] * a[j + 1] + m[10] * a[j + 2] + m[14];
-            sFootCnt[s]++;
-          }
-        }
+        accumulateFootContacts(a, m, sMinY[s] + 0.038, s, sFootX, sFootZ, sFootCnt);
       }
 
       const dXArr = this._trkSoldDx ??= new Float32Array(5);
@@ -27176,10 +27208,7 @@ export class Renderer3D {
         }
         const a = n.vertices;
         if (!a || a.length === 0 || /^drone_/.test(n.name || '')) continue;
-        for (let j = 0; j < a.length; j += 11) {
-          const wy = m[1] * a[j] + m[5] * a[j + 1] + m[9] * a[j + 2] + m[13];
-          if (wy < cMinY) cMinY = wy;
-        }
+        cMinY = Math.min(cMinY, nodeBottomY(a, m));
       }
       if (anchorM && Number.isFinite(cMinY)) {
         const rawWx = anchorM[12];
@@ -28549,7 +28578,7 @@ export class Renderer3D {
         };
         for (let vi = 0; vi + 2 < gndDepth.length; vi += 11) {
           const vx = gndDepth[vi], vy = gndDepth[vi + 1], vz = gndDepth[vi + 2];
-          if (vy <= STREET_DEPTH_CAP_Y) continue;
+          if (vy <= STREET_DEPTH_CAP_Y || vz < -0.35) continue;
           const gx = Math.floor(vx / TILE_WORLD_SIZE);
           const gz = Math.floor(vz / TILE_WORLD_SIZE);
           if (!isPlayableBldgGrid(gx, gz)) {
@@ -28702,6 +28731,25 @@ export class Renderer3D {
     const field = this._terrainField = terrainField(state, this._rawSolidGroundArr, this._rawCleanStreetsArr);
     this._terrainRevision = (this._terrainRevision || 0) + 1;
     field.cellRevision.fill(this._terrainRevision);
+    // JIT-prewarm _stampImpacts with real vfx.addScorchMark scar shape during terrain build (0 net state mutation)
+    if (this._impactPool?.length && this._rimVertices && this.vfx?.addScorchMark) {
+      const savedScars = this.vfx._scorchMarks.slice();
+      const savedRev = this.vfx._scorchRevision;
+      const wx0 = Math.min(state.width * TILE_WORLD_SIZE - 2, 16);
+      const wz0 = Math.min(state.height * TILE_WORLD_SIZE - 2, 22);
+      for (let wi = 0; wi < 8; wi++) {
+        this.vfx.addScorchMark(wx0 + (wi % 3) * 0.4, wz0 + ((wi / 3) | 0) * 0.4, 0.72, { crater: true });
+        this._stampImpacts(field, this.vfx, state);
+      }
+      this.vfx._scorchMarks.length = 0;
+      for (let i = 0; i < savedScars.length; i++) this.vfx._scorchMarks.push(savedScars[i]);
+      this.vfx._scorchRevision = savedRev;
+      field.marks.length = 0;
+      field.impactRevision = savedRev;
+      field.data.set(field.staticY);
+      field.peaks.set(field.staticPeaks);
+      refreshClearance(field, 0, 0, field.w - 1, field.rows - 1);
+    }
     this._perfStartup.surfaceMs = performance.now() - surfaceStart;
     this._perfStartup.surfaceTriangles = ((this._rawSolidGroundArr?.length || 0)+(this._rawCleanStreetsArr?.length || 0))/33;
     this._sampleGroundY = (x,z) => {
@@ -42616,17 +42664,9 @@ export class Renderer3D {
           desiredBodyYaw = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
           squadAimAlign = 0.98;
         } else if (u.entrenched || (soldierAction && soldierAction.kind === 'defend')) {
-          const isActiveSqDefNow = Boolean(this._squadCam && this._squadCam.phase !== 'exiting' && this._squadCam.unitId === u.uid);
-          const sqForwardDef = (isActiveSqDefNow && def?.chassis === 'foot' && Number.isFinite(this._squadCam?.curForwardYaw))
-            ? this._squadCam.curForwardYaw
-            : null;
-          desiredBodyYaw = sqForwardDef !== null
-            ? sqForwardDef
-            : (this._unitPostMoveYawLock.has(u.uid)
-                ? this._unitPostMoveYawLock.get(u.uid)
-                : (this._unitSquadTargetYaw.has(u.uid)
-                    ? this._unitSquadTargetYaw.get(u.uid)
-                    : (this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : cleanBaseYaw)));
+          // A defended squad owns its firing sector. Camera yaw is independent.
+          desiredBodyYaw = this._unitSquadBodyYaw.get(u.uid) ??
+            this._unitPostMoveYawLock.get(u.uid) ?? this._unitSquadTargetYaw.get(u.uid) ?? cleanBaseYaw;
           squadAimAlign = 1.0;
           yawLockedIdle = true;
         } else {
@@ -44132,7 +44172,14 @@ export class Renderer3D {
                 let dyw = (sp.yaw || 0) - marchYaw;
                 while (dyw > Math.PI) dyw -= Math.PI * 2;
                 while (dyw < -Math.PI) dyw += Math.PI * 2;
-                if (Math.abs(dyw) > 0.22) mvWall++;
+                // A staggered step or turn is not itself a wall collision.
+                if (Math.abs(dyw) > 0.22) {
+                  const gx = Math.floor((sp.wx + Math.cos(sp.yaw) * .6) / TILE_WORLD_SIZE);
+                  const gy = Math.floor((sp.wz - Math.sin(sp.yaw) * .6) / TILE_WORLD_SIZE);
+                  const tile = state.grid[gy]?.[gx];
+                  if (tile && (tile.type === 'building' || tile.type === 'bunker') &&
+                      !this.getBuildingCutawayFactor(gx, gy)) mvWall++;
+                }
               }
             }
             ct.moveWallFacingCount = mvWall;

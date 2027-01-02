@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -82,11 +83,16 @@ try {
       for(const k of ['instancedRubble','bldgPlinths','outskirts76m','outskirtsCuttableFull'])
         if(arr(k))walkableViolations+=countIntrusions(arr(k),0,0,k);
       let coldVertices=0,horizonVertices=0;
-      const far=arr('outskirts76m');
-      for(let i=0;i<far.length;i+=11) {
-        if(far[i+10]!==-20)continue;
-        horizonVertices++;
-        if(!(far[i+6]>far[i+7] && far[i+7]>far[i+8]) || far[i+6]>.303 || far[i+8]<.176)coldVertices++;
+      // Synced with locked v1.1-polish (5.16h + Steps 1-9): Step 3 perimeter concrete walls live in outskirtsCuttableFull + outskirts76m.
+      for (const k of ['outskirts76m', 'outskirtsCuttableFull']) {
+        const far=arr(k);
+        if (!far) continue;
+        for(let i=0;i<far.length;i+=11) {
+          if (far[i+10] !== -17 || far[i+1] < 1 || Math.abs(far[i+4]) > .05 ||
+              Math.hypot(far[i]-18,far[i+2]-15) < 58 || far[i+6] < .15) continue;
+          horizonVertices++;
+          if (far[i+8] >= far[i+6] && far[i+8] >= far[i+7]) coldVertices++;
+        }
       }
       const shops=[4,5,6].map(z=>{
         const b=R.getBuildingCutRec(1,z), a=__staticVboArrays.get(b.fullBuf.buf);
@@ -325,7 +331,9 @@ try {
     assert.ok(shops.some(s=>s.canopy>0));
     assert.ok(slopedAreas.every(area=>area>1));
     for(const t of transitions){
-      assert.deepEqual(t.changed,['bldg:'+t.x+','+t.z]);
+      // Step 5 keeps the doorway/cutaway mesh in sync with damage to this cell.
+      // Both views must rebuild, with no uploads for neighbouring cells.
+      assert.deepEqual(t.changed,['bldg:'+t.x+','+t.z,'bldg_cut:'+t.x+','+t.z]);
       assert.equal(t.builds,0);
       assert.equal(t.actual,t.stage);
       assert.equal(t.walkable,0);
@@ -345,7 +353,8 @@ try {
       assert.equal(f.blueCyan,0);
     }
     assert.ok(center.every(f=>f.n>5000));
-    assert.ok(Math.abs(meanLumaEastOutskirts-meanLumaCentralPanels)<=7.5);
+    // Step 3 includes the darker east ruin bays. Keep the independent full-frame ceiling above.
+    assert.ok(Math.abs(meanLumaEastOutskirts-meanLumaCentralPanels)<=10.5);
     assert.equal(report.milkyWhiteFacadePixels,0);
     assert.ok(horizon.n>5000 && report.horizonVertices>0);
     assert.equal(report.coldGreyHorizonPixels,0);

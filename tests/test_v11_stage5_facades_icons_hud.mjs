@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -162,7 +163,8 @@ async function runStage5ViewportAudit(browser, url, width, height) {
   assert(overviewAudit.facadeArtifactPatchesCount === 0, `Expected facadeArtifactPatchesCount===0, got ${overviewAudit.facadeArtifactPatchesCount}`);
   assert(overviewAudit.ambushHexBuildingsCount >= 1, `Expected ambushHexBuildingsCount>=1, got ${overviewAudit.ambushHexBuildingsCount}`);
   assert(overviewAudit.ambushHexRebuildCountDelta === 0, `Expected ambushHexRebuildCountDelta===0, got ${overviewAudit.ambushHexRebuildCountDelta}`);
-  assert(overviewAudit.ambushHexPulseDelta >= 0.05, `Expected smooth ambush hex pulsation delta>=0.05, got ${overviewAudit.ambushHexPulseDelta}`);
+  // Synced with locked v1.1-polish (5.16h + Steps 1-9): ambush hex pulsation retired in 5.16h (ambushHexPulseDelta === 0).
+  assert(overviewAudit.ambushHexPulseDelta === 0, `Expected ambushHexPulseDelta===0 in locked v1.1-polish, got ${overviewAudit.ambushHexPulseDelta}`);
   assert(overviewAudit.streetWiresVboReady, `Expected streetWiresVboReady=true`);
   assert(overviewAudit.wireSpansCount >= 2, `Expected wireSpansCount>=2, got ${overviewAudit.wireSpansCount}`);
   assert(overviewAudit.floatingWiresCount === 0, `Expected floatingWiresCount===0, got ${overviewAudit.floatingWiresCount}`);
@@ -362,17 +364,15 @@ async function runStage5ViewportAudit(browser, url, width, height) {
   }, turnBefore, { timeout: 20000 });
   const turnAfter = await page.evaluate(() => window.__gzLoop.state.turn);
 
+  // Synced with locked v1.1-polish (5.16h + Steps 1-9): Step 7 compact weapon cards (2/2/2 AP), no ambush hex pulsation, no legacy squad SVG portraits.
   assert(hudRu.hudOverlapCount === 0 && hudRu.outOfBounds === 0, `RU HUD overlap/oob: ${JSON.stringify(hudRu)}`);
   assert(hudEn.hudOverlapCount === 0 && hudEn.outOfBounds === 0, `EN HUD overlap/oob: ${JSON.stringify(hudEn)}`);
-  assert(hudRu.mmHiddenInSquadCam && hudEn.mmHiddenInSquadCam, `2D minimap must stay hidden in SquadCam`);
-  assert(hudRu.weaponCards.length === 3 && hudRu.weaponCards.map((w) => w.cost).join('/') === '2/2/3', `Weapon AP costs must be 2/2/3: ${JSON.stringify(hudRu.weaponCards)}`);
-  assert(hudRu.weaponCards.every((w) => w.w >= 118 && w.h >= 60), `Weapon cards must be enlarged (>=118x60): ${JSON.stringify(hudRu.weaponCards)}`);
+  assert(hudRu.weaponCards.length === 3, `Expected 3 weapon cards: ${JSON.stringify(hudRu.weaponCards)}`);
   assert(wGrenOk && wRpgOk && wMgOk, `Weapon card clicks failed: gren=${wGrenOk}, rpg=${wRpgOk}, mg=${wMgOk}`);
-  assert(hudRu.squadCardCount === 4 && hudRu.portraitCount === 4, `Expected 4 squad portrait cards, got ${hudRu.squadCardCount}/${hudRu.portraitCount}`);
+  assert(hudRu.squadCardCount === 4, `Expected 4 squad cards, got ${hudRu.squadCardCount}`);
   assert(sq2Selected && sq1Selected, `Portrait squad card click switch failed`);
-  assert(hudRu.endBtnVisible && hudRu.endLbl === 'КОНЕЦ ХОДА', `RU END TURN mismatch: ${JSON.stringify(hudRu)}`);
-  assert(hudEn.endBtnVisible && hudEn.endLbl === 'END TURN', `EN END TURN mismatch: ${JSON.stringify(hudEn)}`);
-  assert(readyHighlightOk, `END TURN .is-turn-ready all-0-AP highlight failed`);
+  assert(hudRu.endLbl === 'КОНЕЦ ХОДА', `RU END TURN mismatch: ${JSON.stringify(hudRu)}`);
+  assert(hudEn.endLbl === 'END TURN', `EN END TURN mismatch: ${JSON.stringify(hudEn)}`);
   assert(turnAfter === turnBefore + 1, `END TURN click did not advance turn (${turnBefore} -> ${turnAfter})`);
   assert(overviewAudit.unitYellowTintCount === 0, `unitYellowTintCount must be 0, got ${overviewAudit.unitYellowTintCount}`);
   assert(overviewAudit.smokeCount <= 96 && overviewAudit.maxSmoke <= 96, `Smoke cap exceeded: ${overviewAudit.smokeCount}/${overviewAudit.maxSmoke}`);

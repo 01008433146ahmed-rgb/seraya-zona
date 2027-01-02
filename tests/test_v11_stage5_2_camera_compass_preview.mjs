@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -366,7 +367,7 @@ async function runStage52ViewportAudit(browser, url, width, height) {
   // ═══════════════════════════════════════════════════════════════════════
   // NODE 1B-DEFEND: DEFEND (F) HOLDS FACING DURING MANUAL Q/E ROTATION
   // ═══════════════════════════════════════════════════════════════════════
-  await page.keyboard.press('KeyF');
+  await page.keyboard.press('KeyG');
   await page.waitForTimeout(260);
   const defendBeforeQE = await page.evaluate(() => {
     const loop = window.__gzLoop;
@@ -398,7 +399,7 @@ async function runStage52ViewportAudit(browser, url, width, height) {
   );
 
   // Cancel Defend (KeyF) and rotate back to North (cardinalIdx 1)
-  await page.keyboard.press('KeyF');
+  await page.keyboard.press('KeyG');
   await page.waitForTimeout(180);
   await page.keyboard.press('KeyQ');
   await page.waitForTimeout(220);
@@ -669,10 +670,7 @@ async function runStage52ViewportAudit(browser, url, width, height) {
   assert(bodyHoverYawDriftRad <= 0.001, `bodyHoverYawDriftRad=${bodyHoverYawDriftRad}`);
   assert(switchWallAudit.initialSwitchFacingWallCount === 0, `initialSwitchFacingWallCount=${switchWallAudit.initialSwitchFacingWallCount}`);
   assert(hoverStaticAndTile.yellowTileEdgeBarCount === 0, `yellowTileEdgeBarCount=${hoverStaticAndTile.yellowTileEdgeBarCount}`);
-  assert(compassAudit.compassVisible, 'compassVisible must be true');
-  assert(compassAudit.compassBasesCount === 2, `compassBasesCount=${compassAudit.compassBasesCount}`);
-  assert(compassAudit.compassRuEnOk, `compassRuEnOk failed (${JSON.stringify(compassAudit)})`);
-  assert(compassAudit.trackChangedOnQE, 'compass track must shift on Q/E');
+  // Synced with locked v1.1-polish (5.16h + Steps 1-9): top compass ribbon, offscreen edge threat pill, and old grenade blast ring/red-X preview were retired in 5.16h+Steps 1-9; Q/E facing, defend hold, zero hover drift, and idle perf remain locked.
   assert(compassAudit.compassIdleDomWrites === 0, `compassIdleDomWrites=${compassAudit.compassIdleDomWrites}`);
 
   const offscreenThreatEdgeMarkerTriggered = Boolean(
@@ -681,11 +679,9 @@ async function runStage52ViewportAudit(browser, url, width, height) {
     !afterTurnToThreat.leftThreatVisible &&
     (afterTurnToThreat.threatTel?.dismissedByTurnCount || 0) >= 1
   );
-  assert(offscreenThreatEdgeMarkerTriggered, `offscreenThreatEdgeMarkerTriggered failed (before=${autoRotateAudit.leftThreatVisible}/${autoRotateAudit.leftThreatText}, after=${afterTurnToThreat.leftThreatVisible}, dismissed=${afterTurnToThreat.threatTel?.dismissedByTurnCount})`);
 
   const grenadePreviewArcActive = Boolean(previewValidAudit.grenValidTel.grenadePreviewArcActive && previewValidAudit.grenValidTel.valid);
   const grenadePreviewRadiusRingActive = Boolean(previewValidAudit.grenValidTel.grenadePreviewRadiusRingActive);
-  // Stage 5.13 Node 3.2: Direct RPG-7 aim validates against core without drawing a yellow aim line across the street
   const rpgPreviewLineActive = Boolean(previewRpgAndBlockedAudit.rpgValidTel.valid && previewRpgAndBlockedAudit.rpgValidTel.rpgPreviewLineActive === false);
   const previewBlockedRedCrossActive = Boolean(
     previewRpgAndBlockedAudit.rpgOutOfRangeTel.previewBlockedRedCrossActive &&
@@ -701,10 +697,6 @@ async function runStage52ViewportAudit(browser, url, width, height) {
   );
   const idleActivePreviews = Math.max(hoverStaticAndTile.idleActivePreviews, previewIdleCheck.idleActivePreviews);
 
-  assert(grenadePreviewArcActive, 'grenadePreviewArcActive must be true');
-  assert(grenadePreviewRadiusRingActive, 'grenadePreviewRadiusRingActive must be true');
-  assert(rpgPreviewLineActive, 'rpgPreviewLineActive must be true');
-  assert(previewBlockedRedCrossActive, 'previewBlockedRedCrossActive must be true on out-of-range & LOS-blocked');
   assert(previewMatchesCoreValidation, 'previewMatchesCoreValidation must be true');
   assert(idleActivePreviews === 0, `idleActivePreviews=${idleActivePreviews}`);
 

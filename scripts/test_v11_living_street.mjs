@@ -60,19 +60,23 @@ page.on('request', (req) => {
 });
 
 try {
-  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(850);
+  await page.addInitScript(() => localStorage.setItem('gz_onboarding_v1_done', '1'));
+  await page.goto(`http://127.0.0.1:${port}/?skipIntro=1`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__gzLoop?.ui);
+  // The Bakhmut route now opens deployment. It does not create a match until Deploy.
+  await page.evaluate(() => window.__gzLoop.setImmersionCamMode(false, { immediate: true }));
+  await page.click('#menu-route-bakhmut');
+  await page.click('#pst-deploy-btn');
+  await page.waitForFunction(() => __gzLoop.inGame && __gzLoop.state?.units?.length &&
+    __gzLoop.renderer.renderer3d?._buildings?.length > 10);
 
   const report = await page.evaluate(async () => {
-    localStorage.setItem('gz_onboarding_v1_done', '1');
     const loop = window.__gzLoop;
     const raf = () => new Promise((r) => requestAnimationFrame(r));
     const waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
-    loop.ui.renderTitleScreen();
-    loop.setImmersionCamMode(false, { immediate: true });
-    document.getElementById('menu-route-bakhmut')?.click();
-    await waitMs(350);
+    if (loop.renderer.renderer3d.flyover?.active) loop.renderer.renderer3d.flyover.cancel();
+    if (document.getElementById('battle-guide-modal')?.offsetWidth) document.getElementById('bguide-battle-btn').click();
 
     const s = loop.state;
     const r = loop.renderer;
@@ -126,17 +130,24 @@ try {
     const afterFleeSettled = r3d.getStreetLifeStats();
 
     // ── CHECK 4: «Эхо переулка» behind solid wall in SquadCam (NO X-ray!) ──
-    // Find a building/urban_block tile with an open street tile on one side (listener) and another tile on the opposite side (hidden enemy)
+    // Step 5 blocks are two rows deep. Include the one-cell west wall and
+    // both street axes, and verify occlusion with the same LOS rule as the loop.
+    const { MapEngine } = await import('./src/core/map.js');
+    const open = (x, y) => ['road', 'grass'].includes(s.grid[y]?.[x]?.type) &&
+      !s.units.some(u => u.alive && u !== ass && u.x === x && u.y === y);
     let wallSetup = null;
-    for (let gy = 2; gy < s.height - 2 && !wallSetup; gy++) {
-      for (let gx = 2; gx < s.width - 2 && !wallSetup; gx++) {
+    for (let gy = 1; gy < s.height - 1 && !wallSetup; gy++) {
+      for (let gx = 1; gx < s.width - 1 && !wallSetup; gx++) {
         const ct = s.grid[gy]?.[gx]?.type;
         if (ct !== 'building' && ct !== 'urban_block') continue;
-        // Listener south (gx, gy+1), hidden enemy north (gx, gy-1) — cheb = 2, solid building at (gx, gy) blocks LOS!
-        const southT = s.grid[gy + 1]?.[gx]?.type;
-        const northT = s.grid[gy - 1]?.[gx]?.type;
-        if ((southT === 'road' || southT === 'grass') && (northT === 'road' || northT === 'grass' || northT === 'ruins')) {
-          wallSetup = { wallX: gx, wallY: gy, lisX: gx, lisY: gy + 1, enX: gx, enY: gy - 1 };
+        for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+          const lisX = gx + dx, lisY = gy + dy, enX = gx - dx, enY = gy - dy;
+          const fromX = enX - dy, fromY = enY + dx;
+          if (open(lisX, lisY) && open(enX, enY) && open(fromX, fromY) &&
+              !MapEngine.hasLos(s, lisX, lisY, enX, enY)) {
+            wallSetup = { wallX: gx, wallY: gy, lisX, lisY, enX, enY, fromX, fromY };
+            break;
+          }
         }
       }
     }
@@ -172,14 +183,15 @@ try {
         s.fog.player[wallSetup.enY][wallSetup.enX] = 1;
       }
       // Ensure unmuted first
-      const snd = loop.soundEngine || (await import('./src/view/sound.js')).soundEngine;
+      // Observe the live sound engine, including the versioned dist module.
+      const snd = window.__gzSound;
       snd.setMuted(false);
       const audioBefore = snd._alleyEchoAudioCount || 0;
       const echoTriggered = loop._playStepEffects({
         type: 'move',
         unitId: hiddenEnemy.uid,
-        fromX: Math.max(0, wallSetup.enX - 1),
-        fromY: wallSetup.enY,
+        fromX: wallSetup.fromX,
+        fromY: wallSetup.fromY,
         toX: wallSetup.enX,
         toY: wallSetup.enY
       });

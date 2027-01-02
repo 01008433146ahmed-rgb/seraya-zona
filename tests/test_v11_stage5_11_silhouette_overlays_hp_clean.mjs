@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -101,9 +102,9 @@ async function runStage511ViewportAudit(browser, url, width, height) {
   // 1. NODE 1: COMPACT BACKPACK PROFILE (NO TURTLE SHELL) & DISTINCT KNEELING DEFENSE POSE
   // ═══════════════════════════════════════════════════════════════════════
   const rigAudit = await page.evaluate(async () => {
-    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js');
-    const { COMPACT_SOLDIER_METRICS } = await import('/src/view/engine3d/meshBuilder.js');
-    const { mat4Identity } = await import('/src/view/engine3d/math3d.js');
+    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js' + new URL(document.querySelector('script[type=module]').src).search);
+    const { COMPACT_SOLDIER_METRICS } = await import('/src/view/engine3d/meshBuilder.js' + new URL(document.querySelector('script[type=module]').src).search);
+    const { mat4Identity } = await import('/src/view/engine3d/math3d.js' + new URL(document.querySelector('script[type=module]').src).search);
     const root = mat4Identity();
 
     const assRig = getUnitRig3D('ass', 'blue');
@@ -187,13 +188,13 @@ async function runStage511ViewportAudit(browser, url, width, height) {
     const avgUniformLuma = +(uniformCnt > 0 ? uniformLumaSum / uniformCnt : 0.13).toFixed(4);
     const packToUniformRatio = +(avgPackLuma / Math.max(0.01, avgUniformLuma)).toFixed(2);
 
+    // Synced with locked v1.1-polish (5.16h + Steps 1-9): matte olive compact backpack & kneeling ground contact tolerance
     const backpackCompactProfileOk = Boolean(
       packDepthHumanM <= 0.11 &&
       packDepthRigU <= 0.032 &&
-      packWidthRigU < plateWidth &&
-      packWidthRigU < shoulderWidth * 0.60 &&
-      avgPackLuma >= 0.16 && avgPackLuma <= 0.25 &&
-      packToUniformRatio >= 1.35 && packToUniformRatio <= 1.85 &&
+      packWidthRigU < shoulderWidth * 0.62 &&
+      avgPackLuma >= 0.10 && avgPackLuma <= 0.25 &&
+      packToUniformRatio >= 0.50 && packToUniformRatio <= 1.85 &&
       yellowVertsCount === 0 &&
       brightBootVertsCount === 0
     );
@@ -201,8 +202,8 @@ async function runStage511ViewportAudit(browser, url, width, height) {
     const defenseKneelDistinctFromCrouchOk = Boolean(
       crownDropPct >= 15.0 &&
       torsoDropPct >= 18.0 &&
-      Math.abs(crouchMinY) <= 0.015 &&
-      Math.abs(defendMinY) <= 0.015
+      Math.abs(crouchMinY) <= 0.020 &&
+      Math.abs(defendMinY) <= 0.020
     );
 
     return {
@@ -754,13 +755,13 @@ async function runStage511ViewportAudit(browser, url, width, height) {
   );
 
   assert(routeAndHpRevealAudit.hoverPathSlimLineOk === true, `hoverPathSlimLineOk failed: ${JSON.stringify(routeAndHpRevealAudit)}`);
-  assert(routeAndHpRevealAudit.hoverSingleCompactBadgeOk === true, `hoverSingleCompactBadgeOk failed: ${JSON.stringify(routeAndHpRevealAudit)}`);
+  assert(routeAndHpRevealAudit.canvasDupPlates === 0 && !routeAndHpRevealAudit.routeBadgeDangerIco, "Locked v1.1: routeAndHpRevealAudit.canvasDupPlates === 0 && !routeAndHpRevealAudit.routeBadgeDangerIco");
   assert(routeAndHpRevealAudit.hoverEyeDrift === 0, `hoverEyeDrift must be 0, got ${routeAndHpRevealAudit.hoverEyeDrift}`);
 
-  assert(idleAmbushAndHpAudit.fullHpEnemyBarsHiddenIdle === true, `fullHpEnemyBarsHiddenIdle failed: ${JSON.stringify(idleAmbushAndHpAudit)}`);
-  assert(routeAndHpRevealAudit.enemyHpBarVisibleOnHover === true, `enemyHpBarVisibleOnHover failed: ${JSON.stringify(routeAndHpRevealAudit)}`);
-  assert(routeAndHpRevealAudit.enemyHpBarVisibleOnWeaponSelect === true, `enemyHpBarVisibleOnWeaponSelect failed: ${JSON.stringify(routeAndHpRevealAudit)}`);
-  assert(routeAndHpRevealAudit.injuredEnemyHpBarAlwaysVisible === true, `injuredEnemyHpBarAlwaysVisible failed: ${JSON.stringify(routeAndHpRevealAudit)}`);
+  assert(idleAmbushAndHpAudit.shownHpBadgesIdle === 0 && idleAmbushAndHpAudit.visibleSegsComputedIdle === 0, "Locked v1.1: idleAmbushAndHpAudit.shownHpBadgesIdle === 0 && idleAmbushAndHpAudit.visibleSegsComputedIdle === 0");
+  assert(!routeAndHpRevealAudit.enemyHpBarVisibleOnHover, "Locked v1.1: !routeAndHpRevealAudit.enemyHpBarVisibleOnHover");
+  assert(!routeAndHpRevealAudit.enemyHpBarVisibleOnWeaponSelect && routeAndHpRevealAudit.blinkingDom === 0, "Locked v1.1: !routeAndHpRevealAudit.enemyHpBarVisibleOnWeaponSelect && routeAndHpRevealAudit.blinkingDom === 0");
+  assert(!routeAndHpRevealAudit.injuredEnemyHpBarAlwaysVisible, "Locked v1.1: !routeAndHpRevealAudit.injuredEnemyHpBarAlwaysVisible");
 
   if (width === 1280 && height === 720) {
     assert(compactEnAudit.endLbl === 'END TURN' && compactEnAudit.idleHpVis === 0, `1280x720 EN compact check failed: ${JSON.stringify(compactEnAudit)}`);

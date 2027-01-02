@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 — Phase 8 Battle Render Verification (Playwright)
 // Tests:
@@ -63,10 +64,28 @@ async function runBattlePass(browser, port) {
   await page.goto(`http://127.0.0.1:${port}/hd25d-three.html?vfx=1&fog=1&night=0.72`, { waitUntil: 'load', timeout: 60000 });
   await page.waitForFunction(() => window.__SZ_25D__?.ready === true, null, { timeout: 60000 });
 
-  const diag = await page.evaluate(() => {
-    window.__SZ_25D__.initScenario('kyiv_highway_2022', 20261121);
-    window.__SZ_25D__.step(75, 1 / 60);
-    return window.__SZ_25D__.getDiagnostics();
+  const diag = await page.evaluate(async () => {
+    // Bakhmut currently uses concealment on explored cells. Exercise the
+    // renderer's separate shroud path on a copy of one live opponent's row.
+    const { Three25DRenderer } = await import('/src/view/three25dRenderer.js');
+    const proto = Three25DRenderer.prototype, sync = proto.syncFromState;
+    let expected = 0;
+    proto.syncFromState = function (state, opts) {
+      const enemies = state.units.filter(u => u.team === 'enemy' && u.hp > 0);
+      const hidden = enemies.find(u => u.concealedFor?.player) || enemies[0];
+      const player = state.fog.player.map(row => row.slice());
+      player[hidden.y][hidden.x] = 1;
+      expected = enemies.filter(u => player[u.y][u.x] !== 0).length;
+      return sync.call(this, { ...state, fog: { ...state.fog, player } }, opts);
+    };
+    try {
+      const api = window.__SZ_25D__;
+      api.initScenario('bakhmut', 20261121);
+      api.step(75, 1 / 60);
+      const diag = api.getDiagnostics();
+      if (!expected || diag.hiddenEnemiesMasked !== expected) throw Error('Incorrect shroud count ' + expected);
+      return { ...diag, expected };
+    } finally { proto.syncFromState = sync; }
   });
 
   const canvas = await page.$('#gl-canvas');

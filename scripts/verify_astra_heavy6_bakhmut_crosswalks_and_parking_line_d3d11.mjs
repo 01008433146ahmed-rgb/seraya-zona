@@ -6,8 +6,8 @@ import { withCityServer, openCityScene, measureOverviewDraws } from './verify_ar
 
 const refs = path.resolve('.research/refs');
 const shots = [
-  'heavy6_south_avenue_two_new_zebras_and_straight_parking_d3d11.png',
-  'heavy6_parking_and_crosswalk_junctions_closeup_d3d11.png',
+  'heavy6_south_avenue_parallel_dividers_d3d11.png',
+  'heavy6_small_crosswalks_and_lane_junctions_closeup_d3d11.png',
   'heavy6_squadcam_street_level_avenue_markings_d3d11.png',
 ];
 const report = { shots };
@@ -42,12 +42,16 @@ function tracePaint() {
         }
         if (name==='fillRect') {
           const [x,z,w,h]=a;
-          const zebra=['#979186','#8d887e','#9e988d','#928d82'].includes(this.fillStyle);
+          // Step 8b uses the same thermoplastic palette for dashes and crossings.
+          // Keep tracing legacy stripes too, so their return fails the audit.
+          const paint=['#96928a','#8e8a83','#9a968e','#918d86',
+            '#979186','#8d887e','#9e988d','#928d82'].includes(this.fillStyle);
           const lane=(Math.abs(h-.098)<1e-6 || Math.abs(h-.105)<1e-6) &&
             typeof this.fillStyle==='string' && this.fillStyle.endsWith('0.89)');
-          if (zebra || lane) {
+          if (paint || lane) {
             window.roadPaint=trace;
-            trace.rects.push([...point(x,z),...point(x+w,z+h),zebra]);
+            const [left,top]=point(x,z), [right,bottom]=point(x+w,z+h);
+            trace.rects.push({left,top,right,bottom});
           }
         }
         return proto[name].apply(this,a);
@@ -56,63 +60,47 @@ function tracePaint() {
   };
 }
 
-// Compare painted footprints, including the stroke caps, in world metres.
+// Step 8b replaced four large avenue crossings and three parking bays with
+// two five-bar sidewalk crossings and continuous lane markings. Use the actual
+// rectangles submitted to the road atlas, independent of renderer telemetry.
 function inspectPaint({rects,lines},craters) {
   const near=(a,b)=>Math.abs(a-b)<.0001;
-  const span=a=>Math.max(...a)-Math.min(...a);
-  const box=([x,z,u,v,w=0])=>({
-    left:Math.min(x,u)-w/2,right:Math.max(x,u)+w/2,
-    top:Math.min(z,v)-w/2,bottom:Math.max(z,v)+w/2
-  });
-  const paint=rects.map(([x,z,u,v,zebra])=>({...box([x,z,u,v]),zebra}));
-  const bars=paint.filter(b=>b.zebra && b.top>=20 && b.bottom<=28.1);
-  const front=lines.filter(([x,z,u,v])=>z>24 && near(z,v));
-  const dividers=lines.filter(([x,z,u,v])=>z>24 && !near(z,v));
-  const markings=paint.filter(b=>!b.zebra && b.top>20).concat(lines.map(box));
-  const alleys=[13,21,29].map(x=>({x,stripes:paint.filter(b=>b.top<20 && b.bottom>7.7 &&
-    b.left<x+.96 && b.right>x-.96).length}));
-  const crossings=[];
-  for(const b of bars.sort((a,b)=>a.top-b.top)) {
-    const x=(b.left+b.right)/2;
-    let row=crossings.find(r=>near(r.x,x));
-    if (!row) {
-      row={x:+x.toFixed(4),length:b.right-b.left,starts:[]};
-      crossings.push(row);
+  const interior=rects.filter(b=>b.left>=-2.18 && b.right<=36 && b.top>=0 && b.bottom<=28);
+  const bars=interior.filter(b=>b.top>=26);
+  const crossings=[[-1.96,-.36,.208],[28.22,29.78,.204]].map(([x0,x1,w])=>{
+    const group=bars.filter(b=>b.left>=x0-.001 && b.right<=x1+.001).sort((a,b)=>a.left-b.left);
+    assert.equal(group.length,5,'Expected five bars per sidewalk crossing');
+    const pitch=(x1-x0-w)/4;
+    for(const [i,b] of group.entries()){
+      assert.ok(near(b.left,x0+pitch*i) && near(b.right-b.left,w));
+      assert.ok(near(b.top,26.22) && near(b.bottom,27.78));
     }
-    assert.ok(near(b.bottom-b.top,.30) && near(b.right-b.left,row.length));
-    row.starts.push(b.top);
-  }
-  crossings.sort((a,b)=>a.x-b.x);
-  for (const row of crossings) {
-    const {starts}=row;
-    row.count=starts.length;
-    row.pitch=starts[1]-starts[0];
-    row.first=starts[0]; row.last=starts.at(-1)+.30;
-    row.pitchVariation=span(starts.slice(1).map((s,i)=>s-starts[i]));
-    delete row.starts;
-  }
-  const gaps=[], craterGaps=[];
-  for (const b of bars) {
-    for (const other of markings) gaps.push(Math.hypot(
-      Math.max(0,b.left-other.right,other.left-b.right),
-      Math.max(0,b.top-other.bottom,other.top-b.bottom)));
-    for (const {x,z,r} of craters) craterGaps.push(Math.hypot(
-      Math.max(0,b.left-x,x-b.right),Math.max(0,b.top-z,z-b.bottom))-r);
-  }
-  const parking=front.map(([x,z,end])=>{
-    const edges=dividers.filter(([u])=>u>=x-.001 && u<=end+.001);
-    const steps=edges.slice(1).map(([u],i)=>u-edges[i][0]);
-    assert.ok(edges.length>=2 && near(edges[0][0],x) && near(edges.at(-1)[0],end));
-    assert.ok(edges.every(([u,v,a,b])=>near(v,z) && near(b,x>30?25.87:26.04)));
-    return {x,z,end,steps,slopes:edges.map(([u,v,a,b])=>(a-u)/(b-v))};
+    return {x0,x1,pitch,width:w,count:group.length};
   });
-  return {alleys,narrowAlleyZebraStripesCount:alleys.reduce((s,a)=>s+a.stripes,0),
-    crossings,parking,medianAndDashRects:markings.length-lines.length,
-    maxParkingTopLineZStepM:span(parking.map(p=>p.z)),
-    pitchVariation:span(parking.flatMap(p=>p.steps)),slopeVariation:span(parking.flatMap(p=>p.slopes)),
-    minimumPaintGapM:Math.min(...gaps),minimumCraterGapM:Math.min(...craterGaps),
-    zebraOverlapWithParkingOrCenterlineCount:gaps.filter(d=>d===0).length,
-    zebraOverlapWithStaticCratersCount:craterGaps.filter(d=>d<=0).length};
+  assert.equal(bars.length,10);
+  const lanes=[4,22,24].map(z=>{
+    const dashes=interior.filter(b=>near((b.top+b.bottom)/2,z)).sort((a,b)=>a.left-b.left);
+    assert.ok(dashes.length>=(z===4?12:9),'Missing lane dashes at z='+z);
+    for(const [i,b] of dashes.entries()){
+      assert.ok(near(b.bottom-b.top,.14) && b.right-b.left>=.459 && b.right-b.left<=1.241);
+      if(i) assert.ok(b.left>dashes[i-1].right);
+      if(z>20) assert.ok(b.left>=3.45 && b.right<=32.55);
+    }
+    return {z,dashes};
+  });
+  const alleys=[1,13,21,29].map(x=>{
+    const dashes=interior.filter(b=>b.top>8 && b.bottom<20 && near((b.left+b.right)/2,x));
+    assert.ok(dashes.length>=4 && dashes.every(b=>near(b.right-b.left,.14)));
+    assert.ok(dashes.some(b=>b.top<10.2) && dashes.some(b=>b.bottom>17.8));
+    return {x,dashes};
+  });
+  const other=interior.filter(b=>!bars.includes(b) && ![...lanes,...alleys].some(r=>r.dashes.includes(b)));
+  assert.ok(other.every(b=>near((b.left+b.right)/2,18) && near(b.right-b.left,.14) && b.bottom<4),
+    'Unexpected stripe or bay '+JSON.stringify(other));
+  const distances=bars.flatMap(b=>craters.map(c=>Math.hypot(
+    Math.max(0,b.left-c.x,c.x-b.right),Math.max(0,b.top-c.z,c.z-b.bottom))-c.r));
+  return {lanes,alleys,crossings,parkingLines:lines.filter(([x,z])=>z>24 && x>=0 && x<=36),
+    minimumCraterGapM:Math.min(...distances)};
 }
 
 async function inspectScene() {
@@ -210,7 +198,7 @@ async function run(browser,port) {
   console.log(report.gpu,report.staticDrawCount,report.totalStaticVerts,report.allStaticVerts,report.p95FrameMs);
   const trace=await page.evaluate(()=>roadPaint);
   Object.assign(report,inspectPaint(trace,report.craters));
-  console.log(report.crossings,report.minimumPaintGapM,report.minimumCraterGapM);
+  console.log(report.crossings,report.lanes.map(l=>l.dashes.length),report.minimumCraterGapM);
   save();
 
   // Only the photographs omit units covering the paint. All budgets, pads
@@ -235,16 +223,17 @@ async function run(browser,port) {
   };
   const shot=i=>page.screenshot({path:path.join(refs,shots[i])});
   await pose(16.8,19.8,35,1.10,0);
-  report.projection=await page.evaluate(parking=>{
+  report.projection=await page.evaluate(lanes=>{
     const m=R.camera.vpMat;
-    const points=parking.flatMap(({x,end,z})=>[x,end].map(u=>{
-      const y=R._sampleGroundY(u,z);
-      const a=k=>m[k]*u+m[k+4]*y+m[k+8]*z+m[k+12];
-      return [innerWidth*(1+a(0)/a(3))/2,innerHeight*(1-a(1)/a(3))/2];
-    }));
-    const ys=points.map(p=>p[1]);
-    return {points,stepPx:Math.max(...ys)-Math.min(...ys)};
-  },report.parking);
+    return lanes.map(({z,dashes})=>{
+      const ys=dashes.flatMap(({left,right})=>[left,right].map(x=>{
+        const y=R._sampleGroundY(x,z);
+        const a=k=>m[k]*x+m[k+4]*y+m[k+8]*z+m[k+12];
+        return innerHeight*(1-a(1)/a(3))/2;
+      }));
+      return {z,stepPx:Math.max(...ys)-Math.min(...ys)};
+    });
+  },report.lanes.filter(l=>l.z>20));
   await shot(0);
   await pose(17,23.65,16,.98,-.34);
   await shot(1);
@@ -272,21 +261,10 @@ async function run(browser,port) {
   assert.match(report.gpu,/GTX 1080 Ti.*Direct3D11/);
   assert.equal(report.scenario,'bakhmut');
   assert.deepEqual(report.viewport,[1920,1080]);
-  assert.equal(report.narrowAlleyZebraStripesCount,0);
-  assert.equal(report.crossings.length,4);
-  for(const [i,c] of report.crossings.entries()) {
-    const [lo,hi]=[[-3.5,-.5],[13,13.5],[20.6,21.2],[32.5,35]][i];
-    assert.ok(c.x>=lo && c.x<=hi && c.count>=7 && c.count<=9);
-    assert.ok(c.first>=20.65 && c.first<=21.15 && c.last>=25.46 && c.last<=26.04);
-    assert.ok(Math.abs(c.pitch-report.crossings[3].pitch)<.0001);
-    assert.ok(c.pitchVariation<.0001 && c.length>1.4);
-  }
-  assert.equal(report.parking.length,3);
-  assert.ok(report.pitchVariation<.0001 && report.slopeVariation<.0001);
-  assert.ok(report.maxParkingTopLineZStepM<=.002 && report.projection.stepPx<.2);
-  assert.ok(report.medianAndDashRects>10 && report.craters.length>=3);
-  assert.equal(report.zebraOverlapWithParkingOrCenterlineCount+report.zebraOverlapWithStaticCratersCount,0);
-  assert.ok(report.minimumPaintGapM>=.45 && report.minimumCraterGapM>=.45);
+  assert.equal(report.crossings.length,2);
+  assert.equal(report.parkingLines.length,0);
+  assert.ok(report.projection.length===2 && report.projection.every(l=>l.stepPx<.2));
+  assert.ok(report.craters.length>=3 && report.minimumCraterGapM>=.45);
   assert.ok(report.poles>0 && report.footwayLamps===4 && report.spans>0);
   assert.equal(report.polesOnBareAsphaltCount+report.orphanPolesCount+report.bakhmutTrafficLightsCount,0);
   assert.equal(report.sidewalkY,.134);

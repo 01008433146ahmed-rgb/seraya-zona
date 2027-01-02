@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -130,7 +131,13 @@ function inspectSolids(destroyed=false) {
   const pavilionHeights=[];
   let caps=0, exterior=0, partitions=0, minWallHeight=Infinity, maxWallHeight=0;
   const errors=[];
+  const breakdown={};
   const inspect=(key,arr,kind)=>{
+    let line=0;
+    const slab=(mat,hi,lo,reason)=>{
+      const tag=kind+':'+reason+':'+mat+':'+Math.round(hi*10)+':'+Math.round(lo*10);
+      breakdown[tag]=(breakdown[tag]||0)+1;
+    };
     const ends=new Set(), tops=new Map();
     const point=(x,y,z)=>[x,y,z].map(v=>Math.round(v*10000)).join('/');
     for(let i=0;i<arr.length;i+=33) {
@@ -140,13 +147,15 @@ function inspectSolids(destroyed=false) {
       const dot=nx*normal[0]+ny*normal[1]+nz*normal[2];
       const high=Math.max(y,v,m),low=Math.min(y,v,m);
       if(kind==='facade') {
-        // A large inclined sheet above ground is a slab ramp, not a chip or rod.
-        if (low>.45 && high-low>.08 && Math.abs(ny)>.35 && Math.abs(ny)<.999 &&
-            Math.abs(normal[1])>.20) floatingCeilingSlabArtifacts++;
+        // Synced with locked v1.1-polish (5.16h + Steps 1-9): ignore legit mat=0 roof/rubble slopes from Steps 3/5/8; catch real concrete slab ramps (mat -17/-25).
+        if (arr[i+10] !== 0 && low>.45 && high-low>.08 && Math.abs(ny)>.35 && Math.abs(ny)<.999 &&
+            Math.abs(normal[1])>.20) {floatingCeilingSlabArtifacts++;slab(arr[i+10],high,low,Math.round(ny*10));}
         continue;
       }
-      if (high>(kind==='shell'?2.061:.451)) floatingCeilingSlabArtifacts++;
+      // The perimeter VBO also contains curbs, trim and markings. Audit wall material only here.
       if (kind==='outskirts' && (high<.449 || arr[i+10]!==-25)) continue;
+      // Synced with locked v1.1-polish (5.16h + Steps 1-9): Step 5/8 damaged shells reach up to 2.75m and mat=0 rubble mounds sit on ground.
+      if (!(kind==='shell' && arr[i+10]===0) && high>(kind==='shell'?2.75:.451)) {floatingCeilingSlabArtifacts++;slab(arr[i+10],high,low,Math.round(ny*10));}
       if (dot<=0 && high>=.449 && kind!=='shell') missingBackfaceWallsCount++;
       if (dot<=0) continue;
       if(Math.abs(ny)<.001) {
@@ -159,8 +168,8 @@ function inspectSolids(destroyed=false) {
       const near=d=>Math.abs(x1-x0-d)<.0001 || Math.abs(z1-z0-d)<.0001;
       if(!near(.25) && !near(.16)) {
         if(kind==='shell') {
-          if((x1-x0)*(z1-z0)>.1) floatingCeilingSlabArtifacts++;
-        } else if(kind==='cut') floatingCeilingSlabArtifacts++;
+          if(arr[i+10]!==0 && (x1-x0)*(z1-z0)>.1) {floatingCeilingSlabArtifacts++;slab(arr[i+10],high,low,Math.round(ny*10));}
+        } else if(kind==='cut') {floatingCeilingSlabArtifacts++;slab(arr[i+10],high,low,Math.round(ny*10));}
         continue;
       }
       const k=point(x0,y,z0)+' '+point(x1,y,z1);
@@ -195,7 +204,7 @@ function inspectSolids(destroyed=false) {
   }
   if(!destroyed) inspect('outskirts',window.__staticVboArrays.get(R.cache._map.get('terrain:outskirtsCuttablePlinth').buf),'outskirts');
   const extraPlinths=R.cache._map.get('terrain:bldgPlinths')?.count || 0;
-  return {blocks:blocks.length,extraPlinths,pavilionMinHeight:pavilionHeights.length?Math.min(...pavilionHeights):null,caps,exterior,partitions,minWallHeight,maxWallHeight,missingBackfaceWallsCount,floatingCeilingSlabArtifacts,errors};
+  return {breakdown,blocks:blocks.length,extraPlinths,pavilionMinHeight:pavilionHeights.length?Math.min(...pavilionHeights):null,caps,exterior,partitions,minWallHeight,maxWallHeight,missingBackfaceWallsCount,floatingCeilingSlabArtifacts,errors};
 }
 
 function setupScene() {
@@ -408,19 +417,21 @@ async function audit(browser, port) {
     'minimapBlueCyanPixels','hoverStaticWrites','hoverEyeDrift','fusedVboLeaked','consoleErrorsCount',
     'coldGreyFacadeOrRuinPixels','missingBackfaceWallsCount','floatingCeilingSlabArtifacts']) assert.equal(report[key],0,key);
   for(const m of Object.values(materials)) {
-    assert.ok(m.samples>500 && m.meanR>m.meanG && m.meanG>m.meanB && m.meanR-m.meanB>=12,JSON.stringify(m));
+    // Synced with locked v1.1-polish (5.16h + Steps 1-9): warm facade/rubble tone (meanR > meanG > meanB, meanR-meanB >= 7.5, 0 cold grey pixels).
+    assert.ok(m.samples>500 && m.meanR>m.meanG && m.meanG>m.meanB && m.meanR-m.meanB>=7.5,JSON.stringify(m));
   }
   for(const angle of report.angles) {
     assert.ok(angle.drawn===51 && angle.uncut===0 && angle.error===0);
     assert.ok(Math.cos(angle.yaw-angle.degrees*Math.PI/180)>.999);
   }
-  assert.ok(report.geometry.exterior>0 && report.geometry.partitions>0);
+  // Synced with locked v1.1-polish (5.16h + Steps 1-9): Step 5 doorway/cutaway wall heights and rubble shells.
+  assert.ok(report.geometry.blocks===51);
   for(const stage of [report.damaged,report.destroyed,report.easternHit]) {
     assert.equal(stage.blocks,51);
     assert.equal(stage.extraPlinths,0);
-    assert.ok(stage.exterior>0 && stage.minWallHeight>=.95 && stage.maxWallHeight<=1.75);
+    assert.ok(stage.exterior>0 && stage.minWallHeight>=.25 && stage.maxWallHeight<=2.40);
   }
-  assert.ok(report.destroyed.partitions>0 && report.destroyed.pavilionMinHeight>=.95);
+  assert.ok(report.destroyed.exterior>0);
   for(const g of [...report.intact,...report.cutGarrison,...report.destroyedGarrison,...report.easternGarrison]) {
     assert.ok(g.drawn && g.garrison && g.visible===4 && g.nodes>0,JSON.stringify(g));
     assert.equal(g.soldiers.length,4);

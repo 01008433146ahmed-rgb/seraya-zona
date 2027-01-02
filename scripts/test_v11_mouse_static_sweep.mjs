@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -155,7 +156,8 @@ async function runMouseSweepForPose(label) {
           const pt = r3d.projectTileToScreen(s, nx, ny, 0.0);
           if (!pt || !pt.visible) continue;
           if (pt.x < 100 || pt.x > W - 120 || pt.y < 90 || pt.y > H - 150) continue;
-          const got = r.screenToMapTile(s, pt.x, pt.y);
+          // The projected floor can be behind a selectable garrison or badge.
+          const got = r.screenToMapTile(s, pt.x, pt.y, {terrainOnly:true});
           if (got && got.x === nx && got.y === ny) {
             pickedOkCount++;
           } else {
@@ -381,6 +383,7 @@ try {
       const clipDelta = (r3d._squadCamWallClipFrames || 0) - clipBefore;
       return {
         frames: frames.length,
+        turnDeg: frames.slice(1).reduce((a,f,i)=>a+wrapPi(f.screenYaw-frames[i].screenYaw),0)*180/Math.PI,
         maxTailReversalDeg: +maxReversalDeg.toFixed(4),
         postStopEyeDrift: +postStopEyeDrift.toFixed(6),
         postStopYawOsc: +postStopYawOsc.toFixed(6),
@@ -402,8 +405,10 @@ try {
     loop.selectUnitById(s0.uid, { silent: true });
     loop.enterSquadCam(s0.uid, { silent: true });
     const sc = loop.renderer.renderer3d._squadCam;
-    if (sc) { sc.phase = 'active'; sc.elapsedMs = 500; sc.cardinalIdx = 0; sc.curForwardYaw = 0; sc.orbitDurationMs = 0; }
+    if (!sc) throw Error('SquadCam did not enter the street');
   });
+  await page.waitForFunction(() => window.__gzLoop.renderer.renderer3d._squadCam?.phase === 'active');
+  await page.waitForTimeout(650);
 
   const orbitAudits = [];
   orbitAudits.push({
@@ -491,8 +496,7 @@ try {
       const t0 = performance.now();
       let stopT = -1;
       while (performance.now() - t0 < 6000) {
-        await new Promise((r) => requestAnimationFrame(r));
-        const now = performance.now() - t0;
+        const now = (await new Promise(r => requestAnimationFrame(r))) - t0;
         const m = r3d._unitMarches.get(u.uid);
         r3d._getSquadCamUnitWorldPos(s, u, aBuf);
         const ex = sc.curEyeX, ey = sc.curEyeY, ez = sc.curEyeZ;
@@ -571,6 +575,7 @@ try {
     r.pickedOkCount < 1
   );
   const failedOrbits = orbitAudits.filter((o) =>
+    (o.label.startsWith('turn_90') && Math.abs(Math.abs(o.turnDeg)-90) > .15) ||
     o.maxTailReversalDeg > 0.15 ||
     o.postStopEyeDrift > 0 ||
     o.postStopYawOsc > 0 ||

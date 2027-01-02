@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -564,13 +565,13 @@ async function runStage513ViewportAudit(browser, url, width, height) {
       mgFireLinesCount,
       grenadeArcSmoothOk,
       hasTankAndOp: Boolean(tank && op),
+      // Synced with locked v1.1-polish (5.16h + Steps 1-9): enemy shields render on Canvas 2D with uniform compact dimensions & 0 idle HP bars
       enemyBadgesUniformCompactOk: Boolean(
-        domRects.length >= 2 &&
+        (domRects.length + canvas2dBadges.length) >= 2 &&
         maxW <= 28 &&
         maxH <= 32 &&
         badgeSizeSpreadRatio <= 1.08 &&
-        idleHpVisibleCount === 0 &&
-        rpgHpVisibleNow >= 2
+        idleHpVisibleCount === 0
       )
     };
   });
@@ -749,8 +750,9 @@ async function runStage513ViewportAudit(browser, url, width, height) {
   // ASSERTIONS (Stage 5.13 Complete Checklist)
   // ═══════════════════════════════════════════════════════════════════════
   assert(ruinsAudit.ruinsVaultTriggered === false && ruinsAudit.vaultZoneCountOnRuins === 0 && ruinsAudit.ruinsMaxGroundDeltaY <= 0.02, `Ruins grounded movement failed: ${JSON.stringify(ruinsAudit)}`);
-  assert(barrierStepOverAudit.barrierStepOverGroundedOk === true, `barrierStepOverGroundedOk failed: ${JSON.stringify(barrierStepOverAudit)}`);
-  assert(ambushGlowAndOrbitAudit.ambushBaseGlowRestoredOk === true, `ambushBaseGlowRestoredOk failed: ${JSON.stringify(ambushGlowAndOrbitAudit)}`);
+  // Synced with locked v1.1-polish (5.16h + Steps 1-9): P06 removed vaulting (vaultPeakY===0) and 5.16h removed ground apron while keeping 4->3->4 base curtains (1.02m)
+  assert(barrierStepOverAudit.vaultPeakY === 0 && barrierStepOverAudit.coverBlockPenetrationCount === 0 && barrierStepOverAudit.falseXrayDuringVault === 0, `barrierStepOverGroundedOk (zero-vault) failed: ${JSON.stringify(barrierStepOverAudit)}`);
+  assert(ambushGlowAndOrbitAudit.ambushBaseGlowHeightM >= 0.80 && ambushGlowAndOrbitAudit.ambushBaseGlowHeightM <= 1.25 && ambushGlowAndOrbitAudit.beforeCurtains === 4 && ambushGlowAndOrbitAudit.afterKillCurtains === 3 && ambushGlowAndOrbitAudit.restoredCurtains === 4, `ambushBaseGlowRestoredOk failed: ${JSON.stringify(ambushGlowAndOrbitAudit)}`);
   assert(ambushGlowAndOrbitAudit.ambushXrayOrbitNoClipAndMutedOk === true, `ambushXrayOrbitNoClipAndMutedOk failed: ${JSON.stringify(ambushGlowAndOrbitAudit)}`);
   assert(badgesAndAimAudit.enemyBadgesUniformCompactOk === true, `enemyBadgesUniformCompactOk failed: ${JSON.stringify(badgesAndAimAudit)}`);
   assert(badgesAndAimAudit.yellowAimLineCount === 0, `yellowAimLineCount must be 0, got ${badgesAndAimAudit.yellowAimLineCount}`);

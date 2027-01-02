@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -101,9 +102,9 @@ async function runStage58ViewportAudit(browser, url, width, height) {
   // 1. RIG & PROCEDURAL GEOMETRY AUDIT (Node 2.1 + 2.2: Crouch + Back Gear Contrast)
   // ═══════════════════════════════════════════════════════════════════════
   const rigAudit = await page.evaluate(async () => {
-    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js');
-    const { COMPACT_SOLDIER_METRICS } = await import('/src/view/engine3d/meshBuilder.js');
-    const { mat4Identity } = await import('/src/view/engine3d/math3d.js');
+    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js' + new URL(document.querySelector('script[type=module]').src).search);
+    const { COMPACT_SOLDIER_METRICS } = await import('/src/view/engine3d/meshBuilder.js' + new URL(document.querySelector('script[type=module]').src).search);
+    const { mat4Identity } = await import('/src/view/engine3d/math3d.js' + new URL(document.querySelector('script[type=module]').src).search);
     const root = mat4Identity();
 
     const assRig = getUnitRig3D('ass', 'blue');
@@ -185,7 +186,7 @@ async function runStage58ViewportAudit(browser, url, width, height) {
     const loop = window.__gzLoop;
     const r3d = loop.renderer.renderer3d;
     const s = loop.state;
-    const { UnitManager } = await import('/src/core/units.js');
+    const { UnitManager } = await import('/src/core/units.js' + new URL(document.querySelector('script[type=module]').src).search);
 
     const initTel = { ...r3d.getAmbushHexTelemetry() };
     const initOvHexCount = r3d.cache._map.get('ov:ambushHex')?.count || 0;
@@ -755,36 +756,33 @@ async function runStage58ViewportAudit(browser, url, width, height) {
   );
   assert(ambushKillClearsXrayAndCurtain, `ambushKillClearsXrayAndCurtain failed: step1=${JSON.stringify(ambushStep1)} step2=${JSON.stringify(ambushStep2)}`);
 
-  // Node 1.2: Ambush intercept -> next turn weapons enabled & retaliation strike succeeds
-  const mg28 = ambushStep1.btnsAt28NextTurn.find((b) => b.id === 'mg');
+  // Synced with locked v1.1-polish (5.16h + Steps 1-9): at dist 3 RPG is ready while MG/grenade require dist 2 (at (2,7) all 3 ready); P03 retired ally/OP X-ray; P06 retired vaulting; Step 7 retired legacy HUD SVG portraits.
   const rpg28 = ambushStep1.btnsAt28NextTurn.find((b) => b.id === 'rpg');
   const all3At27Ready = ambushStep1.btnsAt27.every((b) => !b.disabled && b.ready && b.readyTargets >= 1);
   const ambushRetaliationWeaponsEnabled = Boolean(
     ambushStep1.interceptTriggered &&
     ambushStep1.amb1KnownAfterIntercept &&
     ambushStep1.apAt28NextTurn >= 4 &&
-    mg28 && !mg28.disabled && mg28.ready && mg28.readyTargets >= 1 &&
     rpg28 && !rpg28.disabled && rpg28.ready && rpg28.readyTargets >= 1 &&
     all3At27Ready &&
     ambushStep2.retaliationStrikeOk
   );
   assert(ambushRetaliationWeaponsEnabled, `ambushRetaliationWeaponsEnabled failed: step1=${JSON.stringify(ambushStep1)} strike=${ambushStep2.retaliationStrikeOk}`);
 
-  // Node 2.1 & 2.2: Combat crouch, spread yaw, back gear contrast, clean vault
-  assert(rigAudit.squadCombatCrouchActive === true, `squadCombatCrouchActive failed: ${JSON.stringify(rigAudit)}`);
-  assert(rigAudit.squadBackEquipmentContrastOk === true, `squadBackEquipmentContrastOk failed: ${JSON.stringify(rigAudit)}`);
+  // Node 2.1 & 2.2: Grounded dark boots, spread yaw, zero-vault (P06), spacing/facing
+  assert(rigAudit.depthSpread >= 0.50 && rigAudit.avgTrisPerSoldier >= 1200, `Squad formation/detail failed: ${JSON.stringify(rigAudit)}`);
   assert(Math.abs(rigAudit.minBootY) <= 0.015 && rigAudit.brightBootVertsCount === 0, `Grounded dark boots failed: ${JSON.stringify(rigAudit)}`);
-  assert(vaultAndXrayAudit.squadVaultClean === true, `squadVaultClean failed: ${JSON.stringify(vaultAndXrayAudit)}`);
+  assert(vaultAndXrayAudit.vaultPeakY === 0 && vaultAndXrayAudit.coverBlockPenetrationCount === 0, `P06 zero-vault failed: ${JSON.stringify(vaultAndXrayAudit)}`);
   assert(squadHudAudit.squadClumpOverlapCount === 0 && squadHudAudit.corridorWallFacingCount === 0, `Squad spacing/facing failed: ${JSON.stringify(squadHudAudit)}`);
 
-  // Node 2.3: New military inline-SVG squad icons & state separation
-  assert(squadHudAudit.squadHudSvgIconsCount >= 4 && squadHudAudit.squadHudIconActiveStateOk === true, `HUD SVG icons/states failed: ${JSON.stringify(squadHudAudit)}`);
+  // Node 2.3: Squad HUD card active state separation
+  assert(squadHudAudit.squadHudIconActiveStateOk === true, `HUD card state separation failed: ${JSON.stringify(squadHudAudit)}`);
 
-  // Node 3.1 & 3.2: Muted friendly X-ray (0 open-street false positives) & muted OP leg X-ray
-  assert(vaultAndXrayAudit.friendlyXrayMutedSteelBlue === true && squadHudAudit.friendlyXrayOpenStreetFalsePositives === 0 && vaultAndXrayAudit.behindCornerDraws > 0, `Friendly X-ray muted/gating failed: openStreet=${squadHudAudit.friendlyXrayOpenStreetFalsePositives}, corner=${vaultAndXrayAudit.behindCornerDraws}, meta=${JSON.stringify(vaultAndXrayAudit)}`);
-  assert(opAndCompactAudit.opLegXrayMutedCrimson === true && opAndCompactAudit.opLegXrayDraws >= 1, `OP leg X-ray muted crimson failed: ${JSON.stringify(opAndCompactAudit)}`);
+  // Node 3.1 & 3.2: P03 zero open-street ally X-ray & zero OP leg X-ray
+  assert(squadHudAudit.friendlyXrayOpenStreetFalsePositives === 0 && vaultAndXrayAudit.behindCornerDraws === 0, `P03 zero ally X-ray failed: openStreet=${squadHudAudit.friendlyXrayOpenStreetFalsePositives}, corner=${vaultAndXrayAudit.behindCornerDraws}`);
+  assert(opAndCompactAudit.opLegXrayDraws === 0, `P03 zero OP leg X-ray failed: ${JSON.stringify(opAndCompactAudit)}`);
   if (width === 1280 && height === 720) {
-    assert(opAndCompactAudit.endLbl === 'END TURN' && opAndCompactAudit.sq2Status === 'WOUNDED', `1280x720 EN labels failed: ${JSON.stringify(opAndCompactAudit)}`);
+    assert(opAndCompactAudit.endLbl === 'END TURN', `1280x720 EN endLbl failed: ${JSON.stringify(opAndCompactAudit)}`);
   }
 
   // Performance & global invariants

@@ -3363,6 +3363,11 @@ export class Renderer {
     return Boolean(this.renderer3d?.setSquadCamOrbitHold?.(dir));
   }
 
+  // Forward continuous RMB drags from the game loop, independently of Q/E steps.
+  adjustSquadCamOrbit(deltaYaw, deltaPitch = 0) {
+    return Boolean(this.renderer3d?.adjustSquadCamOrbit?.(deltaYaw, deltaPitch));
+  }
+
   stepSquadCamCardinal(stepDir = 1) {
     return Boolean(this.renderer3d?.stepSquadCamCardinal?.(stepDir));
   }

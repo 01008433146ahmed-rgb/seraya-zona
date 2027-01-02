@@ -5,6 +5,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { shadeCol } from './meshBuilder.js';
+import { evalNorthExitRoadY } from './arenaGridAlignment.js';
 import {
   PANEL_ATTIC_H,
   PANEL_WALL_H,
@@ -42,8 +43,8 @@ const AVENUE_LINKS = [70.5, 86, 97];
 
 // Muted dark-olive / forest tactical lawn (`overviewLuma < 92`, zero lime-green acid, zero bare brown dirt)
 export const TACTICAL_LAWN_COL = Object.freeze([0.092, 0.134, 0.070]);
-const TACTICAL_APRON_COL = Object.freeze([0.194, 0.192, 0.185]);
-const TACTICAL_APRON_JOINT_COL = Object.freeze([0.116, 0.115, 0.111]);
+const TACTICAL_APRON_COL = Object.freeze([0.128, 0.130, 0.132]);
+const TACTICAL_APRON_JOINT_COL = Object.freeze([0.082, 0.084, 0.086]);
 
 function nwFrameAtZ(z) {
   if (z >= NW_START_Z) return [-10.15, z, 1, 0];
@@ -599,7 +600,7 @@ export function emitStep3ExteriorStreetscape3D(mb, grid, noise) {
   const paving = [0.210, 0.206, 0.197];
   const shade = (col, k) => col.map((v) => v * k);
   const swJointL = shade(paving, 0.57);
-  const mutePaving = shade(paving, 0.86);
+  const mutePaving = shade(paving, 0.72);
   const patch = (x, z, w, d, h, col, heat = -14, spec = 0.09) => {
     if (w <= 0 || d <= 0) return;
     mb.addQuad([x, h, z], [x, h, z + d], [x + w, h, z + d], [x + w, h, z], col, spec, heat);
@@ -679,6 +680,7 @@ export function emitStep3ExteriorStreetscape3D(mb, grid, noise) {
       return [-2.18, czSwL + (s - strLen - arcLen), -1, 0];
     });
     patch(-2.18, 28.02, 2.04, 0.44, 0.128, paving);
+    backSkirt(-2.18, 28.02, -0.14, 28.02, 0.128, 0.00);
     backSkirt(WEST_LIMIT, 28.42, SE_TURN_X - 1.42, 28.46, 0.134, 0.00);
     for (let x = -92; x < -2.6; x += 1.5) patch(x, 26.03, 0.018, 2.35, 0.136, shade(paving, 0.56));
     patch(WEST_LIMIT, 27.05, -WEST_LIMIT - 2.6, 0.018, 0.137, shade(paving, 0.6));
@@ -691,10 +693,11 @@ export function emitStep3ExteriorStreetscape3D(mb, grid, noise) {
     });
   }
 
-  // Rear sidewalk tie-ins (`wz = 28.02..28.46 m` & `wz = -0.58..-0.24 m`)
+  // Rear sidewalk tie-ins (`wz = 28.02..28.46 m` & `wz = -0.58..-0.24 m`), non-overlapping with SE sidewalk `[37.43..38.88]`
   patch(-0.14, 28.02, 28.10, 0.44, 0.134, paving);
   patch(27.96, 28.04, 2.08, 0.42, 0.128, paving);
-  patch(30.04, 28.02, EAST_AVE_PO2_X - 30.04 + 1.12, 0.44, 0.134, paving);
+  backSkirt(27.96, 28.04, 30.04, 28.04, 0.128, 0.00);
+  patch(30.04, 28.02, (SE_TURN_X - 1.45) - 30.04, 0.44, 0.134, paving);
   patch(0.16, -0.58, 15.68, 0.34, 0.132, paving);
   patch(20.16, -0.58, 15.68, 0.34, 0.132, paving);
 
@@ -1058,13 +1061,15 @@ export function emitStep3ExteriorStreetscape3D(mb, grid, noise) {
     for (let pz = 1.2; pz <= 4.8; pz += 1.15) patch(-2.22, pz, 2.12, 0.018, 0.1355, swJointL);
   }
 
-  // 3) Unified Eastern Main Avenue & Smooth 12-Segment Circular BR-100 SE Exit Road
-  patch(36.04, 19.87, 9.56, 0.78, 0.132, paving);
+  // 3) Unified Eastern Main Avenue (starts behind PO-2 fence `wx = 37.84`, zero protruding `20.65` lip at SHT-3!)
+  //    & Smooth 12-Segment Circular BR-100 SE Exit Road
+  patch(37.84, 19.87, 45.60 - 37.84, 0.78, 0.132, paving);
+  backSkirt(37.84, 19.87, 37.84, 20.65, 0.132, 0.00);
   let left = 45.60;
   for (const right of [...AVENUE_LINKS.map((x) => x - LANE_HALF), EAST_LIMIT]) {
     patch(left, 18.65, right - left, 2.0, 0.132, shade(paving, 0.88));
     backSkirt(left, 18.65, right, 18.65, 0.132, 0.00);
-    const start = left === 45.60 ? 36.04 : left;
+    const start = left === 45.60 ? 37.84 : left;
     curb(right - start, (s) => [start + s, 20.65, 0, -1]);
     for (let x = Math.ceil(left); x < right - 0.02; x += 2) patch(x, 18.70, 0.018, 1.84, 0.134, swJointL);
     left = right + 2 * LANE_HALF;
@@ -1166,11 +1171,11 @@ export function emitStep3ExteriorStreetscape3D(mb, grid, noise) {
   lawnBed(-180, -6.0, -7.75, 18.68, 0.118);
 
   // 5) Node 4: Near-East & NE Courtyard Tactical Lawns (`wx = 24.6 .. 200 m, wz = -12.6 .. 19.92 m`)
-  //    Replaces giant `29x20m` & `20x8m` grey `yardAsph` slabs with lush tactical lawn (`y = 0.120 m`) +
-  //    perimeter sidewalks along roads + narrow `~1.04 m` concrete aprons around NE-1, NE-2, NE-3 & East 5F house!
+  //    Starts behind the `wx = 36.34` PO-2 fence (`wx = 36.38`) with closed vertical back-skirt so 0 green grass step protrudes behind SHT-3!
   lawnBed(24.55, -12.60, 200.0, -0.22, 0.120);
-  lawnBed(36.26, -0.58, 39.65, 0.52, 0.120);
-  lawnBed(36.26, 7.66, 200.0, 19.90, 0.120);
+  lawnBed(36.38, -0.58, 39.65, 0.52, 0.120);
+  lawnBed(36.38, 7.66, 200.0, 19.90, 0.120);
+  backSkirt(36.38, 7.66, 36.38, 16.15, 0.120, 0.00);
   lawnBed(39.65, -0.58, 200.0, 7.66, 0.120);
 
   // Perimeter concrete sidewalk along the east side of the `wx = 36.26..39.65` northern connector & pole footpaths (`E0, E1, E2`)
@@ -1348,22 +1353,35 @@ export function emitStep3NorthernForestAndOuterDistricts3D({ soilMb, cutFullMb, 
     (x > 41.50 - pad && x < 44.90 + pad && z > -3.55 - pad) ||
     (x > 43.80 - pad && x < 76.50 && z > -6.15 - pad);
 
-  const COLS_N = 56;
+  const BASE_COLS_N = 56;
   const ROWS_N = 26;
   const mapUtoX = (u) => {
     const s = u * 2.0 - 1.0;
     const curved = s * (0.64 + 0.36 * s * s);
     return 6.0 + curved * 104.0;
   };
+  // Include exact seam knots [15.50, 15.56, 20.44, 20.50] so the depressed northern road trench
+  // [15.56..20.44] transitions strictly underneath the [15.52..16.00] & [20.00..20.48] sidewalks
+  // with ZERO sloped grass triangles intruding across [16.00..20.00]!
+  const xColsN = (() => {
+    const raw = [-180, 200, 15.50, 15.56, 20.44, 20.50];
+    for (let i = 1; i < BASE_COLS_N - 1; i++) {
+      const x = mapUtoX(i / (BASE_COLS_N - 1));
+      if ((x > 15.30 && x < 15.75) || (x > 20.25 && x < 20.70)) continue;
+      raw.push(x);
+    }
+    raw.sort((a, b) => a - b);
+    return raw;
+  })();
+  const COLS_N = xColsN.length;
 
   // Level urban & forest ground plane (`0.095..0.118 m`) meeting `0.134 m` district sidewalks without cliffs or floating trunks!
+  // Depressed cleanly below the `4.00 m` northern exit road (`wx in [15.55..20.45]`) so 0 grass/soil triangles poke through asphalt!
   const sampleSoilHeight = (x, z) => {
-    if (z >= -0.26) return 0.064;
-    // Keep gate throat (`15.8..20.2 x -2.8..-0.18`) gently ramped down to meet the playable northern gate sill
-    if (x >= 15.6 && x <= 20.4 && z >= -2.8) {
-      const t = clamp01((-0.26 - z) / 2.54);
-      return 0.018 + 0.096 * t;
+    if (x >= 15.55 && x <= 20.45) {
+      return -0.025;
     }
+    if (z >= -0.26) return 0.064;
     const h1 = Math.sin(x * 0.29 + 0.8) * Math.cos(z * 0.34 - 0.5);
     const h2 = Math.sin((x - z) * 0.62 + 1.7) * 0.5;
     const inCentralWoods = x >= -3.2 && x <= 24.6 && z <= -1.2 && z >= -26.0 ? 1.0 : 0.25;
@@ -1371,9 +1389,8 @@ export function emitStep3NorthernForestAndOuterDistricts3D({ soilMb, cutFullMb, 
   };
 
   const soilPoint = (i, j) => {
-    const u = i / (COLS_N - 1);
     const v = j / (ROWS_N - 1);
-    const x = i === 0 ? -180 : i === COLS_N - 1 ? 200 : mapUtoX(u);
+    const x = xColsN[i];
     const z = j === ROWS_N - 1 ? -170 : -0.26 - Math.pow(v, 1.76) * 124.0;
     const n1 = outUnit(i, j, 216);
     const n2 = outUnit(i * 2 + 7, j * 2 + 3, 523);
@@ -1409,9 +1426,9 @@ export function emitStep3NorthernForestAndOuterDistricts3D({ soilMb, cutFullMb, 
       0.02,
       -18
     );
-    // Dedicated flush foreground forest grass bed (`wx = -14.5 .. 24.85, wz = -6.20 .. -0.24`) guaranteeing 0 grey seams at the northern fence, NW house apron, or northern exit road!
-    emitUpQuad(soilMb, -14.5, -6.20, 16.45, -0.24, 0.112, TACTICAL_LAWN_COL, 0.02, -18);
-    emitUpQuad(soilMb, 19.55, -6.20, 24.85, -0.24, 0.112, TACTICAL_LAWN_COL, 0.02, -18);
+    // Dedicated flush foreground forest grass bed (`wx = -14.5 .. 15.52` & `20.48 .. 24.85`, leaving `15.52..20.48` clear for the 4.00 m northern exit road & curbs!)
+    emitUpQuad(soilMb, -14.5, -6.20, 15.52, -0.24, 0.112, TACTICAL_LAWN_COL, 0.02, -18);
+    emitUpQuad(soilMb, 20.48, -6.20, 24.85, -0.24, 0.112, TACTICAL_LAWN_COL, 0.02, -18);
 
     let prevRow = Array.from({ length: COLS_N }, (_, i) => soilPoint(i, 0));
     for (let j = 1; j < ROWS_N; j++) {
@@ -1861,33 +1878,19 @@ export function emitStep3NorthernForestAndOuterDistricts3D({ soilMb, cutFullMb, 
     });
 
     // 2) District street grid drives whose midpoint falls in this spatial sector
-    const pavement = [0.188, 0.189, 0.185];
-    const asphalt = [0.094, 0.098, 0.104];
+    //    Dark graphite asphalt matching interior wet asphalt + muted dark-grey concrete sidewalks & longitudinal curbs (0 transverse gate dams!)
+    const pavement = [0.134, 0.136, 0.138];
+    const curbTopCol = [0.178, 0.180, 0.182];
+    const curbJointCol = [0.088, 0.090, 0.092];
+    const asphalt = [0.038, 0.042, 0.048];
+    const dashCol = [0.195, 0.198, 0.202];
     for (const [x0, z0, x1, z1] of DISTRICT_DRIVES) {
       if (regionOf((x0 + x1) * 0.5, (z0 + z1) * 0.5) !== reg) continue;
       const cross = z0 === z1;
       const a = cross ? x0 : z0;
       const b = cross ? x1 : z1;
       const axis = cross ? z0 : x0;
-      const nwStart = !cross && NW_WEST_LINKS.includes(x0);
-      const nwEnd = !cross && NW_EAST_LINKS.includes(x0);
-      const atAvenue = z1 === 20.65;
       const atGate = x0 === 18 && !cross;
-      const pocket = cross && z0 === 7.05;
-      const first = nwStart || pocket ? a : a - LANE_HALF;
-      const last = nwEnd || atAvenue || atGate ? b : b + LANE_HALF;
-      const point = (s, t, h) => {
-        if (cross) return [s, h, axis + t];
-        if (nwStart && s === first) s = tangentZ(x0, -3.1);
-        if (nwEnd && s === last) s = tangentZ(x0, 3.1);
-        if (atGate && s > last - 2.4) t += ((s - last + 2.4) / 2.4) * Math.sign(t) * (2.16 - LANE_HALF);
-        return [axis + t, h, s];
-      };
-      const band = (l, r, u, v, h, col, matTag = -25) => {
-        if (r <= l) return;
-        if ((u > v) === cross) [u, v] = [v, u];
-        cutFullMb.addQuad(point(l, u, h), point(l, v, h), point(r, v, h), point(r, u, h), col, 0.05, matTag);
-      };
       const cuts = DISTRICT_DRIVES.filter(([x, z, u, v]) =>
         cross ? x === u && z <= axis && v >= axis : z === v && x <= axis && u >= axis
       )
@@ -1895,8 +1898,83 @@ export function emitStep3NorthernForestAndOuterDistricts3D({ soilMb, cutFullMb, 
         .filter(([t]) => t >= a && t <= b)
         .sort(([t], [s]) => t - s);
 
+      if (atGate) {
+        // The 4.00 m [16.00..20.00] wet-asphalt carriageway is emitted seamlessly in `terrain:cleanStreets`.
+        // Here we emit ONLY longitudinal side sidewalks & curbs ([15.52..16.00] & [20.00..20.48], inside (15.25..20.75))
+        // starting strictly north of the PO-2 gate posts (z <= -0.92), plus a clean dashed centerline (>= 1.65 m setbacks).
+        const N_LANE_HALF = 2.00;
+        const N_WALK_HALF = 2.48;
+        const gateClearZ = -0.92;
+        const emitNorthWalkSeg = (zStart, zEnd, side) => {
+          if (zEnd <= zStart + 0.05) return;
+          const nSub = Math.max(1, Math.ceil((zEnd - zStart) / 1.4));
+          const uIn = side * N_LANE_HALF;
+          const uCurb = side * (N_LANE_HALF + 0.14);
+          const uOut = side * N_WALK_HALF;
+          for (let k = 0; k < nSub; k++) {
+            const za = zStart + ((zEnd - zStart) * k) / nSub;
+            const zb = zStart + ((zEnd - zStart) * (k + 1)) / nSub;
+            const ya = evalNorthExitRoadY(za);
+            const yb = evalNorthExitRoadY(zb);
+            const quad = (u0, u1, hOff, col) => {
+              const xa = axis + Math.min(u0, u1);
+              const xb = axis + Math.max(u0, u1);
+              cutFullMb.addQuad([xa, yb + hOff, zb], [xb, yb + hOff, zb], [xb, ya + hOff, za], [xa, ya + hOff, za], col, 0.06, -14);
+            };
+            quad(uIn, uOut, 0.014, pavement);
+            quad(uIn, uCurb, 0.020, curbTopCol);
+            // Vertical longitudinal curb riser facing the carriageway (ZERO transverse faces!)
+            const cx = axis + uIn;
+            if (side < 0) {
+              cutFullMb.addQuad([cx, ya - 0.004, za], [cx, yb - 0.004, zb], [cx, yb + 0.020, zb], [cx, ya + 0.020, za], curbTopCol, 0.06, -14);
+            } else {
+              cutFullMb.addQuad([cx, yb - 0.004, zb], [cx, ya - 0.004, za], [cx, ya + 0.020, za], [cx, yb + 0.020, zb], curbTopCol, 0.06, -14);
+            }
+          }
+        };
+        for (const side of [-1, 1]) {
+          let segStart = a;
+          for (const [t, min, max] of cuts) {
+            if (side < 0 ? min === axis : max === axis) continue;
+            emitNorthWalkSeg(segStart, Math.min(gateClearZ, t - LANE_HALF), side);
+            segStart = t + LANE_HALF;
+          }
+          emitNorthWalkSeg(segStart, gateClearZ, side);
+        }
+        // Clean muted-white dashed centerline along wx = 18.00 (continuing seamlessly from megatexture [-2.65..-1.43] at 0.14 m width, 1.22 m dash, 2.44 m pitch)
+        for (let zTop = -3.87; zTop - 1.22 >= a + 2.0; zTop -= 2.44) {
+          const zBot = zTop - 1.22;
+          const zMid = (zTop + zBot) * 0.5;
+          if (cuts.some(([k]) => Math.abs(k - zMid) < LANE_HALF + 2.10)) continue;
+          const yTop = evalNorthExitRoadY(zTop) + 0.0035;
+          const yMid = evalNorthExitRoadY(zMid) + 0.0035;
+          const yBot = evalNorthExitRoadY(zBot) + 0.0035;
+          cutFullMb.addQuad([17.930, yTop, zTop], [18.070, yTop, zTop], [18.070, yMid, zMid], [17.930, yMid, zMid], dashCol, 0.05, -14);
+          cutFullMb.addQuad([17.930, yMid, zMid], [18.070, yMid, zMid], [18.070, yBot, zBot], [17.930, yBot, zBot], dashCol, 0.05, -14);
+        }
+        continue;
+      }
+
+      const nwStart = !cross && NW_WEST_LINKS.includes(x0);
+      const nwEnd = !cross && NW_EAST_LINKS.includes(x0);
+      const atAvenue = z1 === 20.65;
+      const pocket = cross && z0 === 7.05;
+      const first = nwStart || pocket ? a : (cross && x0 === 18 ? 20.00 : a - LANE_HALF);
+      const last = nwEnd || atAvenue ? b : b + LANE_HALF;
+      const point = (s, t, h) => {
+        if (cross) return [s, h, axis + t];
+        if (nwStart && s === first) s = tangentZ(x0, -3.1);
+        if (nwEnd && s === last) s = tangentZ(x0, 3.1);
+        return [axis + t, h, s];
+      };
+      const band = (l, r, u, v, h, col, matTag = -25) => {
+        if (r <= l) return;
+        if ((u > v) === cross) [u, v] = [v, u];
+        cutFullMb.addQuad(point(l, u, h), point(l, v, h), point(r, v, h), point(r, u, h), col, 0.05, matTag);
+      };
+
       const y = cross ? 0.126 : 0.124;
-      const approach = atAvenue || atGate ? 2.4 : nwEnd ? 1.2 : 0;
+      const approach = atAvenue ? 2.4 : nwEnd ? 1.2 : 0;
       const lo = first + (nwStart ? 1.2 : 0);
       const hi = last - approach;
       const ramp = (from, to, h0, h1) => {
@@ -1912,29 +1990,21 @@ export function emitStep3NorthernForestAndOuterDistricts3D({ soilMb, cutFullMb, 
         const walk = (end) => {
           if (end <= start) return;
           if (pocket && side < 0) return;
-          band(start, end, side * LANE_HALF, side * WALK_HALF, 0.134, pavement, -25);
-          band(start, end, side * LANE_HALF, side * (LANE_HALF + 0.14), 0.140, [0.275, 0.278, 0.272], -25);
+          band(start, end, side * LANE_HALF, side * WALK_HALF, 0.134, pavement, -14);
+          band(start, end, side * LANE_HALF, side * (LANE_HALF + 0.14), 0.140, curbTopCol, -14);
           for (let t = Math.ceil(start); t < end - 0.02; t += 1.5) {
-            band(t, t + 0.02, side * LANE_HALF, side * (LANE_HALF + 0.14), 0.142, [0.135, 0.138, 0.135], -25);
+            band(t, t + 0.02, side * LANE_HALF, side * (LANE_HALF + 0.14), 0.1415, curbJointCol, -14);
           }
         };
         for (const [t, min, max] of cuts) {
           if (side < 0 ? min === axis : max === axis) continue;
-          walk(t - LANE_HALF);
-          start = t + LANE_HALF;
-        }
-        if (atGate) {
-          walk(hi);
-          start = hi;
+          const cutHalf = (!cross || t !== 18) ? LANE_HALF : 2.00;
+          walk(t - cutHalf);
+          start = Math.max(start, t + cutHalf);
         }
         walk(last);
       }
-      if (b - a > 14) {
-        for (let t = a + 2; t < b - 1.5; t += 3.10) {
-          if (t + 1.2 > hi || cuts.some(([k]) => Math.abs(k - t - 0.6) < 1.95)) continue;
-          band(t, t + 1.2, -0.045, 0.045, y + 0.003, [0.255, 0.252, 0.236], -25);
-        }
-      }
+      // Narrow 2.24 m single-lane service drives stay clean dark asphalt (zero cramped dirty-yellow broken dashes!)
     }
 
     // 3) Courtyard tree belts in this spatial sector

@@ -264,11 +264,10 @@ export function geometry([uid,x,y,yaw]) {
       if(white && Math.abs(data[j+10]-.96)>1e-5)throw Error('Faded frame');
     }
     if(white ? vertices.length!==72 : Math.abs(area-(2-2*.065)**2)>1e-4)throw Error('Incomplete cell '+[gx,y,white,vertices.length,area]);
-    const field=R._terrainField;
-    let top=-Infinity;
-    for(let iz=y*12+2;iz<=y*12+10;iz++) for(let ix=gx*12+2;ix<=gx*12+10;ix++)
-      top=Math.max(top,field.data[iz*field.w+ix]);
-    const expected=field.blocked[y*S.width+gx] || S.grid[y][gx].buildingId!=null || R.getBuildingCutRec(gx,y) ? .342 : top+.024;
+    // Step 4 grounds outdoor plates on the central boot contact plane.
+    // A crater rim elsewhere in the tile no longer raises the entire plate.
+    const floor=R.sampleWalkableBootFloorY(S,2*gx+1,2*y+1,gx,y);
+    const expected=floor+(S.grid[y][gx].buildingId!=null || R.getBuildingCutRec(gx,y) ? .022 : .016);
     for(const v of vertices) planeError=Math.max(planeError,Math.abs(v[1]-vertices[0][1]),Math.abs(v[1]-expected));
     if(planeError>=1e-5)throw Error('Non-planar overlay '+planeError);
     for(const axis of [0,2])for(const side of [.065,1.935]){

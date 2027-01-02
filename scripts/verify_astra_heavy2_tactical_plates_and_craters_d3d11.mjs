@@ -23,7 +23,7 @@ function inspectPads(live=false) {
     gl.getBufferSubData(gl.ARRAY_BUFFER,0,data);
   }
   const allies=S.units.filter(u=>u.team==='player' && u.alive && u.embarkedInId==null && u.typeId!=='hq_bunker');
-  const found=new Set();
+  const fills=[];
   let activeCellFillAlpha=0, plateY=null, bottom=-Infinity, whites=0, blue=0, targets=0, inactive=0, activePlates=0;
   if (data && buf && data.length===buf.count*11) for(let i=0;i<data.length;i+=66) {
     const a=data[i+10];
@@ -34,21 +34,32 @@ function inspectPads(live=false) {
         if(!live) bottom=Math.max(bottom,innerHeight*(1-project(data[j],data[j+1],data[j+2])[1]/gl.drawingBufferHeight));
       }
     }
+    // Steps 1, 4 and 5 clip the active pad in rooms and split it at height
+    // changes. Validate each submitted segment against the actor's footprint.
+    if (Math.abs(a-.175)<1e-5) {
+      const x0=data[i], z0=data[i+2], x1=data[i+22], z1=data[i+24], y=data[i+1];
+      if(data[i+8]>data[i+7]) blue++;
+      if(!frame || !allies.some(u=>u.uid===frame.uid) ||
+          x0<frame.plateX-frame.halfW-.001 || x1>frame.plateX+frame.halfW+.001 ||
+          z0<frame.plateZ-frame.halfD-.001 || z1>frame.plateZ+frame.halfD+.001 ||
+          x1<=x0 || z1<=z0 || ![frame.segA,frame.segB].some(s=>s && Math.abs(s.plateY-y)<.001)) {
+        inactive++;
+      } else {
+        fills.push({x0,x1,z0,z1,y});
+        activeCellFillAlpha=a;
+        plateY=y;
+      }
+      continue;
+    }
     if(Math.abs(data[i+22]-data[i]-1.87)>1e-5 || Math.abs(data[i+24]-data[i+2]-1.87)>1e-5) continue;
     if (Math.abs(a-.14)<1e-5) { targets++; continue; }
     if (a>=.05 && a<=.13) { inactive++; continue; }
-    if (!(a>=.15 && a<=.19)) continue;
-    if(data[i+8]>data[i+7]) blue++;
-    const x=data[i]+.935, z=data[i+2]+.935;
-    const u=allies.find(u=>{
-      if(found.has(u.uid)) return false;
-      const march=R._unitMarches.get(u.uid);
-      return Math.abs((march?.curWx ?? 2*u.x+1)-x)<1e-4 && Math.abs((march?.curWz ?? 2*u.y+1)-z)<1e-4;
-    });
-    if(!u) { inactive++; continue; }
-    found.add(u.uid);
-    if(u.uid===frame?.uid) { activePlates++; activeCellFillAlpha=a; plateY=data[i+1]; }
-    else inactive++;
+    if (a>=.15 && a<=.19) inactive++;
+  }
+  if (fills.length>0 && fills.length===frame.segmentsCount && fills.length<=2) {
+    const [a,b]=fills;
+    if (b && !(a.x1<=b.x0 || b.x1<=a.x0 || a.z1<=b.z0 || b.z1<=a.z0)) inactive++;
+    else activePlates++;
   }
   let coreValidMoveTilesCount=0;
   if (!live && window.UM && !R._suspendOrders && S.activeTeam==='player' && !L.uiState.aiRunning) {
@@ -65,7 +76,8 @@ function inspectPads(live=false) {
     renderedReachablePlatesCount:R._lastSmokedMoveTilesRendered||0,
     coreValidMoveTilesCount,
     uid:frame?.uid,
-    alliedBasePlatesRenderedCount:found.size,aliveAlliedGroundUnitsCount:allies.length,
+    expectedWhiteQuads:frame?.splitOrClipped ? frame.expectedWhiteQuads : 12,
+    alliedBasePlatesRenderedCount:activePlates+inactive,aliveAlliedGroundUnitsCount:allies.length,
     hudGapPx:live ? undefined : document.querySelector('#hud6a-weapons').getBoundingClientRect().top-bottom};
 }
 
@@ -133,7 +145,7 @@ async function liveBattle() {
     const isPlayerTurn=S.activeTeam==='player' && !L.uiState.aiRunning && !S.over;
     if(isPlayerTurn) {
       stats.playerFrames++;
-      if(!ground || p.activeSelectedPlatesCount!==1 || p.whiteQuads!==12 || p.activeCellFillAlpha<.16 || p.activeCellFillAlpha>.19) {
+      if(!ground || p.activeSelectedPlatesCount!==1 || !p.whiteQuads || p.whiteQuads!==p.expectedWhiteQuads || p.activeCellFillAlpha<.16 || p.activeCellFillAlpha>.19) {
         stats.missingActive++;
         stats.firstMissing ??= {frame:stats.frames,ground,p,actor:R._lastActiveUnitWhiteFrame,
           moving:[...R._unitMarches].map(([id,m])=>[id,m.curWx,m.curWz])};

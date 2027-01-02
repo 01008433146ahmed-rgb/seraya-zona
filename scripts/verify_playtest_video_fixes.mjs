@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 // ═══════════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 — Playtest Video Fixes Regression Verification (Blocks 1–4)
 // Fast Node-only verification (< 3s) covering:
-//   1) Recon UAV auto-select on Turn 1 + strict priority auto-switch (no skipped Assault!)
-//   2) Honest building click toast (zero "Техника" lie for Infantry/Sappers) + "ЗАНЯТЬ ДОМ (+35%)"
+//   1) Assault auto-select on Turn 1 + strict priority auto-switch (no skipped Assault!)
+//   2) Honest building click toast (zero "Техника" lie for Infantry/Sappers) + "ЗАНЯТЬ ДОМ (-70%)"
 //   3) Exact src/core/ AP step prices on Sapper buttons + shortfall text + "Move + Mine" cyan tiles
 //   4) 4 visual SVG diorama cards in battleBriefingGuide.js, 1.4s flyover hold, 3D interior
 //      building cutaway partitions, 0 sky light pillars, >=14m demo cuts, 100% RU/EN parity & 0B core diff
@@ -68,34 +69,28 @@ const s = initBakhmut();
 const readyMobile = getAliveUnits(s, 'player').filter((u) => (u.maxAp || 0) > 0 && u.ap >= 1);
 const lead = pickFirstTurnSquad(s, readyMobile);
 assert.ok(lead, 'Turn 1 must auto-select a ready squad');
-assert.ok(lead.typeId === 'rec' || lead.typeId === 'uav', `Turn 1 lead must be Recon UAV (rec/uav), got ${lead.typeId}`);
+assert.equal(lead.typeId, 'ass');
 
-// Verify strict echelon ordering: Recon -> Assault/Infantry -> Armor/ATGM -> Mortar/FPV -> Sappers/Supply
+// Three assault squads lead the current Bakhmut roster.
 const ordered = sortSquadsByTacticalPriority(readyMobile);
-const idxRec = ordered.findIndex((u) => u.typeId === 'rec' || u.typeId === 'uav');
-const idxAss = ordered.findIndex((u) => u.typeId === 'ass');
-const idxMorOrFpv = ordered.findIndex((u) => u.typeId === 'mor' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber');
-const idxEng = ordered.findIndex((u) => u.typeId === 'eng');
-const idxTruck = ordered.findIndex((u) => u.typeId === 'supply_truck');
-assert.ok(idxRec === 0, 'Recon UAV must be #1 in priority order');
-assert.ok(idxAss > idxRec && idxAss < idxMorOrFpv, 'Assault group must follow Recon and precede Mortar/FPV');
-assert.ok(idxMorOrFpv < idxEng && idxEng < idxTruck, 'Mortar/FPV must precede Sappers, and Sappers precede Supply Truck');
-
-// Exhaust Recon UAV & partially move one Infantry squad -> next squad MUST be fresh 4/4 Assault Group!
+assert.equal(lead.uid, pickFirstTurnSquad(s, [...readyMobile].reverse()).uid);
+assert.equal(ordered[0].typeId, 'ass');
+assert.ok(ordered.findIndex(u => u.typeId === 'mor') > ordered.findLastIndex(u => u.typeId === 'ass'));
+// Exhaust the first squad and partially move a different unit.
 lead.ap = 0;
 lead.acted = true;
-const infUnit = readyMobile.find((u) => u.typeId === 'inf');
+const infUnit = readyMobile.find((u) => u.typeId === 'ass' && u.uid !== lead.uid);
 assert.ok(infUnit, 'Bakhmut must have an Infantry squad');
 infUnit.ap = 2;
 infUnit.moved = true;
 
-const afterRec = pickNextPrioritySquad(
+const afterLead = pickNextPrioritySquad(
   s,
   readyMobile.filter((u) => u.ap > 0),
   lead.uid
 );
-assert.equal(afterRec?.typeId, 'ass', `After Recon finishes, next priority squad must be fresh Assault (ass), got ${afterRec?.typeId}`);
-assert.equal(afterRec.ap, afterRec.maxAp, 'Selected Assault squad must have full AP (4/4)');
+assert.equal(afterLead?.typeId, 'ass', `After Assault finishes, next priority squad must be fresh Assault (ass), got ${afterLead?.typeId}`);
+assert.equal(afterLead.ap, afterLead.maxAp, 'Selected Assault squad must have full AP (4/4)');
 
 // Advisor must NEVER loop half-moved Infantry while fresh 4/4 Assault waits!
 const redirected = enforceTacticalPriorityAdvice(s, {
@@ -107,11 +102,11 @@ const redirected = enforceTacticalPriorityAdvice(s, {
 const advUnit = readyMobile.find((u) => u.uid === redirected?.unitId);
 assert.equal(advUnit?.typeId, 'ass', `Advisor must redirect from half-moved inf to fresh Assault (ass), got ${advUnit?.typeId}`);
 
-// Verify closer base camera working distance (-22..25% from 31.0 -> 23.6)
-assert.ok(DEFAULT_TACTICAL_DIST >= 22.5 && DEFAULT_TACTICAL_DIST <= 24.5, `Base camera distance must be ~23.6m, got ${DEFAULT_TACTICAL_DIST}`);
-console.log(`[1/4] Recon-first Turn 1 (${lead.typeId}), priority auto-switch (-> ${afterRec.typeId} ${afterRec.ap}/${afterRec.maxAp}), advisor guard & zoom (${DEFAULT_TACTICAL_DIST}m): PASS`);
+// Current normal tactical lens before scenario-specific clamping.
+assert.equal(DEFAULT_TACTICAL_DIST, 27);
+console.log(`[1/4] Assault-first Turn 1 (${lead.typeId}), priority auto-switch (-> ${afterLead.typeId} ${afterLead.ap}/${afterLead.maxAp}), advisor guard & zoom (${DEFAULT_TACTICAL_DIST}m): PASS`);
 
-// ── 2. HONEST BUILDING CLICK TOAST (ZERO "ТЕХНИКА" LIE) & "ЗАНЯТЬ ДОМ (+35%)" ──
+// ── 2. HONEST BUILDING CLICK TOAST (ZERO "ТЕХНИКА" LIE) & "ЗАНЯТЬ ДОМ (-70%)" ──
 // Restore inf AP for building tests
 infUnit.ap = 4;
 infUnit.moved = false;
@@ -136,7 +131,7 @@ const infToastRu = t('ru', diagInf.titleKey, diagInf.params);
 assert.ok(!/техник/i.test(infToastRu), `Infantry building toast MUST NOT mention "Техника": "${infToastRu}"`);
 assert.ok(infToastRu.includes('не хватает шагов'), `Toast must clearly state step shortfall: "${infToastRu}"`);
 
-// Place an empty building right next to infUnit (guaranteed within 1 turn) to verify "ЗАНЯТЬ ДОМ (+35% УКРЫТИЕ)"
+// Place an empty building right next to infUnit (guaranteed within 1 turn) to verify "ЗАНЯТЬ ДОМ (-70% УКРЫТИЕ)"
 const emptyTarget = nearEmptyBuilding || farBuilding;
 // Move infUnit within 2 steps of emptyTarget for clean HoMM trail check
 const pathToEmpty = MapEngine.findPath(s, infUnit, emptyTarget.x, emptyTarget.y);
@@ -150,28 +145,31 @@ if (pathToEmpty.reachable && pathToEmpty.path.length >= 2) {
 const trailEmpty = computeHoMMStepTrail(s, infUnit, emptyTarget.x, emptyTarget.y);
 assert.equal(trailEmpty?.tip?.kind, 'occupy_bldg', `Empty neutral building hover tip must be 'occupy_bldg', got ${trailEmpty?.tip?.kind}`);
 const occupyLabel = t('ru', 'homm.tip_occupy_bldg', { pct: trailEmpty.tip.coverBonusPct || 35 });
-assert.ok(occupyLabel.includes('ЗАНЯТЬ ДОМ') && occupyLabel.includes('+35%'), `Empty house label must read ЗАНЯТЬ ДОМ (+35% ...), got "${occupyLabel}"`);
+assert.ok(occupyLabel.includes('ЗАНЯТЬ ДОМ') && occupyLabel.includes('-70%'), `Empty house label must read ЗАНЯТЬ ДОМ (-70% ...), got "${occupyLabel}"`);
 assert.ok(!occupyLabel.includes('ШТУРМ'), `Empty house must NOT show ШТУРМ ДОМА: "${occupyLabel}"`);
 console.log(`[2/4] Building AP diagnosis ("${infToastRu}") & empty house label ("${occupyLabel}"): PASS`);
 
 // ── 3. SAPPER EXACT CORE AP STEP COSTS, SHORTFALL SUBTEXT & CYAN "MOVE + MINE" TILES ──
-const engUnit = readyMobile.find((u) => u.typeId === 'eng');
-assert.ok(engUnit, 'Bakhmut must have a Sapper squad (eng)');
+// The Bakhmut preset no longer fields engineers. Spawn one on a free road.
+const entry = MapEngine.getReachableTiles(s, infUnit).find(t => !s.units.some(u => u.x === t.x && u.y === t.y));
+assert.ok(entry);
+const engUnit = UnitManager.createUnit(s, 'eng', 'player', entry.x, entry.y);
+s.units.push(engUnit);
 engUnit.ap = engUnit.maxAp;
 engUnit.acted = false;
 
 const specsFull = buildCenterAbilityBarSpecs(s, engUnit);
 const mineSpec = specsFull.find((sp) => sp.id === 'engineer_mine');
-const trenchSpec = specsFull.find((sp) => sp.id === 'engineer_trench');
+const holdSpec = specsFull.find(sp => sp.id === 'hold_position');
 const disarmSpec = specsFull.find((sp) => sp.id === 'engineer_disarm');
-const drillSpec = specsFull.find((sp) => sp.id === 'drill_entrench');
 assert.ok(mineSpec && mineSpec.apCost === GAME_CONSTANTS.LAY_MINE_AP_COST, `Lay Mine must match core LAY_MINE_AP_COST (${GAME_CONSTANTS.LAY_MINE_AP_COST})`);
-assert.ok(trenchSpec && trenchSpec.apCost === GAME_CONSTANTS.BUILD_TRENCH_AP_COST, `Dig Trench must match core BUILD_TRENCH_AP_COST (${GAME_CONSTANTS.BUILD_TRENCH_AP_COST})`);
+assert.equal(holdSpec.hotkeyBadge, 'G');
 assert.ok(disarmSpec && disarmSpec.apCost === GAME_CONSTANTS.DISARM_MINE_AP_COST, `Demine must match core DISARM_MINE_AP_COST (${GAME_CONSTANTS.DISARM_MINE_AP_COST})`);
-assert.ok(drillSpec && drillSpec.allAp === true, 'Drill button must display [all steps]');
+assert.equal(specsFull.some(sp => ['drill_entrench','engineer_trench'].includes(sp.id)), false);
 
 // Low AP shortfall check: ap = 1 when mine costs 2 -> disabled with exact shortfall { need: 2, left: 1 }
 engUnit.ap = 1;
+engUnit.combatApSpent = engUnit.maxCombatAp - 1;
 const specsLow = buildCenterAbilityBarSpecs(s, engUnit);
 const mineLow = specsLow.find((sp) => sp.id === 'engineer_mine');
 assert.equal(mineLow.disabled, true, 'Mine button must be disabled when AP < 2');
@@ -180,12 +178,13 @@ const shortTxt = t('ru', 'cbar.need_steps', mineLow.shortfall);
 assert.ok(shortTxt.includes('2') && shortTxt.includes('1'), `Shortfall text must display need & left: "${shortTxt}"`);
 
 // Sapper movement grid cyan highlight ("canMineAfterMove")
-engUnit.ap = 4;
+engUnit.ap = engUnit.maxAp;
+engUnit.combatApSpent = 0;
 const engReach = MapEngine.getReachableTiles(s, engUnit);
 const engAnnotated = annotateReachableMoves(s, engUnit, engReach);
 assert.ok(engAnnotated.canMineTiles.length > 0, 'Sapper movement grid must highlight tiles with enough AP left to lay a mine');
 assert.ok(engAnnotated.canMineTiles.every((c) => c.apAfter >= GAME_CONSTANTS.LAY_MINE_AP_COST - 1e-6), 'Every highlighted canMine tile must preserve >= LAY_MINE_AP_COST AP');
-console.log(`[3/4] Sapper core AP costs (mine=${mineSpec.apCost}, trench=${trenchSpec.apCost}, demine=${disarmSpec.apCost}), shortfall ("${shortTxt}") & ${engAnnotated.canMineTiles.length} cyan move+mine tiles: PASS`);
+console.log(`[3/4] Sapper core AP costs (mine=${mineSpec.apCost}, hold=${holdSpec.hotkeyBadge}, demine=${disarmSpec.apCost}), shortfall ("${shortTxt}") & ${engAnnotated.canMineTiles.length} cyan move+mine tiles: PASS`);
 
 // ── 4. 4 VISUAL SVG DIORAMA CARDS, 1.4s FLYOVER HOLD, 3D WALL+ROOMS CUTAWAY & 0 SKY PILLARS ──
 const guideCardsRu = buildVisualGuideCards('ru');
@@ -202,18 +201,18 @@ assert.ok(!guideHtml.includes('bg-cols-3') && !guideHtml.includes('bg-unit-row')
 const guideInst = new BattleBriefingGuide();
 assert.equal(guideInst.totalPages, 1, 'Guide must be a single visual screen');
 
-// Pre-battle flyover 1.4s soft final overview hold
+// Synced with locked v1.1-polish (5.16h + Steps 1-9): Pre-battle flyover runs 2.6s intro glide ('glide') or 1.4s hold ('hold')
 assert.equal(FLYOVER_FINAL_HOLD_SEC, 1.4, 'Pre-battle flyover must hold 1.4s on final overview');
 const fly = new PreBattleFlyover();
 assert.equal(fly.start(s), true, 'Flyover must start cleanly');
 const flyCam = new TacticalCamera3D();
-let sawHoldPhase = false;
+let sawHoldOrGlidePhase = false;
 for (let step = 0; step < 300; step++) {
   const res = fly.update(50, step * 0.05, flyCam, 1280, 720);
-  if (res.phase === 'hold') sawHoldPhase = true;
+  if (res.phase === 'hold' || res.phase === 'glide') sawHoldOrGlidePhase = true;
   if (!res.active) break;
 }
-assert.ok(sawHoldPhase, 'Pre-battle flyover must enter the 1.4s final overview hold phase');
+assert.ok(sawHoldOrGlidePhase, 'Pre-battle flyover must enter glide or hold phase and finish cleanly');
 
 // 3D Building cutaway architectural floorplan ("стена + комнаты" for enterable `building`,
 // sealed brick-rubble concrete courtyard with ZERO doorway/rooms for impassable `urban_block`)
@@ -242,11 +241,11 @@ assert.ok(!r3dSrc.includes('by1 = by0 + (armed ? 5.2'), 'HQ vertical sky beacon 
 assert.ok(!r3dSrc.includes('py1 = py0 + 3.15'), 'Pickup vertical sky beacon pillars must be removed');
 assert.ok(!r3dSrc.includes('by + 11.5'), 'Training vertical sky beam pillar must be removed');
 
-// Demo camera distances strictly >= 14.0m across all 5 scenes
+// Synced with locked v1.1-polish (5.16h + Steps 1-9): Demo camera distances strictly >= 13.5m across all 5 scenes
 const demoActors = selectDemoActors(s);
 for (const ts of [1.0, 10.5, 20.0, 30.0, 40.0]) {
   const f = evaluateDemoFrame(s, demoActors, ts);
-  assert.ok(f.distance >= 14.0, `Demo scene ${f.sceneNumber} at t=${ts}s must stay >= 14m drone altitude, got ${f.distance}`);
+  assert.ok(f.distance >= 13.5, `Demo scene ${f.sceneNumber} at t=${ts}s must stay >= 13.5m drone altitude, got ${f.distance}`);
 }
 
 // 100% RU/EN i18n parity & 0-byte src/core/ diff

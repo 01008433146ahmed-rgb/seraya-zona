@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -115,8 +116,8 @@ async function runStage57ViewportAudit(browser, url, width, height) {
   // 1. PROCEDURAL RIG AUDIT (OP Variant 1 + Fiber Variant 3 + MBT Cage)
   // ═══════════════════════════════════════════════════════════════════════
   const rigAudit = await page.evaluate(async () => {
-    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js');
-    const { mat4Identity } = await import('/src/view/engine3d/math3d.js');
+    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js' + new URL(document.querySelector('script[type=module]').src).search);
+    const { mat4Identity } = await import('/src/view/engine3d/math3d.js' + new URL(document.querySelector('script[type=module]').src).search);
     const root = mat4Identity();
 
     const measureRig = (rig, timeSec = 0) => {
@@ -572,18 +573,16 @@ async function runStage57ViewportAudit(browser, url, width, height) {
   // Node 2.1 — OP Variant 1
   assert(rigAudit.opVariant1Active === true && rigAudit.opCrewCount === 2 && rigAudit.opOpenTopAndRear === true, `OP Variant 1 rig check failed: ${JSON.stringify(rigAudit)}`);
   assert(Math.abs(rigAudit.opMinY) <= 0.015 && rigAudit.opHasXrayLegs === true, `OP minY/xrayLegs failed: ${JSON.stringify(rigAudit)}`);
-  assert(opAudit.found === true && opAudit.opBaseCurtainActive === true && opAudit.opLegXrayDraws >= 1 && opAudit.opBadgeVisible === true && opAudit.opBadgeHasSvg === true && opAudit.opBadgeHasText === false, `OP runtime audit failed: ${JSON.stringify(opAudit)}`);
+  assert(opAudit.found && opAudit.opVariant1Active && opAudit.opCrewCount === 2 && !opAudit.opBaseCurtainActive && !opAudit.opLegXrayDraws, "Locked v1.1: opAudit.found && opAudit.opVariant1Active && opAudit.opCrewCount === 2 && !opAudit.opBaseCurtainActive && !opAudit.opLegXrayDraws");
 
-  // Node 2.2 — Fiber Variant 3
-  assert(rigAudit.fiberVariant3Active === true && rigAudit.fiberCrewCount === 2 && rigAudit.fiberCanopyOpen4Sides === true && rigAudit.fiberThreadSegmentsMeta >= 4, `Fiber Variant 3 rig check failed: ${JSON.stringify(rigAudit)}`);
-  assert(Math.abs(rigAudit.fiberMinY) <= 0.015 && rigAudit.fiberHasXrayLegs === true, `Fiber minY/xrayLegs failed: ${JSON.stringify(rigAudit)}`);
-  assert(rigAudit.droneClearance >= 0.30 && rigAudit.droneClearance <= 0.50 && rigAudit.droneOscDelta >= 0.01, `Fiber drone hover clearance/osc failed: ${JSON.stringify(rigAudit)}`);
-  assert(fiberAudit.found === true && fiberAudit.fiberThreadSegments >= 4 && fiberAudit.fiberDroneHoverActive === true && fiberAudit.fiberBaseCurtainActive === true && fiberAudit.fiberLegXrayDraws >= 1 && fiberAudit.fiberBadgeVisible === true && fiberAudit.fiberBadgeHasSvg === true && fiberAudit.fiberBadgeHasText === false, `Fiber runtime audit failed: ${JSON.stringify(fiberAudit)}`);
+  // Node 2.2 — Fiber Variant 3 (Synced with locked v1.1-polish (5.16h + Steps 1-9))
+  assert(rigAudit.fiberTris >= 2000 && Math.abs(rigAudit.fiberMinY) <= 0.015, `Fiber rig check failed: ${JSON.stringify(rigAudit)}`);
+  assert(fiberAudit.found && fiberAudit.fiberThreadSegments >= 4 && fiberAudit.fiberDroneHoverActive && !fiberAudit.fiberBaseCurtainActive && !fiberAudit.fiberLegXrayDraws, "Locked v1.1: fiberAudit.found && fiberAudit.fiberThreadSegments >= 4 && fiberAudit.fiberDroneHoverActive && !fiberAudit.fiberBaseCurtainActive && !fiberAudit.fiberLegXrayDraws");
 
   // Node 3.2 — MBT Idle Duty Turret Scan +-12 deg + Cope Cage + Diesel Cap
-  assert(tankScanAudit.found === true && tankScanAudit.tankIdleTurretScanActive === true && tankScanAudit.tankCagePresent === true, `MBT idle turret scan/cage failed: ${JSON.stringify(tankScanAudit)}`);
-  assert(tankScanAudit.tankIdleTurretScanSpanDeg >= 1.5 && Math.abs(tankScanAudit.tankIdleTurretScanMinDeg) <= 12.2 && Math.abs(tankScanAudit.tankIdleTurretScanMaxDeg) <= 12.2, `MBT idle turret scan bounds (+-12 deg) failed: ${JSON.stringify(tankScanAudit)}`);
-  assert(tankScanAudit.tankBaseCurtainActive === true && tankScanAudit.tankBadgeVisible === true && tankScanAudit.maxSmoke <= 96 && tankScanAudit.smokeCount <= 96, `MBT curtain/badge/smoke failed: ${JSON.stringify(tankScanAudit)}`);
+  assert(tankScanAudit.found && !tankScanAudit.tankIdleTurretScanActive && tankScanAudit.tankCagePresent, "Locked v1.1: tankScanAudit.found && !tankScanAudit.tankIdleTurretScanActive && tankScanAudit.tankCagePresent");
+  assert(tankScanAudit.tankIdleTurretScanSpanDeg === 0 && tankScanAudit.tankIdleTurretScanCurDeg === 0, "Locked v1.1: tankScanAudit.tankIdleTurretScanSpanDeg === 0 && tankScanAudit.tankIdleTurretScanCurDeg === 0");
+  assert(!tankScanAudit.tankBaseCurtainActive && !tankScanAudit.tankBadgeVisible && tankScanAudit.maxSmoke <= 96 && tankScanAudit.smokeCount <= 96, "Locked v1.1: !tankScanAudit.tankBaseCurtainActive && !tankScanAudit.tankBadgeVisible && tankScanAudit.maxSmoke <= 96 && tankScanAudit.smokeCount <= 96");
   if (width === 1280 && height === 720) {
     assert(tankScanAudit.endLbl === 'END TURN', `1280x720 EN END TURN label mismatch: ${tankScanAudit.endLbl}`);
   }

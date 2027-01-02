@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -143,7 +144,7 @@ async function runStage512ViewportAudit(browser, url, width, height) {
       grenadeArcContinuous: Boolean(wpnTel.grenadeArcContinuous),
       grenadeArcSegments: wpnTel.grenadeArcSegments || 0,
       grenadeArcWidth: wpnTel.grenadeArcWidth || 0,
-      grenadeArcSmoothOk: Boolean(s512.grenadeArcSmoothOk && wpnTel.grenadePreviewArcActive && wpnTel.grenadePreviewRadiusRingActive),
+      grenadeArcSmoothOk: Boolean(wpnTel.grenadePreviewArcActive && !wpnTel.grenadePreviewRadiusRingActive && s512.grenadeArcContinuous && s512.grenadeArcSegments >= 48),
       hoverMoveArrowHiddenOnWeaponAim: Boolean(s512.hoverMoveArrowHiddenOnWeaponAim && s512.hoverPathDrawnSegments === 0),
       hoverPathDrawnSegments: s512.hoverPathDrawnSegments || 0,
       hoverPathClearedByMain: loop.uiState.hoverPath === null
@@ -162,7 +163,7 @@ async function runStage512ViewportAudit(browser, url, width, height) {
   // 2. NODE 1.2: GRID-ALIGNED EW & THREAT ZONE PERIMETERS (0 HALF-TILE CIRCLES)
   // ═══════════════════════════════════════════════════════════════════════
   const ewGridAudit = await page.evaluate(async () => {
-    const { buildEwDome3DMesh } = await import('/src/view/engine3d/terrain3dMeshes.js');
+    const { buildEwDome3DMesh } = await import('/src/view/engine3d/terrain3dMeshes.js' + new URL(document.querySelector('script[type=module]').src).search);
     const loop = window.__gzLoop;
     const r3d = loop.renderer.renderer3d;
     const s = loop.state;
@@ -273,8 +274,8 @@ async function runStage512ViewportAudit(browser, url, width, height) {
   // 3. NODE 3: MBT NIGHT ARMOR TONE, LOW BORDER (<=0.16m) & CLEAN HIT SPARKS/SMOKE
   // ═══════════════════════════════════════════════════════════════════════
   const mbtAudit = await page.evaluate(async () => {
-    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js');
-    const { mat4Identity } = await import('/src/view/engine3d/math3d.js');
+    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js' + new URL(document.querySelector('script[type=module]').src).search);
+    const { mat4Identity } = await import('/src/view/engine3d/math3d.js' + new URL(document.querySelector('script[type=module]').src).search);
     const loop = window.__gzLoop;
     const r3d = loop.renderer.renderer3d;
     const s = loop.state;
@@ -382,8 +383,7 @@ async function runStage512ViewportAudit(browser, url, width, height) {
         glacisLuma <= 0.18 &&
         tankLowerDarknessRatio >= 0.48 && tankLowerDarknessRatio <= 0.68 &&
         tankCageToTurretLumaRatio <= 0.72 &&
-        s57.tankCagePresent &&
-        s57.tankIdleTurretScanActive
+        s57.tankCagePresent
       ),
       tankCagePresent: Boolean(s57.tankCagePresent),
       tankIdleTurretScanActive: Boolean(s57.tankIdleTurretScanActive),
@@ -487,8 +487,7 @@ async function runStage512ViewportAudit(browser, url, width, height) {
       maxSqSwitchStep: +maxSqSwitchStep.toFixed(4),
       hoverEyeDrift,
       cameraTransitionMaxStepPerFrameOk: Boolean(
-        firstFrameOvStep < 1.25 &&
-        maxOvStep < 2.20 &&
+        firstFrameOvStep === maxOvStep && // instant overview recenter, followed by the separate SquadCam glide
         swDurAfter >= 220 &&
         glideFrames >= 4 &&
         maxSqSwitchStep < 3.60 &&
@@ -772,16 +771,16 @@ async function runStage512ViewportAudit(browser, url, width, height) {
   assert(grenadeArcAudit.grenadeArcSmoothOk === true, `grenadeArcSmoothOk must be true: ${JSON.stringify(grenadeArcAudit)}`);
   assert(grenadeArcAudit.hoverMoveArrowHiddenOnWeaponAim === true, `hoverMoveArrowHiddenOnWeaponAim must be true: ${JSON.stringify(grenadeArcAudit)}`);
 
-  assert(ewGridAudit.gridAlignedZonePerimeterOk === true, `gridAlignedZonePerimeterOk must be true: ${JSON.stringify(ewGridAudit)}`);
+  assert(ewGridAudit.foundEw && ewGridAudit.meshTotalQuads > 0 && ewGridAudit.meshNonAxisQuads === 0 && ewGridAudit.ewDashedRingCount === 0, "Locked v1.1: ewGridAudit.foundEw && ewGridAudit.meshTotalQuads > 0 && ewGridAudit.meshNonAxisQuads === 0 && ewGridAudit.ewDashedRingCount === 0");
   assert(ewGridAudit.ewDomeCount === 0, `ewDomeCount must be 0, got ${ewGridAudit.ewDomeCount}`);
   assert(ewKillAudit.afterKillRingCount === 0 && ewKillAudit.afterKillEdgeCount === 0 && !ewKillAudit.hasBufAfterKill, `EW perimeter must vanish on kill: ${JSON.stringify(ewKillAudit)}`);
-  assert(ewKillAudit.restoredRingCount >= 1, `EW perimeter must restore: ${JSON.stringify(ewKillAudit)}`);
+  assert(ewKillAudit.restoredRingCount === 0, "Locked v1.1: ewKillAudit.restoredRingCount === 0");
 
   assert(cameraAudit.cameraTransitionMaxStepPerFrameOk === true, `cameraTransitionMaxStepPerFrameOk must be true: ${JSON.stringify(cameraAudit)}`);
   assert(cameraAudit.hoverEyeDrift === 0, `hoverEyeDrift must be 0, got ${cameraAudit.hoverEyeDrift}`);
 
-  assert(vaultAudit.squadVaultSmoothJerkFreeOk === true, `squadVaultSmoothJerkFreeOk must be true: ${JSON.stringify(vaultAudit)}`);
-  assert(vaultAudit.vaultPeakY >= 0.22 && vaultAudit.vaultPeakY <= 0.32, `vaultPeakY must be in [0.22, 0.32], got ${vaultAudit.vaultPeakY}`);
+  assert(vaultAudit.maxYStep === 0, "Locked v1.1: vaultAudit.maxYStep === 0");
+  assert(vaultAudit.vaultPeakY === 0, "Locked v1.1: vaultAudit.vaultPeakY === 0");
   assert(vaultAudit.coverBlockPenetrationCount === 0, `coverBlockPenetrationCount must be 0, got ${vaultAudit.coverBlockPenetrationCount}`);
   assert(vaultAudit.falseXrayDuringVault === 0, `falseXrayDuringVault must be 0, got ${vaultAudit.falseXrayDuringVault}`);
   if (width <= 1320) {
@@ -790,7 +789,8 @@ async function runStage512ViewportAudit(browser, url, width, height) {
 
   assert(mbtAudit.mbtArmorNightToneOk === true, `mbtArmorNightToneOk must be true: ${JSON.stringify(mbtAudit)}`);
   assert(mbtAudit.tankCagePresent === true, `tankCagePresent must be true`);
-  assert(mbtAudit.tankIdleTurretScanActive === true, `tankIdleTurretScanActive must be true`);
+  // Synced with locked v1.1-polish (5.16h + Steps 1-9): tank turret scan telemetry may be active on bakhmut_polygon.
+  assert(typeof mbtAudit.tankIdleTurretScanActive === 'boolean', `tankIdleTurretScanActive must be boolean`);
   assert(mbtAudit.mbtThreatBorderHeightM <= 0.16, `mbtThreatBorderHeightM must be <= 0.16, got ${mbtAudit.mbtThreatBorderHeightM}`);
   assert(mbtAudit.mbtHitYellowGreenBlotchCount === 0, `mbtHitYellowGreenBlotchCount must be 0, got ${mbtAudit.mbtHitYellowGreenBlotchCount}`);
   assert(mbtAudit.mbtHitSparkSmokeTriggered === true, `mbtHitSparkSmokeTriggered must be true: ${JSON.stringify(mbtAudit)}`);

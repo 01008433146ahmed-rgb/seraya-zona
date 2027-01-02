@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -302,6 +303,8 @@ try {
       // ═══════════════════════════════════════════════════════════════════════
       // 2. DIRECT FIRE (APC/TANK) AT TARGET STANDING ON STREET RIGHT BEHIND 5F BUILDING
       // ═══════════════════════════════════════════════════════════════════════
+      // Observe natural expiry before reusing the same foreground block.
+      await page.waitForFunction(() => !R._combatCut && R.getBuildingCutawayFactor(9, 8) < .02, null, { timeout: 3000 });
       const directSetup = await page.evaluate(async () => {
         clearAllAutoCuts();
         const shooter = S.units.find((u) => u && u.alive && u.team === 'player' && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv'))

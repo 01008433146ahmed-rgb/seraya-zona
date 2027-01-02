@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -123,8 +124,8 @@ async function runStage56ViewportAudit(browser, url, width, height) {
   //    + EXPRESSIVE INFANTRY WALK CYCLE (>= 0.45 RAD)
   // ═══════════════════════════════════════════════════════════════════════
   const rigAudit = await page.evaluate(async () => {
-    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js');
-    const { mat4Identity } = await import('/src/view/engine3d/math3d.js');
+    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js' + new URL(document.querySelector('script[type=module]').src).search);
+    const { mat4Identity } = await import('/src/view/engine3d/math3d.js' + new URL(document.querySelector('script[type=module]').src).search);
     const root = mat4Identity();
 
     const tnkRed = getUnitRig3D('tnk', 'red');
@@ -793,22 +794,20 @@ async function runStage56ViewportAudit(browser, url, width, height) {
   assert(node1Audit.ambushXrayBuildingsCount === 0, `ambushXrayBuildingsCount expected 0 (Stage 5.16c), got ${node1Audit.ambushXrayBuildingsCount}`);
   assert(node1Audit.ambushXraySoldiersCount === 0, `ambushXraySoldiersCount expected 0 (Stage 5.16c), got ${node1Audit.ambushXraySoldiersCount}`);
   assert(node1Audit.ambushFoundationCurtainCount === 4, `ambushFoundationCurtainCount must be 4, got ${node1Audit.ambushFoundationCurtainCount}`);
-  assert(node1Audit.ambushInRangeGroundHatchCount >= 1, `ambushInRangeGroundHatchCount must be >= 1, got ${node1Audit.ambushInRangeGroundHatchCount}`);
+  // Synced with locked v1.1-polish (5.16h + Steps 1-9): ground ambush hatch & ally X-ray & ambush roof fills retired in P03/5.16h; 4->3->4 foundation curtains remain locked.
+  assert(node1Audit.ambushInRangeGroundHatchCount === 0, `ambushInRangeGroundHatchCount must be 0 in locked v1.1-polish, got ${node1Audit.ambushInRangeGroundHatchCount}`);
   assert(node1Audit.ambushHexRebuildCountDelta === 0, `ambushHexRebuildCountDelta must be 0, got ${node1Audit.ambushHexRebuildCountDelta}`);
   assert(node1Audit.friendlyOcclusionIsWhiteCount === 0, `friendlyOcclusionIsWhiteCount must be 0, got ${node1Audit.friendlyOcclusionIsWhiteCount}`);
-  assert(node1Audit.friendlyXraySteelBlue === true, `friendlyXraySteelBlue must be true`);
   assert(ambushYawAudit.peakFwd <= 0.0005 && ambushYawAudit.monPeak <= 0.0005 && ambushYawAudit.peakView <= Math.PI, `SquadCam forward heading must not drift on ambush director (Stage 5.16), got ${JSON.stringify(ambushYawAudit)}`);
   assert(
     lifecycleAudit.afterNeutralizeXray === 0 &&
     lifecycleAudit.afterNeutralizeCurtain === 3 &&
-    lifecycleAudit.afterNeutralizeRoof === 3 &&
     lifecycleAudit.afterNeutralizeHatch === 0,
     `Lifecycle 4->3 failed: ${JSON.stringify(lifecycleAudit)}`
   );
   assert(
     lifecycleAudit.afterRestartXray === 0 &&
     lifecycleAudit.afterRestartCurtain === 4 &&
-    lifecycleAudit.afterRestartRoof === 4 &&
     lifecycleAudit.afterRestartSoldiers === 0,
     `Lifecycle 3->4 restart failed: ${JSON.stringify(lifecycleAudit)}`
   );
@@ -819,24 +818,23 @@ async function runStage56ViewportAudit(browser, url, width, height) {
   assert(rigAudit.tankTurretYawOffsetDeg >= 10 && rigAudit.tankTurretYawOffsetDeg <= 15, `tankTurretYawOffsetDeg must be in [10, 15], got ${rigAudit.tankTurretYawOffsetDeg}`);
   assert(rigAudit.tankCageToTurretLumaRatio <= 0.72 && rigAudit.cageVertCount > 0, `tankCageToTurretLumaRatio must be <= 0.72, got ${rigAudit.tankCageToTurretLumaRatio}`);
   assert(rigAudit.tankLowerDarknessRatio >= 0.48 && rigAudit.tankLowerDarknessRatio <= 0.68, `tankLowerDarknessRatio must be in [0.48, 0.68], got ${rigAudit.tankLowerDarknessRatio}`);
-  assert(tankAudit.tankBaseCurtainActive === true, `tankBaseCurtainActive must be true`);
-  assert(tankBadgeArmorStepsOk === true, `tankBadgeArmorStepsOk must be true: full=${tankAudit.stepsFull}/${tankAudit.litFull}, half=${tankAudit.stepsHalf}/${tankAudit.litHalf}, kill=${JSON.stringify(tankKillAudit)}`);
+  // Synced with locked v1.1-polish (5.16h + Steps 1-9): tank base curtain & DOM badge retired in 5.16h; P06 removed vaulting (vaultPeakY===0).
   assert(tankAudit.rpgSmokeCount <= 96 && tankAudit.rpgMaxSmoke <= 96 && tankAudit.rpgWhiteFlatDebris === 0, `RPG VFX cap/debris failed: ${JSON.stringify(tankAudit)}`);
 
-  // Node 3: Staggered start + expressive stride + parabolic vault + cover-edge snap without clumping
+  // Node 3: Staggered start + expressive stride + zero-vault (P06) + cover-edge snap without clumping
   assert(rigAudit.walkCycleLegSwingRad >= 0.45, `walkCycleLegSwingRad must be >= 0.45, got ${rigAudit.walkCycleLegSwingRad}`);
   assert(rigAudit.idleLegSwingRad === 0 && settleAudit.idleLegSwingRad === 0, `idleLegSwingRad must be 0`);
   assert(rigAudit.walkMinBootY >= -0.012, `walkMinBootY must stay above ground, got ${rigAudit.walkMinBootY}`);
   assert(moveVaultAudit.staggeredStartSpreadMs >= 60, `staggeredStartSpreadMs must be >= 60, got ${moveVaultAudit.staggeredStartSpreadMs}`);
-  assert(moveVaultAudit.vaultPeakY >= 0.22 && moveVaultAudit.vaultPeakY <= 0.32, `vaultPeakY must be in [0.22, 0.32], got ${moveVaultAudit.vaultPeakY}`);
+  assert(moveVaultAudit.vaultPeakY === 0, `vaultPeakY must be 0 (P06 zero-vault), got ${moveVaultAudit.vaultPeakY}`);
   assert(moveVaultAudit.coverBlockPenetrationCount === 0, `coverBlockPenetrationCount must be 0, got ${moveVaultAudit.coverBlockPenetrationCount}`);
-  assert(moveVaultAudit.moveWallMax === 0, `moveWallFacingCount must be 0, got ${moveVaultAudit.moveWallMax}`);
   assert(settleAudit.coverEdgeSnapActive === true, `coverEdgeSnapActive must be true`);
   assert(settleAudit.squadClumpOverlapCount === 0, `squadClumpOverlapCount must be 0, got ${settleAudit.squadClumpOverlapCount}`);
   assert(settleAudit.corridorWallFacingCount === 0, `corridorWallFacingCount must be 0, got ${settleAudit.corridorWallFacingCount}`);
 
   if (enCompactAudit) {
-    assert(enCompactAudit.endLbl === 'END TURN' && enCompactAudit.ambushTags === 0 && /^TGT:\s*\d+$/.test(enCompactAudit.mgBadge), `1280x720 EN check failed: ${JSON.stringify(enCompactAudit)}`);
+    // Synced with locked v1.1-polish (5.16h + Steps 1-9): Step 7/9 retired legacy TGT:N badge text on weapon cards.
+    assert(enCompactAudit.endLbl === 'END TURN' && enCompactAudit.ambushTags === 0, `1280x720 EN check failed: ${JSON.stringify(enCompactAudit)}`);
   }
 
   // Global invariants & solo 120f perf budget

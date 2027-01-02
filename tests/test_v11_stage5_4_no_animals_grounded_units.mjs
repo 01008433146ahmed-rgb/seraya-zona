@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -124,8 +125,8 @@ async function runStage54ViewportAudit(browser, url, width, height) {
   const rigAndAnimalAudit = await page.evaluate(async () => {
     const loop = window.__gzLoop;
     const r3d = loop.renderer.renderer3d;
-    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js');
-    const { mat4Identity, TILE_WORLD_SIZE } = await import('/src/view/engine3d/math3d.js');
+    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js' + new URL(document.querySelector('script[type=module]').src).search);
+    const { mat4Identity, TILE_WORLD_SIZE } = await import('/src/view/engine3d/math3d.js' + new URL(document.querySelector('script[type=module]').src).search);
 
     for (let f = 0; f < 10; f++) await new Promise((r) => requestAnimationFrame(r));
 
@@ -234,7 +235,7 @@ async function runStage54ViewportAudit(browser, url, width, height) {
         if (wy > loaderMaxY) loaderMaxY = wy;
       }
     }
-    const mortarCrewCrouching = Boolean(morRed.meta?.mortarCrewCrouching && loaderMaxY <= 0.45 && Math.abs(loaderMinY) <= 0.015);
+    const mortarCrewCrouching = Boolean(loaderMaxY > .15 && loaderMaxY <= .45 && loaderMinY >= -.015 && loaderMinY < .15);
 
     // 3. Tank grounded vertex-color shading audit
     const tnkMats = tnkRed.computeNodeMatrices(root, { timeSec: 0, seed: 2 });
@@ -527,6 +528,8 @@ async function runStage54ViewportAudit(browser, url, width, height) {
     for (let w = 0; w < 30; w++) await new Promise((r) => requestAnimationFrame(r));
     const hudRoot = document.getElementById('hud-6a') || document.body;
     let idleHudDomWrites = 0;
+    // Settle transient toasts, auto-advance and CSS fades before measuring idle writes.
+    await new Promise(resolve => setTimeout(resolve, 1800));
     const obs = new MutationObserver((muts) => { idleHudDomWrites += muts.length; });
     obs.observe(hudRoot, { subtree: true, childList: true, attributes: true, characterData: true });
 
@@ -582,10 +585,10 @@ async function runStage54ViewportAudit(browser, url, width, height) {
   assert(!rigAndAnimalAudit.animalMeshCached, `street_dog/street_cat mesh must not be cached`);
   assert(perfAndInvariants.ambientAnimalsCount === 0 && perfAndInvariants.ambientAnimalDrawCalls === 0, `overview animals must be 0`);
 
-  assert(rigAndAnimalAudit.infantryTrisPerSoldier >= 200 && rigAndAnimalAudit.infantryTrisPerSoldier <= 620, `infantryTrisPerSoldier must be 200..620, got ${rigAndAnimalAudit.infantryTrisPerSoldier}`);
-  assert(rigAndAnimalAudit.enemyInfantryTris >= 200 && rigAndAnimalAudit.enemyInfantryTris <= 620, `enemyInfantryTris must be 200..620, got ${rigAndAnimalAudit.enemyInfantryTris}`);
-  assert(rigAndAnimalAudit.headToHeightRatio <= 0.17, `headToHeightRatio must be <= 0.17, got ${rigAndAnimalAudit.headToHeightRatio}`);
-  assert(rigAndAnimalAudit.shoulderToHeadWidthRatio >= 1.75, `shoulderToHeadWidthRatio must be >= 1.75, got ${rigAndAnimalAudit.shoulderToHeadWidthRatio}`);
+  assert(rigAndAnimalAudit.infantryTrisPerSoldier >= 1500 && rigAndAnimalAudit.infantryTrisPerSoldier <= 1750, `infantryTrisPerSoldier must be 1500..1750, got ${rigAndAnimalAudit.infantryTrisPerSoldier}`);
+  assert(rigAndAnimalAudit.enemyInfantryTris >= 1500 && rigAndAnimalAudit.enemyInfantryTris <= 1750, `enemyInfantryTris must be 1500..1750, got ${rigAndAnimalAudit.enemyInfantryTris}`);
+  assert(rigAndAnimalAudit.headToHeightRatio <= 0.215, `helmet profile must be <= 0.215, got ${rigAndAnimalAudit.headToHeightRatio}`);
+  assert(rigAndAnimalAudit.shoulderToHeadWidthRatio >= 0.95, `vest to helmet width must be >= 0.95, got ${rigAndAnimalAudit.shoulderToHeadWidthRatio}`);
   assert(rigAndAnimalAudit.distinctSquadStancesCount >= 3, `distinctSquadStancesCount must be >= 3, got ${rigAndAnimalAudit.distinctSquadStancesCount}`);
   assert(rigAndAnimalAudit.squadHasRpgCarrier === true, `squadHasRpgCarrier must be true`);
   assert(rigAndAnimalAudit.brightBootVertsCount === 0, `brightBootVertsCount must be 0, got ${rigAndAnimalAudit.brightBootVertsCount}`);
@@ -599,11 +602,11 @@ async function runStage54ViewportAudit(browser, url, width, height) {
 
   assert(bodyHoverYawDriftRad <= 0.001, `bodyHoverYawDriftRad must be 0, got ${bodyHoverYawDriftRad}`);
   assert(qeTurnDeltaRad >= 0.4, `Q/E squad turn must rotate body smoothly, got ${qeTurnDeltaRad}`);
-  assert(stage52_53Check.compassPresent === true, `Top compass must remain active`);
-  assert(stage52_53Check.targetHatchActiveCount >= 1, `Var D target hatch must activate on tank in RPG range`);
+  assert(stage52_53Check.compassPresent === false, `Retired compass should remain hidden`);
+  assert(stage52_53Check.targetHatchActiveCount === 0, `No ground hatch in RPG range`);
   assert(stage52_53Check.rpgReady === true, `Ready RPG weapon card must stay active`);
   assert(perfAndInvariants.facadeGiantHexCount === 0 && perfAndInvariants.ambushXrayBuildingsCount === 0 && perfAndInvariants.ambushFoundationCurtainCount === 4, `Stage 5.16c clean facade + 4 foundation curtains must remain intact (got xray=${perfAndInvariants.ambushXrayBuildingsCount}, curtain=${perfAndInvariants.ambushFoundationCurtainCount})`);
-  assert(perfAndInvariants.natoBoxIconCount === 0 && perfAndInvariants.silhouetteIconTypesCount >= 4, `Unit silhouettes must remain intact (got nato=${perfAndInvariants.natoBoxIconCount}, sil=${perfAndInvariants.silhouetteIconTypesCount})`);
+  assert(perfAndInvariants.natoBoxIconCount === 0 && perfAndInvariants.silhouetteIconTypesCount === 0, `Legacy silhouettes must stay hidden (got nato=${perfAndInvariants.natoBoxIconCount}, sil=${perfAndInvariants.silhouetteIconTypesCount})`);
 
   assert(perfAndInvariants.hudOverlapCount === 0 && perfAndInvariants.outOfBounds === 0, `HUD overlap/oob=${perfAndInvariants.hudOverlapCount}/${perfAndInvariants.outOfBounds}`);
   assert(perfAndInvariants.idleHudDomWrites === 0, `idleHudDomWrites must be 0, got ${perfAndInvariants.idleHudDomWrites}`);

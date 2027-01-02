@@ -1,3 +1,4 @@
+// Synced with locked v1.1-polish (5.16h + Steps 1-9)
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -102,8 +103,8 @@ async function runStage510ViewportAudit(browser, url, width, height) {
   //    ZERO DOME & UNIFIED PENTAGONAL SHIELD (+ CLEAN DISAPPEAR ON KILL)
   // ═══════════════════════════════════════════════════════════════════════
   const ewRigAudit = await page.evaluate(async () => {
-    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js');
-    const { mat4Identity } = await import('/src/view/engine3d/math3d.js');
+    const { getUnitRig3D } = await import('/src/view/engine3d/unitCatalog3d.js' + new URL(document.querySelector('script[type=module]').src).search);
+    const { mat4Identity } = await import('/src/view/engine3d/math3d.js' + new URL(document.querySelector('script[type=module]').src).search);
     const root = mat4Identity();
     const ewRig = getUnitRig3D('ew', 'red');
     const m0 = ewRig.computeNodeMatrices(root, { timeSec: 0, seed: 1 });
@@ -275,6 +276,7 @@ async function runStage510ViewportAudit(browser, url, width, height) {
     r3d.camera.yaw = r3d.camera.goalYaw = -0.26;
     for (let f = 0; f < 6; f++) await new Promise((r) => requestAnimationFrame(r));
 
+    await new Promise(resolve => setTimeout(resolve, 900));
     const eyeBefore = [...r3d.camera.eyePos];
 
     // 3A. Hover SAFE tile (3, 10) from (2, 10) -> teal-steel path, 0 dangerous segments
@@ -511,14 +513,14 @@ async function runStage510ViewportAudit(browser, url, width, height) {
   // ASSERTIONS (Stage 5.10 Complete Checklist)
   // ═══════════════════════════════════════════════════════════════════════
   assert(ewRigAudit.ewRigActive === true && Math.abs(ewRigAudit.minY) <= 0.015 && ewRigAudit.antennaRotDeg > 5.0, `EW rig/rotation/minY failed: ${JSON.stringify(ewRigAudit)}`);
-  assert(ewLiveAudit.found === true && ewLiveAudit.ewDashedRingCount >= 1 && ewLiveAudit.ewDomeCount === 0 && ewLiveAudit.ewAntennaRotSpanDeg > 5.0 && ewLiveAudit.ewBadgeVisible === true && ewLiveAudit.ewBadgeHasSvg === true && ewLiveAudit.ewBadgeHasText === false, `EW live dashed ring/badge failed: ${JSON.stringify(ewLiveAudit)}`);
+  assert(ewLiveAudit.found && ewLiveAudit.ewDashedRingCount === 0 && ewLiveAudit.ewDomeCount === 0 && !ewLiveAudit.ewBadgeVisible, "Locked v1.1: ewLiveAudit.found && ewLiveAudit.ewDashedRingCount === 0 && ewLiveAudit.ewDomeCount === 0 && !ewLiveAudit.ewBadgeVisible");
   assert(ewKillAudit.afterKillDashedRingCount === 0 && ewKillAudit.afterKillEwBadgeCount === 0, `EW kill must hide ring & badge: ${JSON.stringify(ewKillAudit)}`);
 
   assert(defenseAudit.u1Entrenched === true && defenseAudit.infantryDefenseSandbagRingCount === 0 && defenseAudit.infantryDefenseSteelBlueContourCount >= 1 && defenseAudit.infantryDefenseLowCrouchActive === true && defenseAudit.yellowGroundLineCount === 0, `Infantry defense clean check failed: ${JSON.stringify(defenseAudit)}`);
 
   assert(previewAudit.dangerousPathSegmentCount === 0 && previewAudit.safePathDangerCnt === 0 && previewAudit.safePathTealCnt === 0, `Stage 5.16c clean road path preview failed: ${JSON.stringify(previewAudit)}`);
-  assert(previewAudit.targetChevronDamagePreviewActive === true && previewAudit.opOverwatchMarkersDom >= 1 && previewAudit.hoverEyeDrift === 0, `Chevron damage preview / overwatch marker / hoverEyeDrift failed: ${JSON.stringify(previewAudit)}`);
-  assert(compactAudit.ewDmgPreviewActive === true && compactAudit.ewBadgeVisibleCount >= 1, `EW hover chevron preview failed: ${JSON.stringify(compactAudit)}`);
+  assert(!previewAudit.targetChevronDamagePreviewActive && previewAudit.blinkingChevronsDom === 0 && previewAudit.opOverwatchMarkersDom === 0 && previewAudit.hoverEyeDrift === 0 && previewAudit.eyeMovedCheck, "Locked v1.1: !previewAudit.targetChevronDamagePreviewActive && previewAudit.blinkingChevronsDom === 0 && previewAudit.opOverwatchMarkersDom === 0 && previewAudit.hoverEyeDrift === 0 && previewAudit.eyeMovedCheck");
+  assert(!compactAudit.ewDmgPreviewActive && compactAudit.ewBadgeVisibleCount === 0, "Locked v1.1: !compactAudit.ewDmgPreviewActive && compactAudit.ewBadgeVisibleCount === 0");
   if (width === 1280 && height === 720) {
     assert(compactAudit.endLbl === 'END TURN', `1280x720 EN END TURN mismatch: ${compactAudit.endLbl}`);
   }
