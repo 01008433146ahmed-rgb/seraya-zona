@@ -4267,6 +4267,8 @@ export class Renderer {
           const hpTxt = parts.join(' • ');
           this._pushDedupedFloatingText({
             kind: 'damage_hp',
+            worldY: opts?.groundImpact?.x === ev.x && opts.groundImpact.y === ev.y &&
+              Number.isFinite(opts.groundImpact.contactY) ? opts.groundImpact.contactY + 1.15 : undefined,
             x: ev.x,
             y: ev.y,
             gx: ev.x,
@@ -9032,7 +9034,9 @@ export class Renderer {
               : isSquadCamOverlay
                 ? (2.10 + p * 0.90)
                 : (1.75 + p * 1.05);
-      const sp = this.renderer3d.projectTileToScreen(state, fx, fy, liftWorld);
+      const sp = Number.isFinite(ft.worldY)
+        ? this.renderer3d.projectTileToScreen(state, fx, fy, 0, null, ft.worldY + .50*p)
+        : this.renderer3d.projectTileToScreen(state, fx, fy, liftWorld);
       if (!sp || !sp.visible) continue;
       const extraAmbushLift = ft.kind === 'move_halt'
         ? 34

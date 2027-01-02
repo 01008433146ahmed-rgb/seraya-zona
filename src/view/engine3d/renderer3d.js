@@ -12,6 +12,10 @@ import {
 } from './arenaGridAlignment.js';
 import { footprint, overlapsVehicle, reserveVehicle, visibleHull, wallEntry } from './streetClearance.js';
 import { SmokeLaunch } from './smokeLaunch.js';
+import {
+  WEAPON_MESHES, isDropCrew, contactSurface, mortarArc, grenadeArc, sampleArc, arcHeight,
+  dropPlan, sampleDrop, buildVogMesh, prewarmWeaponVfxPools3D, writeArc, writeDropMarker, writeFootprint
+} from './ballistics3d.js';
 import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js';
 import { getRemainingMoveApBudget, hasLos, isOverwatchUnitReady } from '../../core/map.js';
 import { canExecutePlayerAttack, getEffectiveAttackRange } from '../../core/combat.js';
@@ -2564,7 +2568,7 @@ export class Renderer3D {
 
     // Queue 14: High-detail pre-cached 10-inch tactical Strike FPV quadcopter airframe (`fpv` & `fpv_fiber`)
     // Carbon X-frame, 4 brushless motors, 6S LiPo pack, course gimbal optics, and underslung matte-olive PG-7VL HEAT warhead
-    const buildStrikeFpvAirframe = (isFiberVariant) => {
+    const buildStrikeFpvAirframe = (isFiberVariant, withWarhead = true) => {
       const mb = new MeshBuilder3D();
       const carbon = [0.085, 0.092, 0.102];
       const carbonPlate = [0.11, 0.12, 0.135];
@@ -2610,7 +2614,7 @@ export class Renderer3D {
         [ 0.222, 0.006, copperProbe],
         [ 0.236, 0.008, copperProbe]
       ];
-      mb.addLathe(0.015, -0.048, 0.0, pg7Prof, 'x', 10, pg7Olive, { spec: 0.28, heat: 0.40 });
+      if (withWarhead) mb.addLathe(0.015, -0.048, 0.0, pg7Prof, 'x', 10, pg7Olive, { spec: 0.28, heat: 0.40 });
 
       // 5. Link hardware: RHCP radio VTX lollipop antenna (`fpv`) vs aft fiber-optic payout spool canister (`fpv_fiber`)
       if (isFiberVariant) {
@@ -2627,6 +2631,8 @@ export class Renderer3D {
     };
     this._buildStrikeFpvAirframe = buildStrikeFpvAirframe;
     this.cache.upload('prim:fpv_mini', buildStrikeFpvAirframe(false));
+    this.cache.upload('prim:vog_carrier', buildStrikeFpvAirframe(false, false));
+    this.cache.upload('prim:vog', buildVogMesh(new MeshBuilder3D()));
 
     // Separate spinning 10-inch pitched propeller blade & semi-transparent motion-blur rotor disc (0 new shaders!)
     const propBladeMb = new MeshBuilder3D();
@@ -3808,7 +3814,11 @@ export class Renderer3D {
     const aim = this._aimCut;
     let shot = this._combatCut;
     if (shot) {
-      if (shot.flight > 0) shot.flight -= shotDt;
+      // Wall-clock mortar flights can outlast the commander's estimated duration.
+      // The projectile, including at 2x, owns the cut until its contact pre-step.
+      if (shot.flight > 0 && this._fx3d.some(f => f.cutShot === shot && f.isMortarShell && !f.contactFired)) {
+        shot.flight = 1;
+      } else if (shot.flight > 0) shot.flight -= shotDt;
       else shot.hold -= dt;
       if (shot.hold <= 0) shot = this._combatCut = null;
     }
@@ -9810,18 +9820,12 @@ export class Renderer3D {
         slewMs = 0;
         this.triggerMortarFireRecoil3D(uid, fromX, fromY, toX, toY, 340, 0);
         const [mwx, , mwz] = tileToWorld3D(fromX, fromY, 0);
-        const mwy = typeof this._sampleFootY === 'function'
-          ? this._sampleFootY(mwx, mwz)
-          : (this._lastState && typeof this._sampleGroundY === 'function'
-            ? this._footSurface(this._lastState, mwx, mwz, Math.round(fromX), Math.round(fromY))
-            : (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(mwx, mwz) : 0));
+        const mwy = this.sampleWalkableBootFloorY(this._lastState, mwx, mwz, fromX, fromY);
         const mYaw = Math.atan2(-(toY - fromY), toX - fromX);
         const cMy = Math.cos(mYaw);
         const sMy = -Math.sin(mYaw);
-        // Exact 3D 2B14 barrel muzzle mouth `[+0.414, +1.15, 0.0]` & baseplate `[-0.14, +0.05, 0.0]`
-        morStartOffX = cMy * 0.414;
-        morStartOffY = 1.15;
-        morStartOffZ = sMy * 0.414;
+        morStartOffX = morStartOffZ = 0;
+        morStartOffY = .85;
         morMuzzleMeta = { mwx, mwy, mwz, cMy, sMy, morStartOffX, morStartOffY, morStartOffZ };
         // Synchronous frame-0 muzzle blast + propellant gas & baseplate dust ring (<= 16.7ms <= 60ms start lag!)
         if (this.vfx) {
@@ -10057,7 +10061,8 @@ export class Renderer3D {
           renderedBombFrames: 0,
           renderedArcFrames: 0,
           wallClockFlight: Boolean(isMortarShell),
-          minFlightFrames: isMortarShell ? 20 : 0,
+          // Leave both low ends readable when the apex goes above the overview frustum.
+          minFlightFrames: isMortarShell ? 80 : 0,
           trailAccum: 0,
           morMuzzleMeta: (s === 0 && isMortarShell) ? morMuzzleMeta : null,
           morMuzzleSpawned: Boolean(isMortarShell && morImmediateMuzzleDone),
@@ -11141,140 +11146,36 @@ export class Renderer3D {
     }
   }
 
-  /**
-   * Precompute honest steep 82-mm mortar ballistic degree-4 Bezier curve:
-   *  - Launch elevation strictly 68..78°
-   *  - Size the apex to the corridor and the height of the set.
-   *  - Obstacle-aware terminal plunge guaranteeing 0 AABB clips even when landing 1 tile behind a 5-story building
-   */
+  _ordnanceSurface(state, gx, gy, wx, wz, opening = false) {
+    const floor = this.sampleWalkableBootFloorY(state, wx, wz, gx, gy);
+    const b = this.getBuildingCutRec(gx, gy);
+    const cut = this._combatCut;
+    const opened = this._globalCutaway || (opening && cut?.x === gx && cut.y === gy);
+    return contactSurface(floor, state?.grid?.[gy]?.[gx], b, opened);
+  }
+
   _computeMortarHighParabolaSpec(state, fromX, fromY, toX, toY, x0, y0, z0) {
-    const elev1 = state ? getElevation(state, toX, toY) : 0;
-    const [x1, y1Raw, z1] = tileToWorld3D(toX, toY, elev1);
-    const y1Ground = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(x1, z1) : y1Raw;
-    const y1 = this._resolveBallisticContactY(state, toX, toY, x1, z1, y1Ground);
-    const dx = x1 - x0;
-    const dz = z1 - z0;
-    const D = Math.max(2.0, Math.hypot(dx, dz));
-    const dirX = dx / D;
-    const dirZ = dz / D;
-    const tiles = D / 2.0;
-
-    const bldgs = this._buildings;
-    let maxCorridorRoofY = -Infinity;
-    let launchDeg = clamp(77.0 - tiles * 0.78, 69.2, 76.8);
-    let impactDeg = clamp(78.6 - tiles * 0.62, 72.0, 78.4);
-    if (Array.isArray(bldgs) && bldgs.length > 0) {
-      for (let i = 0; i < bldgs.length; i++) {
-        const b = bldgs[i];
-        if (!b || b.isOutskirts) continue;
-        if ((b.gx === Math.round(fromX) && b.gy === Math.round(fromY)) || (b.gx === Math.round(toX) && b.gy === Math.round(toY))) {
-          continue;
-        }
-        const relX = b.wx - x0;
-        const relZ = b.wz - z0;
-        const projS = relX * dirX + relZ * dirZ;
-        const perpD = Math.abs(-relX * dirZ + relZ * dirX);
-        if (perpD > 1.35 || projS < -0.5 || projS > D + 0.5) continue;
-        const roofY = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4);
-        if (roofY > maxCorridorRoofY) maxCorridorRoofY = roofY;
-        const minS = Math.max(0.4, projS - 1.00);
-        const maxS = Math.min(D - 0.4, projS + 1.00);
-        if (minS < 4.2) {
-          const reqL = (Math.atan2((roofY + 9.2) - y0, Math.max(0.75, minS)) * 180) / Math.PI;
-          launchDeg = clamp(Math.max(launchDeg, reqL), 68.5, 77.8);
-        }
-        if (D - maxS < 5.4) {
-          const reqI = (Math.atan2((roofY + 10.8) - y1, Math.max(0.60, D - maxS)) * 180) / Math.PI;
-          impactDeg = clamp(Math.max(impactDeg, reqI), 72.0, 87.6);
-        }
-      }
-    }
-
-    const isBakhmutUrban = state?.scenarioId === 'bakhmut' || state?.scenarioId === 'bakhmut_polygon';
-    const roof = Number.isFinite(maxCorridorRoofY) ? maxCorridorRoofY : 5.32;
-    const targetPeakY = isBakhmutUrban
-      ? clamp(Math.max(roof + 2.45, 7.6 + tiles * 0.18, y0 + 3.4, y1 + 3.4), 7.8, 9.95)
-      : clamp(Math.max(27.2 + tiles * 0.76, roof + 22), 26.8, 33.6);
-    const tanL = Math.tan((launchDeg * Math.PI) / 180);
-    const tanI = Math.tan((impactDeg * Math.PI) / 180);
-    const p1x = Math.min(0.26 * D, Math.max(0.05 * D, (targetPeakY * 0.76 - y0) / tanL));
-    const p1y = y0 + p1x * tanL;
-    const rem3 = Math.min(0.28 * D, Math.max(0.03 * D, (targetPeakY * 0.76 - y1) / tanI));
-    const p3x = D - rem3;
-    const p3y = y1 + rem3 * tanI;
-    const p2x = 0.5 * (p1x + p3x);
-    const p2y = (16.0 * targetPeakY - y0 - y1 - 4.0 * p1y - 4.0 * p3y) / 6.0;
-
-    let peakY = y0;
-    let minRoofClear = Number.isFinite(maxCorridorRoofY) ? Infinity : (targetPeakY - 5.32);
-    for (let k = 1; k <= 64; k++) {
-      const t = k / 64;
-      const m = 1 - t;
-      const b0 = m * m * m * m;
-      const b1 = 4 * m * m * m * t;
-      const b2 = 6 * m * m * t * t;
-      const b3 = 4 * m * t * t * t;
-      const b4 = t * t * t * t;
-      const sy = b0 * y0 + b1 * p1y + b2 * p2y + b3 * p3y + b4 * y1;
-      if (sy > peakY) peakY = sy;
-      if (Number.isFinite(maxCorridorRoofY) && t >= 0.22 && t <= 0.78) {
-        minRoofClear = Math.min(minRoofClear, sy - maxCorridorRoofY);
-      }
-    }
-    return {
-      x0, y0, z0,
-      x1, y1, z1, y1Ground,
-      D, dirX, dirZ,
-      p1x, p1y, p2x, p2y, p3x, p3y,
-      peakY: +peakY.toFixed(3),
-      launchAngleDeg: +launchDeg.toFixed(2),
-      impactAngleDeg: +impactDeg.toFixed(2),
-      maxCorridorRoofY: Number.isFinite(maxCorridorRoofY) ? +maxCorridorRoofY.toFixed(3) : 5.32,
-      expectedMinClearanceAboveRoofsM: +(Number.isFinite(minRoofClear) ? minRoofClear : (peakY - 5.32)).toFixed(3)
-    };
+    const [x1, , z1] = tileToWorld3D(toX, toY, 0);
+    const y1 = this._ordnanceSurface(state, toX, toY, x1, z1, true);
+    return mortarArc(x0, y0, z0, x1, y1, z1, this._buildings, fromX, fromY, toX, toY);
   }
 
   _evalMortarParabolaAt(spec, u) {
-    const t = clamp(u, 0, 1);
-    const m = 1 - t;
-    const m2 = m * m;
-    const m3 = m2 * m;
-    const t2 = t * t;
-    const t3 = t2 * t;
-    const s = 4 * m3 * t * spec.p1x + 6 * m2 * t2 * spec.p2x + 4 * m * t3 * spec.p3x + t3 * t * spec.D;
-    const y = m3 * m * spec.y0 + 4 * m3 * t * spec.p1y + 6 * m2 * t2 * spec.p2y + 4 * m * t3 * spec.p3y + t3 * t * spec.y1;
-    const ds = 4 * (
-      m3 * spec.p1x +
-      3 * m2 * t * (spec.p2x - spec.p1x) +
-      3 * m * t2 * (spec.p3x - spec.p2x) +
-      t3 * (spec.D - spec.p3x)
-    );
-    const dy = 4 * (
-      m3 * (spec.p1y - spec.y0) +
-      3 * m2 * t * (spec.p2y - spec.p1y) +
-      3 * m * t2 * (spec.p3y - spec.p2y) +
-      t3 * (spec.y1 - spec.p3y)
-    );
-    return [
-      spec.x0 + spec.dirX * s,
-      y,
-      spec.z0 + spec.dirZ * s,
-      spec.dirX * ds,
-      dy,
-      spec.dirZ * ds
-    ];
+    return sampleArc(spec, u);
   }
 
   _detonateMortarShellContact(state, fx) {
-    if (!fx || fx.impactTriggered) return;
+    if (!fx || fx.impactTriggered || fx.elapsed < fx.duration) return;
     fx.impactTriggered = true;
     const mb = fx.morBallistics;
-    const elev1 = state ? getElevation(state, fx.toX, fx.toY) : 0;
-    const [x1Raw, y1Raw, z1Raw] = tileToWorld3D(fx.toX, fx.toY, elev1);
-    const y1G = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(x1Raw, z1Raw) : y1Raw;
-    const ix = mb ? mb.x1 : x1Raw;
-    const iz = mb ? mb.z1 : z1Raw;
-    const iy = mb ? mb.y1 : this._resolveBallisticContactY(state, fx.toX, fx.toY, ix, iz, y1G);
+    const ix = (fx.toX + .5) * TILE_WORLD_SIZE, iz = (fx.toY + .5) * TILE_WORLD_SIZE;
+    const y1G = this.sampleWalkableBootFloorY(state, ix, iz, fx.toX, fx.toY);
+    const iy = this._ordnanceSurface(state, fx.toX, fx.toY, ix, iz, true);
+    if (mb) {
+      mb.y1 = iy;
+      this._weaponPools.residual = { mb, life: 180 };
+    }
+    fx.impWy = iy;
     const tileAtFx = state?.grid?.[Math.round(fx.toY)]?.[Math.round(fx.toX)];
     const onRoad = Boolean(tileAtFx && (tileAtFx.type === 'road' || tileAtFx.type === 'bridge' || tileAtFx.type === 'pontoon'));
     const onHighRoof = (iy - y1G) > 0.85;
@@ -20507,7 +20408,18 @@ export class Renderer3D {
     tel.segmentsDrawn = 0;
     tel.idleActivePreviews = 0;
 
-    const pv = uiState?.hoverWeaponPreview;
+    this._aimFloats = 0;
+    tel.drop = tel.arc = null;
+    const line = uiState?.hoverFireLine || uiState?.fireLine;
+    const sel = state && getSelectedUnit(state);
+    const mortar = sel && (sel.typeId === 'mor' || sel.typeId === 'mortar');
+    const fallback = line && sel && sel.x === line.fromX && sel.y === line.fromY &&
+      (line.unitId == null || sel.uid === line.unitId) && state.hoverTile?.x === line.toX &&
+      state.hoverTile?.y === line.toY && (mortar || line.assaultWeaponMode === 'grenade') &&
+      (line.status === 'clear' || line.status === 'cover') && !line.weaponOutOfRange;
+    const pv = uiState?.hoverWeaponPreview || (fallback ? {
+      ...line, unitId: sel.uid, valid: true, coreValid: true, weaponMode: mortar ? 'mortar' : 'grenade'
+    } : null);
     if (
       !pv ||
       !this.vfx ||
@@ -20520,20 +20432,12 @@ export class Renderer3D {
       return;
     }
     const mode = pv.weaponMode;
-    if (mode !== 'grenade' && mode !== 'rpg') return;
-
-    const units = state.units;
-    let u = null;
-    if (Array.isArray(units)) {
-      for (let i = 0; i < units.length; i++) {
-        const cand = units[i];
-        if (cand && cand.alive && cand.uid === pv.unitId) {
-          u = cand;
-          break;
-        }
-      }
-    }
-    if (!u || (u.ap || 0) <= 0 || u.acted || u.entrenched || this._unitMarches?.has?.(u.uid)) return;
+    if (mode !== 'grenade' && mode !== 'rpg' && mode !== 'mortar') return;
+    const u = sel;
+    if (!u || !u.alive || u.uid !== pv.unitId || (u.ap || 0) <= 0 || u.acted || u.entrenched ||
+        this._unitMarches?.has?.(u.uid) || !this._weaponPools || uiState.aiRunning ||
+        state.activeTeam !== 'player' || !isInBounds(state, pv.toX, pv.toY)) return;
+    const drop = mode === 'grenade' && isDropCrew(u.typeId, UNIT_TYPES[u.typeId]);
 
     const pool = this._wpnPreviewRibbonPool;
     if (!pool || !pool.length) return;
@@ -20556,34 +20460,21 @@ export class Renderer3D {
     };
 
     const S = TILE_WORLD_SIZE;
-    const elevS = getElevation(state, pv.fromX, pv.fromY);
-    const elevT = getElevation(state, pv.toX, pv.toY);
     const sx = (pv.fromX + 0.5) * S;
     const sz = (pv.fromY + 0.5) * S;
     const tx = (pv.toX + 0.5) * S;
     const tz = (pv.toY + 0.5) * S;
-    const gStartY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx, sz) : elevS * ELEV_WORLD_STEP;
-    const gEndY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx, tz) : elevT * ELEV_WORLD_STEP;
-    const yStart = gStartY + (mode === 'rpg' ? 1.02 : 0.94);
-
-    const endTile = state.grid?.[pv.toY]?.[pv.toX];
-    const endIsBldg = Boolean(endTile && (endTile.type === 'building' || endTile.type === 'urban_block'));
-    const endCut = endIsBldg ? this.getBuildingCutawayFactor(pv.toX, pv.toY) : 0;
-    const yEnd = endIsBldg
-      ? gEndY + lerp(1.18, 0.52, endCut)
-      : gEndY + (mode === 'rpg' ? 0.66 : 0.14);
+    const gStartY = this.sampleWalkableBootFloorY(state,sx,sz,pv.fromX,pv.fromY);
+    const gEndY = this.sampleWalkableBootFloorY(state,tx,tz,pv.toX,pv.toY);
+    const impactY = this._ordnanceSurface(state,pv.toX,pv.toY,tx,tz);
 
     const dxFull = tx - sx;
     const dzFull = tz - sz;
     const horizDist = Math.hypot(dxFull, dzFull);
     if (horizDist < 0.05) return;
 
-    const inSqPreview = this.isSquadCamActive();
-    const archH = mode === 'grenade'
-      ? (inSqPreview && !pv.valid ? clamp(0.88 + horizDist * 0.09, 0.92, 1.38) : clamp(1.05 + horizDist * 0.16, 1.12, 1.78))
-      : 0;
     let stopFrac = 1.0;
-    if (!pv.valid) {
+    if (!pv.valid && !drop) {
       if (pv.hasBlocker && pv.blockerX >= 0 && pv.blockerY >= 0) {
         const bx = (pv.blockerX + 0.5) * S;
         const bz = (pv.blockerY + 0.5) * S;
@@ -20596,52 +20487,35 @@ export class Renderer3D {
       }
     }
 
-    const stopX = sx + dxFull * stopFrac;
-    const stopZ = sz + dzFull * stopFrac;
-    const stopY = mode === 'grenade'
-      ? (lerp(yStart, yEnd, stopFrac) + 4.0 * archH * stopFrac * (1.0 - stopFrac))
-      : lerp(yStart, yEnd, stopFrac);
-
-    if (mode === 'grenade') {
-      // Stage 5.12 Node 1.1: Smooth continuous semi-transparent ballistic grenade arc (28 solid-UV segments,
-      // slim restrained light-steel palette when valid, muted crimson when blocked — ZERO coarse white/green dashes!)
-      const segs = 28;
-      const arcW = 0.014;
-      const rC = pv.valid ? 0.66 : 0.86;
-      const gC = pv.valid ? 0.78 : 0.28;
-      const bC = pv.valid ? 0.84 : 0.26;
-      const aC = pv.valid ? 0.52 : 0.64;
-      let px = sx;
-      let py = yStart;
-      let pz = sz;
-      for (let i = 1; i <= segs; i++) {
-        const uT = (i / segs) * stopFrac;
-        const nx = sx + dxFull * uT;
-        const nz = sz + dzFull * uT;
-        const ny = lerp(yStart, yEnd, uT) + 4.0 * archH * uT * (1.0 - uT);
-        // Subtle taper at launch/impact endpoints for sleek optical arc look
-        const endFade = Math.sin(clamp(uT / Math.max(0.05, stopFrac), 0, 1) * Math.PI);
-        const segAlpha = aC * (0.48 + 0.52 * endFade);
-        pushSeg(px, py, pz, nx, ny, nz, arcW, arcW, rC, gC, bC, segAlpha, false, true, false);
-        px = nx; py = ny; pz = nz;
+    const wp = this._weaponPools;
+    let stopX = sx + dxFull*stopFrac, stopZ = sz + dzFull*stopFrac;
+    let stopY = lerp(gStartY + 1.02, gEndY + .66, stopFrac);
+    if (mode !== 'rpg') {
+      if (drop) {
+        const d = dropPlan(sx,gStartY,sz,tx,impactY,tz,impactY > gEndY + .5,0);
+        tel.drop = d;
+        this._aimFloats = writeDropMarker(wp, tx, impactY, tz, d.hoverY, this.camera.eyePos, pv.valid);
+        stopY = d.hoverY;
+      } else {
+        const a = mode === 'mortar'
+          ? this._computeMortarHighParabolaSpec(state,pv.fromX,pv.fromY,pv.toX,pv.toY,sx,gStartY+.85,sz)
+          : grenadeArc(sx,gStartY,sz,tx,gEndY,tz);
+        tel.arc = a;
+        stopY = arcHeight(a,stopFrac);
+        this._aimFloats = writeArc(wp,wp.aim,0,a,this.camera.eyePos,stopFrac,false,pv.valid,56);
+        if (mode === 'grenade') {
+          tel.grenadePreviewArcActive = tel.grenadeArcContinuous = tel.grenadeArcSmoothOk = true;
+          tel.grenadeArcSegments = 56;
+          tel.grenadeArcWidth = .018;
+        }
       }
-      tel.grenadePreviewArcActive = true;
-      tel.grenadeArcContinuous = true;
-      tel.grenadeArcSegments = segs;
-      tel.grenadeArcWidth = arcW;
-      tel.grenadeArcSmoothOk = true;
-
-      // The ground pass draws the footprint and the target brackets.
+      if (mode === 'grenade') {
+        this._aimFloats = writeFootprint(wp,this._aimFloats,tx,drop ? impactY : gEndY+.02,tz,S,pv.valid);
+      }
     } else {
-      // Stage 5.13 Node 3.2: Completely remove the yellow/amber direct-fire RPG aim line across the street!
-      // Valid target feedback stays strictly on the blinking enemy shield chevron + compact hover pill (yellowAimLineCount = 0).
-      // Blocked/out-of-range feedback still draws the compact red "X" below.
-      tel.rpgPreviewLineActive = false;
       this._yellowAimLineCount = 0;
     }
-
-    // Crisp compact red "X" at collision / max-range cutoff point when trajectory is blocked or out of range
-    if (!pv.valid && mode !== 'grenade') {
+    if (!pv.valid) {
       const vm = this.camera?.viewMat;
       const rx = vm ? vm[0] : 1;
       const ry = vm ? vm[4] : 0;
@@ -20669,8 +20543,8 @@ export class Renderer3D {
     tel.coreValid = Boolean(pv.coreValid);
     tel.blockReason = pv.blockReason || null;
     tel.previewMatchesCoreValidation = Boolean(pv.valid === Boolean(pv.coreValid && (u.ap || 0) >= apNeed));
-    tel.segmentsDrawn = cursor;
-    tel.idleActivePreviews = cursor;
+    tel.segmentsDrawn = cursor + (tel.arc ? 56 : drop ? 58 : 0);
+    tel.idleActivePreviews = tel.segmentsDrawn;
   }
 
   getCanyonFactor() {
@@ -23008,7 +22882,7 @@ export class Renderer3D {
           fromX: item.fromX, fromY: item.fromY,
           flightMs: item.duration - item.elapsed,
           isIndirectArc: item.kind === 'arc_shell' || item.kind === 'fpv_dive' ||
-            item.assaultSubMode === 'grenade_lob' || item.arta152Impact || item.cruiseMissileImpact
+            item.assaultSubMode === 'grenade_lob' || item.kind === 'vog_drop' || item.arta152Impact || item.cruiseMissileImpact
         });
       item.cutShot = this._combatCut;
     }
@@ -23988,15 +23862,26 @@ export class Renderer3D {
         }
       }
     } else if (mode === 'grenade') {
-      // Stage 5.16b Node 2.1..2.3 — Articulated Overhand Grenade Throw, Smooth Visible Arc to Exact Target & Compact Grounded Dust Blast:
-      // ZERO explosion at thrower's feet, ZERO rubber bounce, ZERO yellow ground star/spike rays, ZERO full-screen dirty-orange street wash!
+      const floor = this.sampleWalkableBootFloorY(state, tx0, tz0, toX, toY);
+      const startFloor = this.sampleWalkableBootFloorY(state, sx0, sz0, fromX, fromY);
+      if (isDropCrew(shooterUnit?.typeId, UNIT_TYPES[shooterUnit?.typeId])) {
+        const iy = this._ordnanceSurface(state, toX, toY, tx0, tz0, true);
+        const top = mortarArc(sx0,startFloor,sz0,tx0,iy,tz0,this._buildings,fromX,fromY,toX,toY).maxCorridorRoofY;
+        const plan = dropPlan(sx0,startFloor+.42,sz0,tx0,iy,tz0,iy > floor+.5,top);
+        this._pushFx3d({
+          kind: 'vog_drop', attackerUid: shooterUid, fromX, fromY, toX, toY, plan, pose: {},
+          duration: plan.contact, elapsed: 0, contactSync: true, onContact: opts?.onContact,
+          impactBurst: { kind: 'grenade_frag_fan', x: tx0, y: iy, z: tz0,
+            groundY: iy-.02, flashRadius: 2.35, flashStrength: .68 }
+        });
+        return { durationMs: plan.contact + plan.returnMs, impactDelayMs: plan.contact, mode: 'vog' };
+      }
+      const arc = grenadeArc(sx0,startFloor,sz0,tx0,floor,tz0);
       const throwerIdx = shooterVisCnt >= 2 ? 1 : 0;
       hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 940, { activeIdx: throwerIdx });
       durationMs = 940;
       impactDelayMs = 940;
-      const grenImpWx = rawTargetIsBldg ? surfX : (tx0 - nx * 0.08);
-      const grenImpWz = rawTargetIsBldg ? surfZ : (tz0 - nz * 0.08);
-      const grenImpWy = rawTargetIsBldg ? (tyGround + 0.36) : (tyGround + 0.055);
+      const { x1: grenImpWx, y1: grenImpWy, z1: grenImpWz } = arc;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'grenade_lob',
@@ -24009,13 +23894,7 @@ export class Renderer3D {
         impWx: grenImpWx,
         impWy: grenImpWy,
         impWz: grenImpWz,
-        startOffX: nx * 0.22 + rightX * 0.16,
-        startOffY: 0.48,
-        startOffZ: nz * 0.22 + rightZ * 0.16,
-        handBackX: -nx * 0.12 + rightX * 0.18,
-        handBackZ: -nz * 0.12 + rightZ * 0.18,
-        shoulderOffX: nx * 0.06 + rightX * 0.15,
-        shoulderOffZ: nz * 0.06 + rightZ * 0.15,
+        arc,
         releaseLeadFrac: 0.26,
         releaseSnapFired: false,
         landedThud: false,
@@ -24024,7 +23903,7 @@ export class Renderer3D {
         fuseSparkAccum: 0,
         endOffY: grenImpWy - tyGround,
         salvoIdx: 1,
-        customArcH: 0.96,
+        customArcH: arc.lift/4,
         spawnFrame: this._frameCounter,
         elapsed: 0,
         duration: durationMs,
@@ -24040,9 +23919,7 @@ export class Renderer3D {
           expectedTargetWz: grenImpWz,
           attackerWx: sx0,
           attackerWz: sz0,
-          groundY: tyGround,
-          outNx: rawTargetIsBldg ? outNx : 0,
-          outNz: rawTargetIsBldg ? outNz : 0,
+          groundY: floor,
           flashRadius: 2.55,
           flashStrength: 0.72
         }
@@ -24135,6 +24012,7 @@ export class Renderer3D {
       this._pushFx3d({
         kind: 'atgm_missile',
         assaultSubMode: isManpads ? 'manpads_missile' : 'rpg_rocket',
+        isRpgRocket: !isManpads,
         shooterUid,
         rpgShooterIdx,
         fromX,
@@ -26373,13 +26251,13 @@ export class Renderer3D {
     return base + roadLift + extra;
   }
 
-  projectTileToScreen(state, gx, gy, yOffset = 0, out = null) {
+  projectTileToScreen(state, gx, gy, yOffset = 0, out = null, worldY = null) {
     const wx = (gx + 0.5) * TILE_WORLD_SIZE;
     const wz = (gy + 0.5) * TILE_WORLD_SIZE;
     const wy = typeof this._sampleGroundY === 'function'
       ? this._sampleGroundY(wx, wz)
       : sampleTerrainHeightWorld(state, wx, wz, (s, x, y) => getElevation(s, x, y));
-    const py = wy + yOffset;
+    const py = worldY ?? (wy + yOffset);
     // Stage 2.16c-fix3 Node 2.2: Strict 3D near-plane guard (d <= 0.48m along camera forward)
     // so 2D-Canvas badges/labels/lines NEVER invert or leak points behind/at the SquadCam eye!
     const eye = this.camera?.eyePos;
@@ -32085,16 +31963,15 @@ export class Renderer3D {
       }
     }
 
-    // 2. Pre-allocate persistent CPU & dynamic GPU VBOs for ov:flightFiber and ov:mortarArc
-    this._mortarArcCpuBuf ??= new Float32Array(8 * 28 * 6 * VERTEX_FLOATS);
-    this._mortarArcTrails ??= Array.from({ length: 8 }, () => ({
-      mb: null, uCur: 0, tailWx: 0, tailWy: 0, tailWz: 0
-    }));
-    this._mortarArcTrailsCount = 0;
-    const dummyDyn = this._mortarArcCpuBuf;
-    dummyDyn.fill(0, 0, 6 * VERTEX_FLOATS);
-    const fibEntry = this._uploadDynamicCacheSubData('ov:flightFiber', dummyDyn, 6 * VERTEX_FLOATS);
-    const arcEntry = this._uploadDynamicCacheSubData('ov:mortarArc', dummyDyn, 6 * VERTEX_FLOATS);
+    const wp = this._weaponPools = prewarmWeaponVfxPools3D((key, data) => {
+      this._uploadDynamicCacheSubData(key, data, data.length);
+    }, VERTEX_FLOATS);
+    this._mortarArcCpuBuf = wp.trail;
+    this._mortarArcTrails = wp.trails;
+    this._mortarArcTrailsCount = this._aimFloats = 0;
+    const fibEntry = this._uploadDynamicCacheSubData('ov:flightFiber', wp.trail, 6 * VERTEX_FLOATS);
+    const arcEntry = this.cache._map.get('ov:mortarArc');
+    const aimEntry = this.cache._map.get('ov:weaponAim');
 
     // 3. Invisible (colorMask=false, depthMask=false, off-frustum y=-999) D3D11 InputLayout & draw-path warm-up
     const warmMat = mat4TRS(0, -999, 0, 0, 0, 0, 0.001, 0.001, 0.001);
@@ -32103,16 +31980,12 @@ export class Renderer3D {
       mat4Mul(this.camera.vpMat, warmMat, warmMvp);
     }
     const heavyKeys = [
-      'prim:pg7v_rocket',
-      'prim:rpg7_tube',
-      'prim:mortar82_bomb',
+      ...WEAPON_MESHES,
       'prim:arta152_shell',
       'prim:cruise_missile_3d',
       'prim:fpv_mini',
       'prim:fpv_fiber_flight',
-      'prim:fpv_rotor_blade_3d',
       'prim:fpv_rotor_disc_3d',
-      'prim:lowpoly_grenade',
       'prim:rpg_torso_loaded_blue',
       'prim:rpg_torso_empty_blue',
       'prim:thrower_torso_blue',
@@ -32168,10 +32041,11 @@ export class Renderer3D {
         this._fx3d.push(
           {
             kind: 'atgm_missile',
+            assaultSubMode: 'rpg_rocket',
             isRpgRocket: true,
+            launchPrepFrac: 0.10,
             prepFrac: 0.10,
             backblastFired: true,
-            _rpgImpactFlashFired: true,
             fromX: 2,
             fromY: 10,
             toX: 2,
@@ -32194,6 +32068,8 @@ export class Renderer3D {
         this._renderFx3D(state, 0.01, 0.01, P, warmMvp);
         this._fx3d.length = 0;
         this._lastMortarFlightTelemetry = null;
+        if (this._weaponPools?.exhaust) this._weaponPools.exhaust.life = 0;
+        if (this._stage516Telemetry) this._stage516Telemetry.rpgTrajectoryToTargetOk = false;
         if (this._stage4BTelemetry) {
           this._stage4BTelemetry.rpgTrailActive = false;
         }
@@ -32211,7 +32087,7 @@ export class Renderer3D {
         this._drawMortarBallisticArcs(Ov);
         this._mortarArcTrailsCount = 0;
       }
-      for (const dynE of [fibEntry, arcEntry]) {
+      for (const dynE of [fibEntry, arcEntry, aimEntry]) {
         if (dynE && dynE.count > 0) {
           this._bindPbrAttribs(Ov, dynE);
           gl.drawArrays(gl.TRIANGLES, 0, dynE.count);
@@ -32226,10 +32102,12 @@ export class Renderer3D {
       gl.depthMask(true);
     }
 
-    if (this.vfx?.preWarmHeavyVfxBuffers && this.camera) {
-      this.vfx.preWarmHeavyVfxBuffers(this.shaders, this.textures, this.camera);
-    }
-    void state;
+    this._perfStartup.weaponVfxPoolsPrewarmedOnInit = Boolean(
+      this.vfx?.preWarmHeavyVfxBuffers(this.shaders, this.textures, this.camera) &&
+      WEAPON_MESHES.every(key => this.cache._map.get(key)?.count > 0) &&
+      aimEntry?.buf && arcEntry?.buf && gl.getProgramParameter(P.prog, gl.LINK_STATUS) &&
+      gl.getProgramParameter(Ov.prog, gl.LINK_STATUS)
+    );
     this._perfStartup.heavyOrdnancePrewarmMs = +(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)).toFixed(2);
     return true;
   }
@@ -37032,7 +36910,12 @@ export class Renderer3D {
         const archH = isIndirectArty
           ? clamp(1.9 + distT * 0.46, 2.6, 6.8)
           : clamp(2.8 + distT * 0.34, 3.0, 5.6);
-        if (isIndirectArty) {
+        if (sel.typeId === 'mor' || sel.typeId === 'mortar') {
+          // Dynamic camera-facing arcs are generated after the contact pre-step.
+          mortarArcWidth = .016;
+          mortarArcDashed = false;
+          fireArcs3dCount++;
+        } else if (isIndirectArty && activeAssaultWpnOv !== 'grenade') {
           const arcCoreWidth = 0.016;
           mortarArcWidth = arcCoreWidth;
           mortarArcDashed = false;
@@ -37053,29 +36936,6 @@ export class Renderer3D {
             arcOpts
           );
           fireArcs3dCount++;
-        } else if (fireLine.assaultWeaponMode === 'grenade') {
-          // Stage 5.12 Node 1.1: Smooth continuous thin light-steel ballistic curve (when pooled preview is not active)
-          if (!uiState?.hoverWeaponPreview || uiState.hoverWeaponPreview.weaponMode !== 'grenade') {
-            const gCol = [0.74, 0.84, 0.88];
-            const gArch = clamp(1.18 + distT * 0.18, 1.22, 1.92);
-            const gSmooth = this._grenadeSmoothOpts || (this._grenadeSmoothOpts = { dashed: false, segs: 28 });
-            this._appendRibbonArc3D(
-              fireLinesBatch,
-              sx,
-              sy + 0.64,
-              sz,
-              ex,
-              flRoofY,
-              ez,
-              gArch,
-              gCol,
-              0.018,
-              0.54,
-              false,
-              gSmooth
-            );
-            fireArcs3dCount++;
-          }
         }
         // Direct weapons (MG / Rifle / RPG-7) emit ZERO 3D aim lines: target shield chevron blink + hover pill carry all feedback!
         // Stage 2.13c Node 2: Crisp AA gl.TRIANGLES splash-radius perimeter contour + epicenter crosshair for mortar / artillery / grenade
@@ -37095,7 +36955,7 @@ export class Renderer3D {
               ? Math.max(1, Number(fireLine.aoeRadius || sDef?.aoe || 1))
               : (fireLine.aoeRadius > 0 ? Number(fireLine.aoeRadius) : 0))
           : 0;
-        if (splashR > 0) {
+        if (splashR > 0 && activeAssaultWpnOv !== 'grenade') {
           const splashTiles = this._scratchSplashTiles;
           splashTiles.length = 0;
           for (let dy = -splashR; dy <= splashR; dy++) {
@@ -37142,9 +37002,8 @@ export class Renderer3D {
     ) {
       const sDefHov = UNIT_TYPES[sel.typeId];
       const isIndirectUnitHov = Boolean(sel.typeId === 'mor' || sel.typeId === 'mortar' || sel.typeId === 'art' || sel.typeId === 'mrl' || (sDefHov?.aoe || 0) > 0);
-      if (uiState.hoverWeaponPreview?.weaponMode === 'grenade' && uiState.hoverWeaponPreview.valid) {
-        // A point grenade preview must not imply damage to adjacent tiles.
-        emitImpact([hov], hov.x, hov.y);
+      if (uiState.hoverWeaponPreview?.weaponMode === 'grenade') {
+        // The dedicated flat footprint has no terrain subdivisions.
         indirectSplashContourWidth = 0.032;
         indirectSplashTilesCount = 1;
       } else if (isIndirectUnitHov) {
@@ -37395,7 +37254,7 @@ export class Renderer3D {
             groundBatch.appendBuilder(buildTileOverlayQuad(wxZ, surfYZ, wzZ, S * 0.94, zoneCol, 0, 0.038, 0.0));
           }
         }
-        const perimEdges = appendTileSetPerimeter(
+        const perimEdges = activeAssaultWpnOv === 'grenade' ? 0 : appendTileSetPerimeter(
           groundBatch,
           rangeTiles,
           zoneCol,
@@ -38573,6 +38432,9 @@ export class Renderer3D {
     const stepDtMs = hitStopFreeze ? 0 : dtMs;
     const shotSpeed = clamp(Number(uiState.autoBattleActive ? uiState.autoBattleSpeed : uiState.animSpeed) || 1, .5,4);
     const shotDt = uiState.turnBannerVisible ? 0 : Math.min(50,stepDtMs)*shotSpeed;
+    // Keep using existing rig buffers through contact. Re-baking a fused
+    // idle pose for the animated gunner would immediately invalidate it.
+    const rpgInFlight = this._fx3d.some(f => f.isRpgRocket || f.assaultSubMode === 'rpg_rocket' || f.isMortarShell);
     this._shotDt = shotDt;
     const isDocHiddenNow = typeof document !== 'undefined' && Boolean(document.hidden);
     const isFxPausedNow = isDocHiddenNow || Boolean(this._windowBlurred);
@@ -38930,6 +38792,7 @@ export class Renderer3D {
           fx.elapsed += fxStepDt;
           fx._steppedFrame = this._frameCounter;
           if (fx.elapsed >= fx.duration) {
+            fx.elapsed = fx.duration;
             if (!fx.contactFired) {
               fx.contactFired = true;
               this._noteVisualImpact();
@@ -38965,11 +38828,22 @@ export class Renderer3D {
                 });
               }
               if (fx.impactBurst) {
+                if (fx.kind === 'vog_drop') {
+                  const d = fx.plan;
+                  fx.impactBurst.y = this._ordnanceSurface(state,fx.toX,fx.toY,d.x1,d.z1,true);
+                  fx.impactBurst.groundY = fx.impactBurst.y - .02;
+                }
                 triggerImmediateImpactBurst(fx.impactBurst);
               }
               if (fx.onContact) {
-                try { fx.onContact(); } catch {}
+                try { fx.onContact(fx.impWy ?? fx.impactBurst?.y); } catch {}
               }
+            }
+            if (fx.kind === 'vog_drop') {
+              fx.kind = 'vog_return';
+              fx.contactSync = false;
+              fx.duration += fx.plan.returnMs;
+              this._fx3d[fxPreWrite++] = fx;
             }
             continue;
           }
@@ -39813,7 +39687,7 @@ export class Renderer3D {
     if (this._fx3d.length > 0) {
       for (let fi = 0; fi < this._fx3d.length; fi++) {
         const fx = this._fx3d[fi];
-        if (fx && fx.kind === 'fpv_dive' && fx.attackerUid != null && fx.elapsed >= 0) {
+        if (fx && (fx.kind === 'fpv_dive' || fx.kind === 'vog_drop' || fx.kind === 'vog_return') && fx.attackerUid != null && fx.elapsed >= 0) {
           this._activeLaunchingFpvUids.add(fx.attackerUid);
         }
       }
@@ -44418,7 +44292,7 @@ export class Renderer3D {
           (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv')
         )
       );
-      const canFuseUnitLocalVbo = Boolean(canReplayFusedLocalVbo && this._curUnitTwoPassVehUid < 0);
+      const canFuseUnitLocalVbo = Boolean(canReplayFusedLocalVbo && !rpgInFlight && this._curUnitTwoPassVehUid < 0);
       const uDrawStartIdx = unitDrawCalls.length;
       const sDrawStartIdx = shadowDrawList.length;
       if (
@@ -47912,6 +47786,9 @@ export class Renderer3D {
     // Smoke and EW glass have already blended. Keep opaque depth testing and
     // never write filament depth into a later transparent pass.
     if (this._flightThreads.length) this._drawFlightThreads(Ov);
+    if (this._aimFloats && !hideOverlay) {
+      this._drawWeaponOverlay(Ov,'ov:weaponAim',this._weaponPools.aim,this._aimFloats);
+    }
     if (this._mortarArcTrailsCount > 0) this._drawMortarBallisticArcs(Ov);
     this._drawEnemyLightPillars(Ov, squadView, hideOverlay || uiState.cinemaDemoActive, dtMs);
 
@@ -49338,106 +49215,54 @@ export class Renderer3D {
     gl.drawArrays(gl.TRIANGLES, 0, buf.count);
   }
 
+  _drawWeaponOverlay(shader, key, data, count) {
+    const gl = this.gl, buf = this.cache._map.get(key);
+    if (!buf || !count) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.buf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count);
+    buf.count = count / VERTEX_FLOATS;
+    const cull = gl.isEnabled(gl.CULL_FACE);
+    if (cull) gl.disable(gl.CULL_FACE);
+    this._bindPbrAttribs(shader, buf);
+    gl.drawArrays(gl.TRIANGLES, 0, buf.count);
+    if (cull) gl.enable(gl.CULL_FACE);
+  }
+
   _drawMortarBallisticArcs(shader) {
-    const gl = this.gl;
-    const eye = this.camera?.eyePos;
-    const count = this._mortarArcTrailsCount || 0;
-    if (!gl || !eye || count <= 0 || !this._mortarArcTrails) return;
-    const SEG_COUNT = 22;
-    const FLOATS_NEEDED = count * SEG_COUNT * 2 * 6 * VERTEX_FLOATS;
-    if (!this._mortarArcCpuBuf || this._mortarArcCpuBuf.length < FLOATS_NEEDED) {
-      this._mortarArcCpuBuf = new Float32Array(Math.max(FLOATS_NEEDED, 8 * 28 * 6 * VERTEX_FLOATS));
+    const wp = this._weaponPools;
+    let count = 0;
+    for (let n = 0; n < this._mortarArcTrailsCount; n++) {
+      const tr = wp.trails[n];
+      count = writeArc(wp,wp.trail,count,tr.mb,this.camera.eyePos,tr.uCur,true,true,48,tr.fade);
     }
-    const out = this._mortarArcCpuBuf;
-    let wp = 0;
-    const pushTriVert = (x, y, z, r, g, b, a) => {
-      out[wp] = x; out[wp + 1] = y; out[wp + 2] = z;
-      out[wp + 3] = 0; out[wp + 4] = 1; out[wp + 5] = 0;
-      out[wp + 6] = r; out[wp + 7] = g; out[wp + 8] = b;
-      out[wp + 9] = 0; out[wp + 10] = a;
-      wp += VERTEX_FLOATS;
+    this._drawWeaponOverlay(shader,'ov:mortarArc',wp.trail,count);
+  }
+
+  _drawVogDrop(fx, timeSec, P, mvp) {
+    const d = fx.plan, pose = sampleDrop(d,fx.elapsed,fx.pose);
+    const gl = this.gl, model = this._fxModelMat;
+    const draw = (buf, mat) => {
+      this._bindPbrAttribs(P,buf);
+      mat4Mul(this.camera.vpMat, mat, mvp);
+      gl.uniformMatrix4fv(P.u.uModel,false,mat);
+      gl.uniformMatrix4fv(P.u.uMvp,false,mvp);
+      gl.drawArrays(gl.TRIANGLES,0,buf.count);
     };
-    const pushRibbonQuad = (ax0, ay0, az0, ax1, ay1, az1, bx1, by1, bz1, bx0, by0, bz0, r, g, b, a0, a1) => {
-      pushTriVert(ax0, ay0, az0, r, g, b, a0);
-      pushTriVert(bx0, by0, bz0, r, g, b, a0);
-      pushTriVert(bx1, by1, bz1, r, g, b, a1);
-      pushTriVert(ax0, ay0, az0, r, g, b, a0);
-      pushTriVert(bx1, by1, bz1, r, g, b, a1);
-      pushTriVert(ax1, ay1, az1, r, g, b, a1);
-    };
-
-    for (let ti = 0; ti < count; ti++) {
-      const tr = this._mortarArcTrails[ti];
-      const mb = tr?.mb;
-      const uCur = tr?.uCur || 0;
-      if (!mb || uCur <= 0.005) continue;
-      let prevX = mb.x0, prevY = mb.y0, prevZ = mb.z0;
-      let prevRx = 0, prevRy = 0, prevRz = 0;
-      let prevW = 0.016, prevA = 0.28;
-      for (let s = 1; s <= SEG_COUNT; s++) {
-        const f = s / SEG_COUNT;
-        const uS = uCur * f;
-        let px, py, pz, vx, vy, vz;
-        if (s === SEG_COUNT) {
-          const ev = this._evalMortarParabolaAt(mb, uS);
-          px = tr.tailWx; py = tr.tailWy; pz = tr.tailWz;
-          vx = ev[3]; vy = ev[4]; vz = ev[5];
-        } else {
-          const ev = this._evalMortarParabolaAt(mb, uS);
-          px = ev[0]; py = ev[1]; pz = ev[2];
-          vx = ev[3]; vy = ev[4]; vz = ev[5];
-        }
-        const ex = eye[0] - px, ey = eye[1] - py, ez = eye[2] - pz;
-        let rx = vy * ez - vz * ey;
-        let ry = vz * ex - vx * ez;
-        let rz = vx * ey - vy * ex;
-        const rLen = Math.hypot(rx, ry, rz) || 1;
-        rx /= rLen; ry /= rLen; rz /= rLen;
-        if (s === 1) {
-          prevRx = rx; prevRy = ry; prevRz = rz;
-        }
-        const distEye = Math.hypot(ex, ey, ez);
-        const distScale = clamp(distEye * 0.048, 0.88, 1.80);
-        const halfW = lerp(0.016, 0.040, Math.pow(f, 1.30)) * distScale;
-        const alpha = lerp(0.28, 0.86, Math.pow(f, 1.15));
-
-        // 1) Continuous warm-ivory ballistic smoke-chalk trajectory from mortar tube mouth directly into bomb tail fins
-        pushRibbonQuad(
-          prevX - prevRx * prevW, prevY - prevRy * prevW, prevZ - prevRz * prevW,
-          prevX + prevRx * prevW, prevY + prevRy * prevW, prevZ + prevRz * prevW,
-          px + rx * halfW, py + ry * halfW, pz + rz * halfW,
-          px - rx * halfW, py - ry * halfW, pz - rz * halfW,
-          0.96, 0.92, 0.84, prevA, alpha
-        );
-
-        // 2) Hot bright tail-stabilizer core wake immediately behind the 82-mm bomb fins (f >= 0.62)
-        if (f >= 0.62) {
-          const cf0 = Math.max(0, ((s - 1) / SEG_COUNT - 0.62) / 0.38);
-          const cf1 = clamp((f - 0.62) / 0.38, 0, 1);
-          const cw0 = prevW * 0.44;
-          const cw1 = halfW * 0.46;
-          pushRibbonQuad(
-            prevX - prevRx * cw0, prevY - prevRy * cw0, prevZ - prevRz * cw0,
-            prevX + prevRx * cw0, prevY + prevRy * cw0, prevZ + prevRz * cw0,
-            px + rx * cw1, py + ry * cw1, pz + rz * cw1,
-            px - rx * cw1, py - ry * cw1, pz - rz * cw1,
-            1.0, 0.94, 0.74, cf0 * 0.84, cf1 * 0.94
-          );
-        }
-
-        prevX = px; prevY = py; prevZ = pz;
-        prevRx = rx; prevRy = ry; prevRz = rz;
-        prevW = halfW; prevA = alpha;
-      }
+    gl.uniform1f(P.u.uEmissive,.11);
+    gl.uniform3f(P.u.uTint,1,1,1);
+    mat4TRS(pose.x,pose.y,pose.z,0,d.yaw,0,1.65,1.65,1.65,model);
+    draw(this.cache._map.get('prim:vog_carrier'),model);
+    const rotors = this.cache._map.get('prim:fpv_rotor_blade_3d');
+    for (let n=0; n<4; n++) {
+      const sx = n & 1 ? -1 : 1, sz = n & 2 ? -1 : 1;
+      mat4TRS(.184*sx,.052,.184*sz,0,timeSec*68*sx*sz+n,0,1,1,1,this._fxRotorLocalMat);
+      mat4Mul(model,this._fxRotorLocalMat,this._fxRotorWorldMat);
+      draw(rotors,this._fxRotorWorldMat);
     }
-    if (wp <= 0) return;
-    const buf = this._uploadDynamicCacheSubData('ov:mortarArc', out, wp);
-    if (buf && buf.count > 0) {
-      const wasCull = gl.isEnabled(gl.CULL_FACE);
-      if (wasCull) gl.disable(gl.CULL_FACE);
-      this._bindPbrAttribs(shader, buf);
-      gl.drawArrays(gl.TRIANGLES, 0, buf.count);
-      if (wasCull) gl.enable(gl.CULL_FACE);
+    if (!pose.returning) {
+      mat4TRS(pose.x,pose.payloadY,pose.z,0,d.yaw,0,1,1,1,model);
+      gl.uniform1f(P.u.uEmissive,.28);
+      draw(this.cache._map.get('prim:vog'),model);
     }
   }
 
@@ -49448,6 +49273,13 @@ export class Renderer3D {
   _renderFx3D(state, dtMs, timeSec, P, mvp) {
     this._flightThreads.length = 0;
     this._mortarArcTrailsCount = 0;
+    const wake = this._weaponPools?.residual;
+    if (wake && (wake.life -= dtMs) > 0) {
+      const slot = this._mortarArcTrails[this._mortarArcTrailsCount++];
+      slot.mb = wake.mb;
+      slot.uCur = 1;
+      slot.fade = wake.life / 180;
+    }
     this._activeFpvFlights.length = 0;
     const s4b = this._stage4BTelemetry;
     s4b.grenadeArcActive = false;
@@ -49455,6 +49287,14 @@ export class Renderer3D {
     s4b.fpvFlightActive = false;
     s4b.fpvFiberRibbonLinked = false;
     s4b.fiberSeveredEndsCount = 0;
+    const exhaust = this._weaponPools?.exhaust;
+    if (exhaust && exhaust.life > 0 && this.vfx) {
+      exhaust.life = Math.max(0,exhaust.life-dtMs);
+      exhaust.width = .09 + (180-exhaust.life)*.0003;
+      exhaust.width1 = .055;
+      exhaust.a = .42*exhaust.life/180;
+      this.vfx.pushPooledRibbon(exhaust);
+    }
     if (!this._fx3d.length && !this._activeFiberSettleCount && !this._activeKnifeCutCount) {
       this._fpvFiberRibbonActiveCount = this._fpvFiberRibbonCursor;
       return;
@@ -49586,7 +49426,9 @@ export class Renderer3D {
         this._aiCombatAnimTelemetry.aiCombatVfxFrames++;
       }
 
-      if (fx.kind === 'muzzle_flash') {
+      if (fx.kind === 'vog_drop' || fx.kind === 'vog_return') {
+        this._drawVogDrop(fx,timeSec,P,mvp);
+      } else if (fx.kind === 'muzzle_flash') {
         if (!fx.spawnedVfx && this.vfx) {
           fx.spawnedVfx = true;
           const [x0, y0, z0] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
@@ -50095,20 +49937,21 @@ export class Renderer3D {
                 rSlot.r = 0.74; rSlot.g = 0.75; rSlot.b = 0.77;
                 rSlot.a = 0.52;
                 this.vfx.pushPooledRibbon(rSlot);
+                if (mFlightP > .94 && fx.contactSync && !exhaust.life) {
+                  exhaust.x0 = muzStartX;
+                  exhaust.y0 = muzStartY;
+                  exhaust.z0 = muzStartZ;
+                  exhaust.x1 = endWx;
+                  exhaust.y1 = endWy;
+                  exhaust.z1 = endWz;
+                  exhaust.life = 180;
+                }
               }
               this.vfx.emitFrameBillboard(mpx - lnx * 0.10, mpy, mpz - lnz * 0.10, 0.22, 1, 1.0, 0.90, 0.52, 0.96, timeSec * 14, true);
               this.vfx.emitFrameRibbon(
                 mtx * 0.32 + mpx * 0.68, mty * 0.32 + mpy * 0.68, mtz * 0.32 + mpz * 0.68,
                 mpx, mpy, mpz, 0.062, 1.0, 0.78, 0.32, 0.96, true
               );
-              if (isRpg && mFlightP >= 0.90 && !fx._rpgImpactFlashFired) {
-                fx._rpgImpactFlashFired = true;
-                // Stage 2.15c Node 3.1: Crisp white-amber shaped-charge impact flash + sparks/smoke plume (0 spiky dandelion rays!)
-                this._pushBlastFlash(endWx, endWy + 0.38, endWz, 6.4, 1.78, 250, 0, false, false, true);
-                this.vfx.emitFrameBillboard(endWx, endWy + 0.36, endWz, 0.68, 2, 1.0, 0.94, 0.68, 0.98, timeSec * 10, true);
-                this.vfx.spawnImpactLowPoly?.(endWx, endWy + 0.25, endWz, true, gY);
-                this.vfx.spawnPenetrationSparks?.(endWx, endWy + 0.28, endWz, lnx, lnz, true);
-              }
               fx.trailAccum = (fx.trailAccum || 0) + dtMs;
               if (fx.trailAccum >= 22) {
                 fx.trailAccum = 0;
@@ -50146,15 +49989,13 @@ export class Renderer3D {
             }
           }
         } else if (fx.kind === 'arc_shell' && fx.isMortarShell) {
-          // Stage 5.4a: High-angle 82-mm 2B14 mortar bomb (launch 68..78°, rooftop clearance,
-          // exact velocity-tangent pitch/yaw orientation + thin semi-transparent grey smoke wake)
+          // Orient the shell by the derivative of the same parabola used for aiming.
           if (!fx.morBallistics) {
             fx.morBallistics = this._computeMortarHighParabolaSpec(state, fx.fromX, fx.fromY, fx.toX, fx.toY, x0, y0, z0);
           }
           const mb = fx.morBallistics;
           const uCur = clamp(p, 0.004, 0.9995);
           const [mpx, mpy, mpz, mvx, mvy, mvz] = this._evalMortarParabolaAt(mb, uCur);
-          const [mtx, mty, mtz] = this._evalMortarParabolaAt(mb, Math.max(0, uCur - 0.055));
           const camEyeM = this.camera?.eyePos;
           const dCamM = camEyeM
             ? Math.hypot(mpx - camEyeM[0], mpy - camEyeM[1], mpz - camEyeM[2])
@@ -50176,25 +50017,17 @@ export class Renderer3D {
               fx.firstRenderPerfMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
             }
           }
-          // Same-frame zero-GC 3D ballistic arc ribbon (`ov:mortarArc`) anchored directly into the 82-mm bomb's 6 radial tail fins!
-          this._mortarArcTrails ??= Array.from({ length: 8 }, () => ({
-            mb: null, uCur: 0, tailWx: 0, tailWy: 0, tailWz: 0
-          }));
-          if ((this._mortarArcTrailsCount || 0) < this._mortarArcTrails.length && dCamM >= 0.45) {
+          if (this._mortarArcTrailsCount < this._mortarArcTrails.length && dCamM >= .45) {
             const slotM = this._mortarArcTrails[this._mortarArcTrailsCount++];
-            const tailOffM = 0.225 * scM;
             slotM.mb = mb;
             slotM.uCur = uCur;
-            slotM.tailWx = mpx - vnxM * tailOffM;
-            slotM.tailWy = mpy - vnyM * tailOffM;
-            slotM.tailWz = mpz - vnzM * tailOffM;
+            slotM.fade = 1;
             fx.renderedArcFrames = (fx.renderedArcFrames || 0) + 1;
           }
           if (this.vfx && dCamM >= 0.85) {
             const tailFx = mpx - vnxM * (0.24 * scM * 0.65);
             const tailFy = mpy - vnyM * (0.24 * scM * 0.65);
             const tailFz = mpz - vnzM * (0.24 * scM * 0.65);
-            this.vfx.emitFrameBillboard(tailFx, tailFy, tailFz, 0.28, 1, 1.0, 0.84, 0.42, 0.88, timeSec * 10, true);
             fx.trailAccum = (fx.trailAccum || 0) + dtMs;
             if (fx.trailAccum >= 22) {
               fx.trailAccum = 0;
@@ -50313,16 +50146,9 @@ export class Renderer3D {
           // Stage 5.16b Node 2.1 & 2.2: Articulated hand release synced to smooth parabolic arc directly to target surface (0 bounce, 0 sparks at feet!)
           const isSmokeCan = fx.assaultSubMode === 'smoke_lob';
           const relLead = fx.releaseLeadFrac || 0;
-          const liveTh = (!isSmokeCan && fx.shooterUid != null) ? this._liveThrowerMap.get(fx.shooterUid) : null;
-          const freshTh = Boolean(liveTh && (this._frameCounter - (liveTh.frame || 0)) <= 3);
-          if (freshTh && pHead <= relLead + 0.03) {
-            fx.relWx = liveTh.wx;
-            fx.relWy = liveTh.wy;
-            fx.relWz = liveTh.wz;
-          }
-          const startGx = Number.isFinite(fx.relWx) ? fx.relWx : x0;
-          const startGy = Number.isFinite(fx.relWy) ? fx.relWy : y0;
-          const startGz = Number.isFinite(fx.relWz) ? fx.relWz : z0;
+          const startGx = fx.arc?.x0 ?? x0;
+          const startGy = fx.arc?.y0 ?? y0;
+          const startGz = fx.arc?.z0 ?? z0;
           const targetGx = (!isSmokeCan && Number.isFinite(fx.impWx)) ? fx.impWx : x1;
           const targetGy = (!isSmokeCan && Number.isFinite(fx.impWy)) ? fx.impWy : (y1Ground + 0.055);
           const targetGz = (!isSmokeCan && Number.isFinite(fx.impWz)) ? fx.impWz : z1;
@@ -50339,19 +50165,7 @@ export class Renderer3D {
             flightP = clamp((pHead - relLead) / Math.max(0.05, 1.0 - relLead), 0, 1);
             if (!isSmokeCan) {
               s4b.grenadeArcActive = true;
-              const floorY = targetGy;
-              // Stage 5.16d Node 3.1: Single smooth continuous parabolic arc from released hand to exact contact point (0 pre-pop bounce dust!)
-              const uA = flightP;
-              const uPrev = Math.max(0, flightP - 0.03);
-              gx = startGx + (targetGx - startGx) * uA;
-              gz = startGz + (targetGz - startGz) * uA;
-              gy = Math.max(floorY, startGy + (floorY - startGy) * uA + Math.sin(uA * Math.PI) * arcH);
-              const pxPrev = startGx + (targetGx - startGx) * uPrev;
-              const pzPrev = startGz + (targetGz - startGz) * uPrev;
-              const pyPrev = Math.max(floorY, startGy + (floorY - startGy) * uPrev + Math.sin(uPrev * Math.PI) * arcH);
-              gvx = (gx - pxPrev) * 22.0;
-              gvy = (gy - pyPrev) * 22.0;
-              gvz = (gz - pzPrev) * 22.0;
+              [gx, gy, gz, gvx, gvy, gvz] = sampleArc(fx.arc,flightP,this._weaponPools.point);
               if ((fx.bounceCount || 0) > 0 && this._stage516Telemetry) {
                 this._stage516Telemetry.grenadeRubberBounceCount += fx.bounceCount;
               }
@@ -50374,18 +50188,6 @@ export class Renderer3D {
             }
           }
           const camEye = this.camera?.eyePos;
-          if (!isSmokeCan && camEye && flightP > 0.001 && flightP < 1.0) {
-            const dxCamH = gx - camEye[0];
-            const dzCamH = gz - camEye[2];
-            const dCamH = Math.hypot(dxCamH, dzCamH);
-            if (dCamH < 1.50) {
-              // Smoothly dip mid-flight arc below camera lens when throwing toward/past SquadCam eye (0 near-plane block, 0 endpoint drift!)
-              const endEnv = Math.sin(flightP * Math.PI);
-              const nearK = (1.0 - dCamH / 1.50) * endEnv;
-              const safeCeilY = Math.max(targetGy, camEye[1] - 0.58);
-              gy = lerp(gy, Math.min(gy, safeCeilY), clamp(nearK * 1.35, 0, 1));
-            }
-          }
           const dCamGren = camEye
             ? Math.hypot(gx - camEye[0], gy - camEye[1], gz - camEye[2])
             : 4.0;
@@ -50395,7 +50197,7 @@ export class Renderer3D {
           const frustumH = 2 * Math.max(0, depth - .055) * Math.tan((this.camera.fovDeg || 45) * Math.PI / 360);
           const aperture = frustumH * frustumH * this.viewW / Math.max(1, this.viewH);
           const areaRatio = .082 * .082 / Math.max(.0001, aperture);
-          if (projMesh && dCamGren >= 0.40 && (isSmokeCan || areaRatio <= .012) && (isSmokeCan || flightP > 0.001 || !freshTh)) {
+          if (projMesh && dCamGren >= .40 && (isSmokeCan || (areaRatio <= .012 && flightP > .001))) {
             this._bindPbrAttribs(P, projMesh);
             const spinMul = (!isSmokeCan && flightP >= 0.78) ? 0.45 : 1.0;
             const spinA = flightP * 13.5 * spinMul;
@@ -50449,7 +50251,7 @@ export class Renderer3D {
               const uPrevArc = Math.max(0, flightP - 0.09);
               const wxTail = startGx + (targetGx - startGx) * uPrevArc;
               const wzTail = startGz + (targetGz - startGz) * uPrevArc;
-              const wyTail = Math.max(targetGy, startGy + (targetGy - startGy) * uPrevArc + Math.sin(uPrevArc * Math.PI) * arcH);
+              const wyTail = arcHeight(fx.arc, uPrevArc);
               this.vfx.emitFrameRibbon(wxTail, wyTail, wzTail, gx, gy, gz, 0.014, 0.66, 0.68, 0.70, 0.22, false);
             }
           }

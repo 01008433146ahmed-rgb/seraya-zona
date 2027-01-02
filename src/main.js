@@ -2,6 +2,13 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
+import { isDropCrew } from './view/engine3d/ballistics3d.js';
+
+// These slots change presentation only. Availability, ammunition, range and
+// damage still come from the crew's standard attack in the simulation.
+function hasFragPresentation(u) {
+  return u && (u.typeId === 'inf' || isDropCrew(u.typeId, getUnitType(u.typeId)));
+}
 import { t, SUPPORTED_LANGS } from './i18n.js';
 import { getCallsignKeyForType } from './view/unitBlueprintIcons.js';
 import {
@@ -3725,7 +3732,8 @@ export class GameLoop {
     const su = this.state ? getSelectedUnit(this.state) : null;
     if (this.state && su && su.alive && su.team === 'player' && !opts?.force) {
       if (!opts.silent && !opts.clearExplicit && this._rejectJammedRadio(su)) return this.uiState.assaultWeaponMode || 'mg';
-      if ((valid === 'grenade' || valid === 'rpg') && su.typeId !== 'ass') {
+      if ((valid === 'grenade' || valid === 'rpg') && su.typeId !== 'ass' &&
+          !(valid === 'grenade' && hasFragPresentation(su) && this.renderer?.renderer3d?.available)) {
         return this.uiState.assaultWeaponMode || 'mg';
       }
       const isSupportDock = su.typeId === 'ew' || su.typeId === 'rer_station' || su.typeId === 'supply_truck';
@@ -3756,7 +3764,7 @@ export class GameLoop {
       }
       const outOfBat = Boolean(su.maxBattery != null && su.maxBattery > 0 && (su.battery ?? 0) <= 0);
       if (valid === 'grenade' || valid === 'rpg' || (valid === 'mg' && !isSupportDock && !opts?.clearExplicit)) {
-        const chk = canUnitUseWeaponSlot(this.state, su, valid);
+        const chk = canUnitUseWeaponSlot(this.state, su, valid === 'grenade' && hasFragPresentation(su) ? 'mg' : valid);
         if (!chk.ok || outOfBat) {
           if (!opts?.silent) {
             soundEngine.playAlert('warn');
@@ -3779,7 +3787,7 @@ export class GameLoop {
     if (!opts?.silent && !opts?.clearExplicit && su) {
       this.uiState.weaponExplicitUid = su.uid;
       this.uiState.weaponExplicitSlot = valid;
-      if (valid === 'mg' && (su.typeId === 'fpv' || su.typeId === 'fpv_fiber')) {
+      if ((valid === 'mg' || valid === 'grenade') && (su.typeId === 'fpv' || su.typeId === 'fpv_fiber')) {
         setActionMode(this.state, 'fpv_launch');
       }
     } else if (opts?.clearExplicit) {
@@ -3798,7 +3806,7 @@ export class GameLoop {
         isInBounds(this.state, hovNow.x, hovNow.y) &&
         !(hovNow.x === su.x && hovNow.y === su.y)
       ) {
-        const effR = CombatSystem.getEffectiveAttackRange(this.state, su, { weaponMode: valid });
+        const effR = CombatSystem.getEffectiveAttackRange(this.state, su, su.typeId === 'ass' ? { weaponMode: valid } : null);
         const maxR = effR?.maxRange || (valid === 'rpg' ? 3 : 2);
         const minR = effR?.minRange || 1;
         const dHov = MapEngine.manhattanDist(su.x, su.y, hovNow.x, hovNow.y);
@@ -3808,7 +3816,8 @@ export class GameLoop {
         const allyOcc = Boolean(occU && occU.alive && occU.team === 'player');
         const tlObj = getTile(this.state, hovNow.x, hovNow.y);
         const solidBlind = Boolean(tlObj && tlObj.type === 'urban_block' && !(valid === 'rpg' && CombatSystem.canRpgBreachTile?.(this.state, su, hovNow.x, hovNow.y)));
-        keepInitialHover = dHov >= minR && dHov <= maxR && losOk && !allyOcc && !solidBlind;
+        keepInitialHover = dHov >= minR && dHov <= maxR && !allyOcc &&
+          (isDropCrew(su.typeId, getUnitType(su.typeId)) || (losOk && !solidBlind));
       }
       if (!keepInitialHover) {
         this._lastHoverKey = '';
@@ -10669,15 +10678,19 @@ export class GameLoop {
       }
     }
 
-    const isGrenadeAttack = Boolean(
-      attacker.typeId === 'ass' && this.uiState.assaultWeaponMode === 'grenade'
-    );
+    // The commander issues standard FPV attack orders. Represent anti-personnel
+    // sorties as drops, keeping the dedicated dive for armour and slot one.
+    const fragSelected = (order?.weaponMode ?? this.uiState.assaultWeaponMode) === 'grenade';
+    const vog = Boolean(this.renderer?.renderer3d?.available && isDropCrew(attacker.typeId, def) &&
+      (fragSelected || (order && defTypePre?.chassis === 'foot' && !defTypePre.armor && !defTypePre.staticObj)));
+    const infantryFrag = Boolean(this.renderer?.renderer3d?.available && attacker.typeId === 'inf' && fragSelected);
+    const isGrenadeAttack = vog || infantryFrag || (attacker.typeId === 'ass' && fragSelected);
     const activeAssWpnCore = (attacker.team === 'player' && attacker.typeId === 'ass')
       ? (this.uiState.assaultWeaponMode || 'mg')
       : null;
     const isSyncedOrdnance3D = Boolean(
       this.renderer?.renderer3d?.available && (
-        activeAssWpnCore === 'grenade' ||
+        isGrenadeAttack ||
         activeAssWpnCore === 'rpg' ||
         attacker.typeId === 'mor' ||
         attacker.typeId === 'art' ||
@@ -10703,7 +10716,7 @@ export class GameLoop {
       attacker._expendedBySelfFpv = true;
     }
     if (res?.ok) {
-      const isFpvLaunchFocus = attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber';
+      const isFpvLaunchFocus = !vog && (attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber');
       const isMortarLaunchFocus = attacker.typeId === 'mor' || attacker.typeId === 'mortar';
       const curSpdForShot = this._autoBattle?.active ? (this._autoBattle.speed || 1) : (Number(this.uiState?.animSpeed) || 1);
       const shotTileDist = Math.hypot(pending.tx - attacker.x, pending.ty - attacker.y);
@@ -10939,8 +10952,9 @@ export class GameLoop {
       let dedicatedImpactMs = null;
       let syncedContactHandled = false;
       const useDedicatedManpads = Boolean(!activeAssaultWeapon && attacker.typeId === 'atg' && isAirTarget);
-      if ((activeAssaultWeapon && assaultProfile) || useDedicatedManpads) {
-        const fxMode = useDedicatedManpads
+      const fragPresentation = (vog || infantryFrag) && !res?.jammed;
+      if ((activeAssaultWeapon && assaultProfile) || useDedicatedManpads || fragPresentation) {
+        const fxMode = fragPresentation ? 'grenade' : useDedicatedManpads
           ? 'manpads'
           : (activeAssaultWeapon === 'rpg' && isAirTarget ? 'manpads' : activeAssaultWeapon);
         let appliedBonusDmg = 0;
@@ -10989,14 +11003,15 @@ export class GameLoop {
           deferredContactHighlightRefresh = true;
           handledWeaponAudio = true;
           if (fxMode === 'grenade') {
-            soundEngine.playGrenadeThrow?.(atkPan);
+            if (vog) soundEngine.playDrone(def.controlLink === 'fiber_optic', atkPan);
+            else soundEngine.playGrenadeThrow?.(atkPan);
             soundEngine.playTacticalVoice?.('grenade');
           } else {
             soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
             soundEngine.playTacticalVoice?.('rpg');
           }
           let contactApplied = false;
-          onOrdnanceContact = () => {
+          onOrdnanceContact = (contactY) => {
             if (contactApplied || this._matchSession !== matchSessionAtShot || !this.state) return;
             contactApplied = true;
             if (!this.uiState.spentAmbushUnitIds) this.uiState.spentAmbushUnitIds = new Set();
@@ -11042,7 +11057,8 @@ export class GameLoop {
                 skipGenericProjectile: true,
                 fixedImpactMs: 0,
                 immediate: true,
-                targetIsAir: isAirTarget
+                targetIsAir: isAirTarget,
+                groundImpact: fxMode === 'grenade' ? { x: pending.tx, y: pending.ty, contactY } : null
               });
             }
             if (artBoost) {
@@ -11127,7 +11143,7 @@ export class GameLoop {
               }
             } : null;
         let mortarContactApplied = false;
-        const onMortarContact = () => {
+        const onMortarContact = (contactY) => {
           if (mortarContactApplied || this._matchSession !== matchSessionAtShot || !this.state) return;
           mortarContactApplied = true;
           if (flight) {
@@ -11176,7 +11192,9 @@ export class GameLoop {
               skipGenericProjectile: true,
               fixedImpactMs: 0,
               immediate: true,
-              targetIsAir: isAirTarget
+              targetIsAir: isAirTarget,
+              groundImpact: attacker.typeId === 'mor' || attacker.typeId === 'mortar'
+                ? { x: pending.tx, y: pending.ty, contactY } : null
             });
           }
           for (let ri = 0; ri < deferredRankUpFns.length; ri++) {
@@ -11440,7 +11458,7 @@ export class GameLoop {
         syncedWithPip: true
       });
     }
-    const syncedGhostDelayMs = isSyncedOrdnance3D ? 1200 : undefined;
+    const syncedGhostDelayMs = isSyncedOrdnance3D ? (vog ? 3000 : 1200) : undefined;
     this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty, {
       handledByInWorldFpv: Boolean(pipSpec1?._usedInWorldFpv),
       preStrikeDelayMs: usedDemo3dPip ? 3200 : syncedGhostDelayMs,
@@ -11481,7 +11499,7 @@ export class GameLoop {
     this.uiState.weaponExplicitSlot = null;
     this.uiState.weaponExplicitUid = null;
     // Always cleanly disarm grenade/rpg/knife sub-modes after throwing/firing or when AP reaches 0
-    if (attacker.typeId === 'ass' && (activeAssaultWeapon === 'grenade' || activeAssaultWeapon === 'knife' || (attacker.ap || 0) <= 0)) {
+    if (vog || infantryFrag || (attacker.typeId === 'ass' && (activeAssaultWeapon === 'grenade' || activeAssaultWeapon === 'knife' || (attacker.ap || 0) <= 0))) {
       this.uiState.assaultWeaponMode = 'mg';
     }
     this.uiState.weaponSelectActive = false;
@@ -14793,7 +14811,7 @@ export class GameLoop {
       suForWpnNoHov &&
       suForWpnNoHov.alive &&
       suForWpnNoHov.team === 'player' &&
-      suForWpnNoHov.typeId === 'ass' &&
+      (suForWpnNoHov.typeId === 'ass' || hasFragPresentation(suForWpnNoHov)) &&
       (this.uiState.assaultWeaponMode === 'grenade' || this.uiState.assaultWeaponMode === 'rpg' || this.uiState.assaultWeaponMode === 'knife')
     );
       this.uiState.hoverIncomingFireFan = null;
@@ -14833,7 +14851,7 @@ export class GameLoop {
       su &&
       su.alive &&
       su.team === 'player' &&
-      su.typeId === 'ass' &&
+      (su.typeId === 'ass' || hasFragPresentation(su)) &&
       (this.uiState.assaultWeaponMode === 'grenade' || this.uiState.assaultWeaponMode === 'rpg' || this.uiState.assaultWeaponMode === 'knife')
     );
     this.uiState.hoverIncomingFireFan = null;
@@ -14906,18 +14924,19 @@ export class GameLoop {
       su &&
       su.alive &&
       su.team === 'player' &&
-      su.typeId === 'ass' &&
+      (su.typeId === 'ass' || (hasFragPresentation(su) && this.uiState.assaultWeaponMode === 'grenade')) &&
       !su.acted &&
       !su.entrenched &&
       getAvailableCombatAp(su) > 0 &&
       !this.renderer?.renderer3d?._unitMarches?.has?.(su.uid) &&
-      (s.activeActionMode === 'normal' || s.activeActionMode === 'fire_mode') &&
+      (s.activeActionMode === 'normal' || s.activeActionMode === 'fire_mode' || s.activeActionMode === 'fpv_launch') &&
       (this.uiState.assaultWeaponMode === 'grenade' || this.uiState.assaultWeaponMode === 'rpg') &&
       !(x === su.x && y === su.y) &&
       isInBounds(s, x, y)
     ) ? this.uiState.assaultWeaponMode : null;
     if (activeWpnPreviewMode) {
-      const wpnOpts = { weaponMode: activeWpnPreviewMode };
+      const wpnOpts = su.typeId === 'ass' ? { weaponMode: activeWpnPreviewMode } : {};
+      const aerial = isDropCrew(su.typeId, getUnitType(su.typeId));
       const pvCore = CombatSystem.previewAttack(s, su, x, y, wpnOpts);
       const effRange = CombatSystem.getEffectiveAttackRange(s, su, wpnOpts);
       const maxRange = effRange?.maxRange || (activeWpnPreviewMode === 'rpg' ? 3 : 2);
@@ -14925,9 +14944,9 @@ export class GameLoop {
       const dist = MapEngine.manhattanDist(su.x, su.y, x, y);
       const hasEnemyTarget = Boolean(isVisibleEnemy);
       const coreExec = hasEnemyTarget ? CombatSystem.canExecutePlayerAttack(s, su, x, y, wpnOpts) : null;
-      const losBlocker = MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null;
-      const losOk = !losBlocker && MapEngine.hasLos(s, su.x, su.y, x, y);
-      const apNeed = getWeaponActionApCost(s, su, activeWpnPreviewMode);
+      const losBlocker = aerial ? null : MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null;
+      const losOk = aerial || (!losBlocker && MapEngine.hasLos(s, su.x, su.y, x, y));
+      const apNeed = getWeaponActionApCost(s, su, wpnOpts?.weaponMode || 'mg');
       const hasEnoughAp = getAvailableCombatAp(su) >= apNeed;
       const targetTileObj = getTile(s, x, y);
       const isRpgBreachable = Boolean(

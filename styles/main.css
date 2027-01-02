@@ -20336,12 +20336,16 @@ button, select {
   background:linear-gradient(155deg,#b6cee42e,transparent),rgba(12,16,20,.48) !important;
 }
 #hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-lbl {
-  display:block !important; position:static; padding:0; width:auto; max-width:none;
+  display:block !important; position:static; box-sizing:border-box;
+  width:100%; max-width:100%; padding-inline:4px !important; text-align:center;
   font:bold 9px/11px Arial,sans-serif !important; letter-spacing:0 !important;
   color:#e7ecef !important; text-transform:uppercase; white-space:nowrap; opacity:1;
 }
+#hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-lbl.is-long-lbl {
+  font:bold 8px/11px Arial,sans-serif !important; letter-spacing:-0.15px !important;
+}
 #hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-lbl.is-xlong-lbl {
-  font:bold 7.6px/11px Arial,sans-serif !important; letter-spacing:-0.25px !important;
+  font:bold 6.5px/11px Arial,sans-serif !important; letter-spacing:-0.25px !important;
 }
 #hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-art {
   width:53px; height:53px; display:block; position:static; flex:none; padding:0; margin:0;
@@ -22905,6 +22909,14 @@ button, select {
     width: 58px !important;
     height: 80px !important;
     padding: 4px 0 3px !important;
+  }
+  #hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-lbl.is-long-lbl {
+    font: bold 7.2px/11px Arial, sans-serif !important;
+    letter-spacing: -0.2px !important;
+  }
+  #hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-lbl.is-xlong-lbl {
+    font: bold 5.8px/11px Arial, sans-serif !important;
+    letter-spacing: -0.28px !important;
   }
   #hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-art {
     width: 45px;

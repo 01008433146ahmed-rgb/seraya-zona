@@ -1,3 +1,4 @@
+import { isDropCrew } from './engine3d/ballistics3d.js';
 import { bakhmutCrosswalks, isBakhmutBattleShell } from './engine3d/terrain3dMeshes.js';
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
@@ -3443,7 +3444,8 @@ export class UIManager {
         const clickToastOpenFast = Boolean(!this._el('click-feedback-toast')?.classList.contains('hidden'));
         if (state.activeActionMode && state.activeActionMode !== 'normal' && !clickToastOpenFast) {
           modeBannerFast.classList.remove('hidden');
-          const modeKeyFast = `hud.mode_${state.activeActionMode}`;
+          const modeKeyFast = state.activeActionMode === 'fpv_launch' && uiState.assaultWeaponMode === 'grenade'
+            ? 'hud.mode_vog' : `hud.mode_${state.activeActionMode}`;
           const modeTxtFast = t(lang, modeKeyFast);
           const isRawFast = !modeTxtFast || modeTxtFast === modeKeyFast || /^hud\.mode_/i.test(modeTxtFast);
           const mTxtEl = this._el('mode-banner-text');
@@ -3978,7 +3980,8 @@ export class UIManager {
     const clickToastOpenFull = Boolean(!this._el('click-feedback-toast')?.classList.contains('hidden'));
     if (state.activeActionMode && state.activeActionMode !== 'normal' && !clickToastOpenFull) {
       modeBanner.classList.remove('hidden');
-      const modeKey = `hud.mode_${state.activeActionMode}`;
+      const modeKey = state.activeActionMode === 'fpv_launch' && uiState.assaultWeaponMode === 'grenade'
+        ? 'hud.mode_vog' : `hud.mode_${state.activeActionMode}`;
       const modeTxt = t(lang, modeKey);
       const isRawKey = !modeTxt || modeTxt === modeKey || /^[a-z0-9_]+\.[a-z0-9_]+$/i.test(modeTxt);
       this._el('mode-banner-text').textContent = isRawKey ? t(lang, 'hud.mode_normal') : modeTxt;
@@ -7215,7 +7218,9 @@ export class UIManager {
       : uiState?.assaultWeaponMode === 'rpg'
         ? 'rpg'
         : 'mg';
-    const rawChk = canUnitUseWeaponSlot(state, sel, rawActiveW);
+    const canDrop = sel && uiState?.graphicsMode === '3d' && isDropCrew(sel.typeId, getUnitType(sel.typeId));
+    const fragSlot = canDrop || (sel?.typeId === 'inf' && uiState?.graphicsMode === '3d');
+    const rawChk = canUnitUseWeaponSlot(state, sel, fragSlot && rawActiveW === 'grenade' ? 'mg' : rawActiveW);
     const mgChk = canUnitUseWeaponSlot(state, sel, 'mg');
     const activeW = (!rawChk.ok && rawActiveW !== 'mg' && mgChk.ok) ? 'mg' : rawActiveW;
     if (uiState && activeW !== rawActiveW) {
@@ -7256,7 +7261,8 @@ export class UIManager {
       : ammoStr;
     const weaponDefs = [
       { id: 'mg', lbl: primaryWpn.lbl, tip: primaryWpn.tip, profileKey: primaryWpn.key, ammoText: ammoStr },
-      { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip', ammoText: grenadeAmmoStr },
+      { id: 'grenade', lbl: canDrop ? 'hud6a.w_vog' : 'hud6a.w_grenade',
+        tip: canDrop ? 'hud6a.w_vog_tip' : 'hud6a.w_grenade_tip', ammoText: fragSlot ? ammoStr : grenadeAmmoStr },
       { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip', ammoText: rpgAmmoStr }
     ];
     if (!this._hud6aWeaponTargets) {
@@ -7279,7 +7285,7 @@ export class UIManager {
     let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${canQueryTargets ? 1 : 0}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.floor((sel.ap || 0) * 10) : -1}|${sel ? getAvailableMoveAp(sel) : -1}:${sel ? getAvailableCombatAp(sel) : -1}|${sel?.acted ? 1 : 0}|${selBatVal}|${activeW}|${expAimUid}:${expAimSlot}|${ammoStr}|${grenadeAmmoStr}|${rpgAmmoStr}`;
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
-      let wChk = canUnitUseWeaponSlot(state, sel, wd.id);
+      let wChk = canUnitUseWeaponSlot(state, sel, fragSlot && wd.id === 'grenade' ? 'mg' : wd.id);
       if (wd.id === 'mg' && isSupportDockUnit) {
         const supCost = sel.typeId === 'supply_truck' ? GAME_CONSTANTS.RESUPPLY_AP_COST : sel.typeId === 'ew' && !sel.ewActive ? GAME_CONSTANTS.EW_AP_COST : 0;
         const supOk = sel.typeId === 'supply_truck'
@@ -7404,9 +7410,10 @@ export class UIManager {
         const isEwCard = wd.id === 'mg' && (sel?.typeId === 'ew' || sel?.typeId === 'rer_station');
         const isEwPassiveCard = isEwCard && (sel.ewActive || sel.typeId === 'rer_station');
         const isRadioJammedFpvCard = Boolean(
-          wd.id === 'mg' && sel && sel.typeId === 'fpv' && !sel.fiberOptic && !sel.ewImmune && selInEnemyEwDome
+          (wd.id === 'mg' || wd.id === 'grenade') && sel && sel.typeId === 'fpv' && !sel.fiberOptic && !sel.ewImmune && selInEnemyEwDome
         );
-        const hideNonAssSlot = !isAssUnit && wd.id !== 'mg';
+        const isDrop = wd.id === 'grenade' && canDrop;
+        const hideNonAssSlot = !isAssUnit && wd.id !== 'mg' && !(wd.id === 'grenade' && fragSlot);
         card.classList.toggle('hidden', hideNonAssSlot);
         const depleted = Boolean(sel && /^0\//.test(wd.ammoText));
         const isCardDisabled = Boolean(hideNonAssSlot || depleted || isRadioJammedFpvCard || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
@@ -7451,25 +7458,26 @@ export class UIManager {
         card.setAttribute('aria-pressed', activeFrame ? 'true' : 'false');
         card.setAttribute('aria-disabled', isCardDisabled || isEwPassiveCard ? 'true' : 'false');
         if (hideNonAssSlot || !sel) continue;
-        const sprite = wd.id === 'mg' ? primarySprite : wd.id === 'grenade' ? 'f1' : 'rpg7';
+        const sprite = wd.id === 'mg' ? primarySprite : isDrop ? 'uav_optics' : wd.id === 'grenade' ? 'f1' : 'rpg7';
         const label = t(lang, isRadioJammedFpvCard ? 'fail.ew_jammed' : wd.id === 'mg' ? primaryLabel : wd.lbl).toUpperCase();
         const lblEl = this._el('hud6a-w-' + wd.id + '-lbl');
         if (lblEl) {
           lblEl.textContent = label;
+          lblEl.classList.toggle('is-long-lbl', label.length === 9);
           lblEl.classList.toggle('is-xlong-lbl', label.length >= 10);
         }
-        const gearTipKey = sprite === 'uav_optics'
+        const gearTipKey = isDrop ? 'hud6a.w_vog_tip' : sprite === 'uav_optics'
           ? (sel.typeId === 'fpv_fiber' ? 'hud.gear.fpv_fiber' : (sel.typeId === 'fpv' ? 'hud.gear.fpv_radio' : null))
           : (['ak74m','f1','rpg7','shell125','auto30','pkm','mortar82','ew_antenna'].includes(sprite) ? ('hud.gear.' + sprite) : null);
         const name = gearTipKey ? t(lang, gearTipKey) : label;
         const range = isEwCard ? selDefUc.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS :
           getEffectiveAttackRange(state,sel,isAssUnit ? {weaponMode:wd.id} : null)?.maxRange ?? selDefUc.range;
         const dmg = wd.id === 'rpg' ? GAME_CONSTANTS.ASSAULT_RPG_ARMOR_DAMAGE :
-          Math.round(selDefUc.damage * (wd.id === 'grenade' ? 1.45 : 1));
+          Math.round(selDefUc.damage * (wd.id === 'grenade' && isAssUnit ? 1.45 : 1));
         const apCostN = Math.max(0, Number(wChk.cost || 0));
         const apTip = !isEwPassiveCard && apCostN > 0 ? `${apCostN} ${t(lang,'hud6a.ap_unit')}` : null;
         const isOverRoofs = Boolean(
-          !isEwCard && wd.id === 'mg' && sel &&
+          !isEwCard && (wd.id === 'mg' || isDrop) && sel &&
           (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber' || sel.typeId === 'bmb' || sel.typeId === 'mor' || sel.typeId === 'mortar' || sel.typeId === 'art' || sel.typeId === 'mrl')
         );
         const rangeStr = `${t(lang, isEwCard ? 'hud6a.stat_radius_lbl' : 'hud6a.pill_range')}: ${range} ${t(lang, 'hud6a.pill_tiles')}`;
